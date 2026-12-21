@@ -96,6 +96,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
 import com.ebookreader.domain.model.Book
 import com.ebookreader.ui.recommend.RecommendationItem
+import com.ebookreader.ui.theme.EBookTheme
 import com.ebookreader.ui.theme.readTagChipColors
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -211,125 +212,48 @@ fun BookDetailScreen(
         },
     ) { padding ->
         val currentBook = book ?: return@Scaffold
-        Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp)) {
-            // Cover + basic info
-            Row(Modifier.fillMaxWidth()) {
-                Box(
-                    Modifier.width(120.dp).aspectRatio(0.7f).clip(RoundedCornerShape(8.dp))
-                        .clickable { showEnlargeCover = true },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (currentBook.coverPath != null)
-                        AsyncImage(model = currentBook.coverPath, contentDescription = null, modifier = Modifier.fillMaxSize())
-                    else Icon(Icons.AutoMirrored.Filled.MenuBook, null, Modifier.size(48.dp),
-                        tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.6f))
-                }
-                Spacer(Modifier.width(16.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(currentBook.title, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-                    if (currentBook.author.isNotEmpty())
-                        Text(currentBook.author, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f))
-                    Spacer(Modifier.height(8.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.Description, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f))
-                        Text(" ${currentBook.format}", color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f), fontSize = 14.sp)
+        Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(EBookTheme.spacing.lg)) {
+            BookDetailHeaderSection(
+                book = currentBook,
+                aiEnabled = viewModel.isAiEnabled(),
+                decomposeStatus = decomposeStatus,
+                onEnlargeCover = { showEnlargeCover = true },
+                onReadClick = onReadClick,
+                onDecomposeAction = {
+                    // 已拆完/拆到一半：直接打开（结果页/续传进度）；未拆：弹出二次确认选类型
+                    if (hasDecomposition) {
+                        onDecomposeClick(existingDecomposeBookType)
+                    } else {
+                        showDecomposeDialog = true
                     }
-                    if (currentBook.fileSize > 0) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.Storage, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f))
-                            Text(" ${formatFileSize(currentBook.fileSize)}", color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f), fontSize = 14.sp)
-                        }
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.AccessTime, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f))
-                        Text(" 累计阅读 ${formatReadingTime(currentBook.totalReadingTime)}", color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f), fontSize = 14.sp)
-                    }
-                }
-            }
-
-            Spacer(Modifier.height(16.dp))
-            val displayPage = (currentBook.currentPage + 1).coerceAtMost(currentBook.totalPages)
-            Button(onClick = onReadClick, modifier = Modifier.fillMaxWidth(),
-                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)) {
-                Icon(Icons.Default.PlayArrow, null); Spacer(Modifier.width(8.dp))
-                Text(if (currentBook.currentPage > 0) "继续阅读 (${displayPage * 100 / maxOf(currentBook.totalPages, 1)}%)" else "开始阅读")
-            }
-            Spacer(Modifier.height(8.dp))
-            // AI 拆书属于 AI 插件功能，插件关闭时不显示
-            if (viewModel.isAiEnabled()) {
-                OutlinedButton(
-                    onClick = {
-                        // 已拆完/拆到一半：直接打开（结果页/续传进度）；未拆：弹出二次确认选类型
-                        if (hasDecomposition) {
-                            onDecomposeClick(existingDecomposeBookType)
-                        } else {
-                            showDecomposeDialog = true
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Icon(Icons.Default.AutoStories, null, Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        when (decomposeStatus) {
-                            "done" -> "查看拆书结果"
-                            "generating" -> "继续拆书"
-                            else -> "AI 拆书"
-                        }
-                    )
-                }
-            }
-
-            // Reading progress bar
-            if (currentBook.totalPages > 0) {
-                Spacer(Modifier.height(12.dp))
-                val progress = displayPage.toFloat() / currentBook.totalPages.toFloat()
-                Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
-                    Column(Modifier.padding(12.dp)) {
-                        Text("阅读进度", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                        Spacer(Modifier.height(8.dp))
-                        Box(Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)).then(
-                            Modifier.fillMaxWidth()
-                        )) {
-                            Box(Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)),
-                                contentAlignment = Alignment.CenterStart) {
-                                androidx.compose.material3.LinearProgressIndicator(
-                                    progress = { progress },
-                                    modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)),
-                                )
-                            }
-                        }
-                        Text("第 $displayPage / ${currentBook.totalPages} 页 (${(progress * 100).toInt()}%)",
-                            fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f))
-                    }
-                }
-            }
+                },
+            )
 
             // Description
             if (currentBook.description.isNotEmpty()) {
-                Spacer(Modifier.height(20.dp)); HorizontalDivider(); Spacer(Modifier.height(12.dp))
-                Text("简介", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-                Spacer(Modifier.height(8.dp))
-                Text(currentBook.description, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f))
+                Spacer(Modifier.height(20.dp)); HorizontalDivider(color = EBookTheme.colors.divider); Spacer(Modifier.height(EBookTheme.spacing.md))
+                Text("简介", style = EBookTheme.typography.sectionTitle)
+                Spacer(Modifier.height(EBookTheme.spacing.sm))
+                Text(currentBook.description, color = EBookTheme.colors.textSecondary)
             }
 
             // Tags / Keywords（切换按钮在「添加标签」旁，点击在标签与关键词之间切换）
-            Spacer(Modifier.height(20.dp)); HorizontalDivider(); Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(20.dp)); HorizontalDivider(color = EBookTheme.colors.divider); Spacer(Modifier.height(EBookTheme.spacing.md))
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(if (showKeywords) "关键词" else "标签", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                Text(if (showKeywords) "关键词" else "标签", style = EBookTheme.typography.sectionTitle)
                 Spacer(Modifier.weight(1f))
                 TextButton(onClick = { showKeywords = !showKeywords }) {
                     Icon(Icons.Filled.SyncAlt, null, Modifier.size(18.dp))
-                    Spacer(Modifier.width(4.dp))
+                    Spacer(Modifier.width(EBookTheme.spacing.xs))
                     Text(if (showKeywords) "标签" else "关键词")
                 }
                 if (!showKeywords) {
                     IconButton(onClick = { showNewTagDialog = true }, modifier = Modifier.size(32.dp)) {
-                        Icon(Icons.Default.Add, "新建标签", Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
+                        Icon(Icons.Default.Add, "新建标签", Modifier.size(20.dp), tint = EBookTheme.colors.accent)
                     }
                 }
             }
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(EBookTheme.spacing.sm))
             if (showKeywords) {
                 when {
                     isGeneratingKeywords -> {
@@ -339,10 +263,10 @@ fun BookDetailScreen(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                            Spacer(Modifier.width(12.dp))
+                            Spacer(Modifier.width(EBookTheme.spacing.md))
                             Text(
                                 "正在提取关键词…",
-                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                                color = EBookTheme.colors.textSecondary,
                             )
                         }
                     }
@@ -350,23 +274,23 @@ fun BookDetailScreen(
                         Column {
                             OutlinedButton(onClick = { viewModel.generateKeywords() }) {
                                 Icon(Icons.Default.Cloud, null, Modifier.size(18.dp))
-                                Spacer(Modifier.width(8.dp))
+                                Spacer(Modifier.width(EBookTheme.spacing.sm))
                                 Text("生成关键词")
                             }
-                            Spacer(Modifier.height(8.dp))
+                            Spacer(Modifier.height(EBookTheme.spacing.sm))
                             Text(
                                 "本地统计 + AI 语义提取本书关键词（首次生成约需数秒）",
                                 fontSize = 12.sp,
-                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f),
+                                color = EBookTheme.colors.textSecondary,
                             )
                         }
                     }
                     else -> {
                         WordCloud(keywords = keywords)
-                        Spacer(Modifier.height(4.dp))
+                        Spacer(Modifier.height(EBookTheme.spacing.xs))
                         TextButton(onClick = { viewModel.generateKeywords() }) {
                             Icon(Icons.Default.Refresh, null, Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
+                            Spacer(Modifier.width(EBookTheme.spacing.xs))
                             Text("重新生成")
                         }
                     }
@@ -392,22 +316,22 @@ fun BookDetailScreen(
                                         selectedLabelColor = readTagColors.selectedLabel,
                                     )
                                 } else FilterChipDefaults.filterChipColors(),
-                                modifier = Modifier.padding(end = 8.dp, bottom = 4.dp),
+                                modifier = Modifier.padding(end = EBookTheme.spacing.sm, bottom = EBookTheme.spacing.xs),
                             )
                         }
                     }
                 }
                 if (allTags.isEmpty() && tags.isEmpty()) {
-                    Text("点击 + 新建标签", color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f))
+                    Text("点击 + 新建标签", color = EBookTheme.colors.textTertiary)
                 }
             }
 
             // Related Books / 推荐书籍（切换按钮，仿标签/关键词切换）
             Spacer(Modifier.height(20.dp))
-            HorizontalDivider()
-            Spacer(Modifier.height(12.dp))
+            HorizontalDivider(color = EBookTheme.colors.divider)
+            Spacer(Modifier.height(EBookTheme.spacing.md))
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(if (showRecommend) "推荐书籍" else "相关书籍", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                Text(if (showRecommend) "推荐书籍" else "相关书籍", style = EBookTheme.typography.sectionTitle)
                 Spacer(Modifier.weight(1f))
                 if (recommendEnabled) {
                     TextButton(onClick = {
@@ -415,17 +339,17 @@ fun BookDetailScreen(
                         if (showRecommend) viewModel.ensureRecommendations()
                     }) {
                         Icon(Icons.Filled.SyncAlt, null, Modifier.size(18.dp))
-                        Spacer(Modifier.width(4.dp))
+                        Spacer(Modifier.width(EBookTheme.spacing.xs))
                         Text(if (showRecommend) "相关书籍" else "推荐书籍")
                     }
                 }
                 if (!showRecommend) {
                     IconButton(onClick = { viewModel.showAddRelatedDialog() }, modifier = Modifier.size(32.dp)) {
-                        Icon(Icons.Default.Add, "添加相关书籍", Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
+                        Icon(Icons.Default.Add, "添加相关书籍", Modifier.size(20.dp), tint = EBookTheme.colors.accent)
                     }
                 }
             }
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(EBookTheme.spacing.sm))
             if (showRecommend) {
                 when {
                     isGeneratingRecommendations -> {
@@ -435,15 +359,15 @@ fun BookDetailScreen(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                            Spacer(Modifier.width(12.dp))
-                            Text("正在生成推荐…", color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
+                            Spacer(Modifier.width(EBookTheme.spacing.md))
+                            Text("正在生成推荐…", color = EBookTheme.colors.textSecondary)
                         }
                     }
                     recommendations.isEmpty() -> {
-                        Text("暂无推荐，多读几本或补充标签/简介后再试", color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f))
+                        Text("暂无推荐，多读几本或补充标签/简介后再试", color = EBookTheme.colors.textTertiary)
                     }
                     else -> {
-                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(EBookTheme.spacing.md)) {
                             recommendations.forEach { item ->
                                 key(item.dismissKey) {
                                     RecommendationRow(
@@ -467,7 +391,7 @@ fun BookDetailScreen(
                 }
             } else {
                 if (relatedBooks.isEmpty()) {
-                    Text("点击 + 添加相关书籍", color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f))
+                    Text("点击 + 添加相关书籍", color = EBookTheme.colors.textTertiary)
                 } else {
                     Row(
                         Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
@@ -620,14 +544,18 @@ fun BookDetailScreen(
                 Text(b.title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Spacer(Modifier.height(12.dp))
                 Box(
-                    Modifier.fillMaxWidth().aspectRatio(0.7f).clip(RoundedCornerShape(8.dp)),
+                    Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(0.7f)
+                        .clip(RoundedCornerShape(EBookTheme.radius.bookCover))
+                        .background(EBookTheme.colors.surfaceElevated),
                     contentAlignment = Alignment.Center,
                 ) {
                     if (b.coverPath != null)
                         AsyncImage(model = b.coverPath, contentDescription = null, modifier = Modifier.fillMaxSize())
                     else
                         Icon(Icons.AutoMirrored.Filled.MenuBook, null, Modifier.size(80.dp),
-                            tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.6f))
+                            tint = EBookTheme.colors.accent.copy(alpha = 0.6f))
                 }
                 Spacer(Modifier.height(12.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
@@ -655,7 +583,7 @@ fun BookDetailScreen(
                 Text(
                     "将用 AI 拆解本书（逐章摘要 + 全书总结），会消耗当前 AI 模型的 token，费用与书籍字数成正比，可能需要较长时间。\n\n书籍类型将自动识别。",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                    color = EBookTheme.colors.textSecondary,
                 )
             },
             confirmButton = {
@@ -670,6 +598,107 @@ fun BookDetailScreen(
 }
 
 @Composable
+internal fun BookDetailHeaderSection(
+    book: Book,
+    aiEnabled: Boolean,
+    decomposeStatus: String?,
+    onEnlargeCover: () -> Unit,
+    onReadClick: () -> Unit,
+    onDecomposeAction: () -> Unit,
+) {
+    Row(Modifier.fillMaxWidth()) {
+        Box(
+            Modifier
+                .width(120.dp)
+                .aspectRatio(0.7f)
+                .clip(RoundedCornerShape(EBookTheme.radius.bookCover))
+                .background(EBookTheme.colors.surfaceElevated)
+                .clickable { onEnlargeCover() },
+            contentAlignment = Alignment.Center,
+        ) {
+            if (book.coverPath != null)
+                AsyncImage(model = book.coverPath, contentDescription = null, modifier = Modifier.fillMaxSize())
+            else Icon(Icons.AutoMirrored.Filled.MenuBook, null, Modifier.size(48.dp),
+                tint = EBookTheme.colors.accent.copy(alpha = 0.6f))
+        }
+        Spacer(Modifier.width(EBookTheme.spacing.lg))
+        Column(Modifier.weight(1f)) {
+            Text(book.title, style = EBookTheme.typography.bookDisplayTitle, color = EBookTheme.colors.textPrimary)
+            if (book.author.isNotEmpty())
+                Text(book.author, color = EBookTheme.colors.textSecondary)
+            Spacer(Modifier.height(EBookTheme.spacing.sm))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.Description, null, Modifier.size(16.dp), tint = EBookTheme.colors.textSecondary)
+                Text(" ${book.format}", color = EBookTheme.colors.textSecondary, fontSize = 14.sp)
+            }
+            if (book.fileSize > 0) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.Storage, null, Modifier.size(16.dp), tint = EBookTheme.colors.textSecondary)
+                    Text(" ${formatFileSize(book.fileSize)}", color = EBookTheme.colors.textSecondary, fontSize = 14.sp)
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.AccessTime, null, Modifier.size(16.dp), tint = EBookTheme.colors.textSecondary)
+                Text(" 累计阅读 ${formatReadingTime(book.totalReadingTime)}", color = EBookTheme.colors.textSecondary, fontSize = 14.sp)
+            }
+        }
+    }
+
+    Spacer(Modifier.height(EBookTheme.spacing.lg))
+    val displayPage = (book.currentPage + 1).coerceAtMost(book.totalPages)
+    Button(
+        onClick = onReadClick,
+        modifier = Modifier.fillMaxWidth(),
+        colors = ButtonDefaults.buttonColors(containerColor = EBookTheme.colors.accent),
+    ) {
+        Icon(Icons.Default.PlayArrow, null)
+        Spacer(Modifier.width(EBookTheme.spacing.sm))
+        Text(if (book.currentPage > 0) "继续阅读 (${displayPage * 100 / maxOf(book.totalPages, 1)}%)" else "开始阅读")
+    }
+    Spacer(Modifier.height(EBookTheme.spacing.sm))
+    if (aiEnabled) {
+        OutlinedButton(
+            onClick = onDecomposeAction,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Icon(Icons.Default.AutoStories, null, Modifier.size(18.dp))
+            Spacer(Modifier.width(EBookTheme.spacing.sm))
+            Text(
+                when (decomposeStatus) {
+                    "done" -> "查看拆书结果"
+                    "generating" -> "继续拆书"
+                    else -> "AI 拆书"
+                }
+            )
+        }
+    }
+
+    if (book.totalPages > 0) {
+        Spacer(Modifier.height(EBookTheme.spacing.md))
+        val progress = displayPage.toFloat() / book.totalPages.toFloat()
+        Card(
+            Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(containerColor = EBookTheme.colors.surfaceElevated),
+        ) {
+            Column(Modifier.padding(EBookTheme.spacing.md)) {
+                Text("阅读进度", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                Spacer(Modifier.height(EBookTheme.spacing.sm))
+                androidx.compose.material3.LinearProgressIndicator(
+                    progress = { progress },
+                    modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)),
+                )
+                Spacer(Modifier.height(EBookTheme.spacing.xs))
+                Text(
+                    "第 $displayPage / ${book.totalPages} 页 (${(progress * 100).toInt()}%)",
+                    style = EBookTheme.typography.numericCaption.copy(fontSize = 12.sp),
+                    color = EBookTheme.colors.textSecondary,
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun RelatedBookCard(
     book: Book,
     onClick: () -> Unit,
@@ -679,7 +708,7 @@ private fun RelatedBookCard(
         Column(
             modifier = Modifier
                 .width(100.dp)
-                .clip(RoundedCornerShape(8.dp))
+                .clip(RoundedCornerShape(EBookTheme.radius.card))
                 .clickable { onClick() },
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
@@ -687,7 +716,8 @@ private fun RelatedBookCard(
                 modifier = Modifier
                     .width(100.dp)
                     .height(140.dp)
-                    .clip(RoundedCornerShape(8.dp)),
+                    .clip(RoundedCornerShape(EBookTheme.radius.bookCover))
+                    .background(EBookTheme.colors.surfaceElevated),
                 contentAlignment = Alignment.Center,
             ) {
                 if (book.coverPath != null)
@@ -696,10 +726,10 @@ private fun RelatedBookCard(
                     Icon(
                         Icons.AutoMirrored.Filled.MenuBook, null,
                         Modifier.size(40.dp),
-                        tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.5f),
+                        tint = EBookTheme.colors.accent.copy(alpha = 0.5f),
                     )
             }
-            Spacer(Modifier.height(4.dp))
+            Spacer(Modifier.height(EBookTheme.spacing.xs))
             Text(
                 book.title,
                 fontSize = 12.sp,
@@ -719,7 +749,7 @@ private fun RelatedBookCard(
             Icon(
                 Icons.Default.Close, "移除关联",
                 Modifier.size(14.dp),
-                tint = MaterialTheme.colorScheme.error.copy(alpha = 0.8f),
+                tint = EBookTheme.colors.danger,
             )
         }
     }
@@ -729,12 +759,16 @@ private fun RelatedBookCard(
 private fun RecommendationRow(item: RecommendationItem, onClick: () -> Unit) {
     Card(
         modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        colors = CardDefaults.cardColors(containerColor = EBookTheme.colors.surfacePrimary),
         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
     ) {
-        Row(Modifier.fillMaxWidth().clickable { onClick() }.padding(12.dp)) {
+        Row(Modifier.fillMaxWidth().clickable { onClick() }.padding(EBookTheme.spacing.md)) {
             Box(
-                Modifier.width(56.dp).aspectRatio(0.7f).clip(RoundedCornerShape(6.dp)),
+                Modifier
+                    .width(56.dp)
+                    .aspectRatio(0.7f)
+                    .clip(RoundedCornerShape(EBookTheme.radius.bookCover))
+                    .background(EBookTheme.colors.surfaceElevated),
                 contentAlignment = Alignment.Center,
             ) {
                 if (item.cover != null) {
@@ -746,10 +780,10 @@ private fun RecommendationRow(item: RecommendationItem, onClick: () -> Unit) {
                     )
                 } else {
                     Icon(Icons.AutoMirrored.Filled.MenuBook, null, Modifier.size(28.dp),
-                        tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.5f))
+                        tint = EBookTheme.colors.accent.copy(alpha = 0.5f))
                 }
             }
-            Spacer(Modifier.width(12.dp))
+            Spacer(Modifier.width(EBookTheme.spacing.md))
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
@@ -762,23 +796,23 @@ private fun RecommendationRow(item: RecommendationItem, onClick: () -> Unit) {
                     Text(
                         if (item.isLocal) "本地" else item.source.ifBlank { "联网" },
                         fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.primary,
+                        color = EBookTheme.colors.accent,
                         modifier = Modifier.padding(start = 6.dp),
                     )
                 }
                 if (item.author.isNotBlank()) {
                     Text(item.author, fontSize = 13.sp,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f), maxLines = 1)
+                        color = EBookTheme.colors.textSecondary, maxLines = 1)
                 }
                 if (item.reason.isNotBlank()) {
-                    Spacer(Modifier.height(4.dp))
+                    Spacer(Modifier.height(EBookTheme.spacing.xs))
                     Text(item.reason, fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        color = EBookTheme.colors.accent, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 if (item.description.isNotBlank()) {
-                    Spacer(Modifier.height(4.dp))
+                    Spacer(Modifier.height(EBookTheme.spacing.xs))
                     Text(item.description, fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f),
+                        color = EBookTheme.colors.textSecondary,
                         maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
             }

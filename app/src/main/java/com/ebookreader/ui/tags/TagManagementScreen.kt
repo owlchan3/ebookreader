@@ -52,6 +52,8 @@ import com.ebookreader.domain.model.Tag
 import com.ebookreader.domain.model.TagGroup
 import com.ebookreader.domain.model.TagToken
 import com.ebookreader.domain.model.TokenType
+import com.ebookreader.ui.bookshelf.TagTokenChip
+import com.ebookreader.ui.theme.EBookTheme
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -84,7 +86,7 @@ fun TagManagementScreen(viewModel: TagManagementViewModel = viewModel()) {
                 Text("还没有书架", style = MaterialTheme.typography.bodyLarge)
                 Text(
                     "在书库页面的标签搜索模式中可将筛选条件保存为书架",
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f),
+                    color = EBookTheme.colors.textSecondary,
                 )
             }
         } else {
@@ -158,13 +160,13 @@ private fun ShelfCard(
                 ) {
                     displayTokens.forEach { token ->
                         key(token) {
-                            ShelfTokenChip(token = token)
+                            TagTokenChip(token = token)
                         }
                     }
                 }
             } else {
                 Text("暂未添加标签", fontSize = 13.sp,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f))
+                    color = EBookTheme.colors.textTertiary)
             }
         }
     }
@@ -221,57 +223,5 @@ private fun buildDisplayTokens(group: TagGroup): List<TagToken> {
             TokenType.RPAREN -> { depth = (depth - 1).coerceAtLeast(0); token.copy(depth = depth) }
             else -> token.copy(depth = depth)
         }
-    }
-}
-
-@Composable
-private fun ShelfTokenChip(token: TagToken) {
-    val (bgColor, textColor, label) = when (token.type) {
-        TokenType.TAG -> Triple(
-            MaterialTheme.colorScheme.primaryContainer,
-            MaterialTheme.colorScheme.onPrimaryContainer,
-            token.text,
-        )
-        TokenType.AND -> Triple(
-            Color(0xFFE8DEF8), Color(0xFF4A148C), "AND",
-        )
-        TokenType.OR -> Triple(
-            Color(0xFFFFF3E0), Color(0xFFE65100), "OR",
-        )
-        TokenType.NO -> Triple(
-            Color(0xFFFFEBEE), Color(0xFFC62828), "NO",
-        )
-        TokenType.LPAREN, TokenType.RPAREN -> {
-            val alpha = (0.3f + token.depth * 0.25f).coerceAtMost(1.0f)
-            val parenColor = Color(0xFF90CAF9).copy(alpha = alpha.coerceIn(0.3f, 1f))
-            Triple(parenColor, Color(0xFF0D47A1), token.text)
-        }
-    }
-
-    val fontWeight = when (token.type) {
-        TokenType.AND, TokenType.OR, TokenType.NO -> FontWeight.Bold
-        else -> FontWeight.Normal
-    }
-
-    val shape = RoundedCornerShape(
-        when (token.type) {
-            TokenType.TAG -> 16.dp
-            else -> 8.dp
-        }
-    )
-
-    Box(
-        modifier = Modifier
-            .background(bgColor, shape)
-            .padding(horizontal = 10.dp, vertical = 6.dp),
-    ) {
-        Text(
-            text = label,
-            fontSize = if (token.type == TokenType.TAG) 13.sp else 11.sp,
-            color = textColor,
-            fontWeight = fontWeight,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
     }
 }

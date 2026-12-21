@@ -2,7 +2,7 @@
 
 本文档说明 EBookReader 的应用启动壳、11 个页面的路由拓扑与插件守卫、全局视觉配色、通用滚动条组件，以及内置的「使用帮助」与「开源许可」页面。
 
-> 核心源码：[EBookReaderApp.kt](../../app/src/main/java/com/ebookreader/EBookReaderApp.kt)、[MainActivity.kt](../../app/src/main/java/com/ebookreader/MainActivity.kt)、[AppNavGraph.kt](../../app/src/main/java/com/ebookreader/ui/navigation/AppNavGraph.kt)、[NavRoutes.kt](../../app/src/main/java/com/ebookreader/ui/navigation/NavRoutes.kt)、[Theme.kt](../../app/src/main/java/com/ebookreader/ui/theme/Theme.kt)、[HelpScreen.kt](../../app/src/main/java/com/ebookreader/ui/help/HelpScreen.kt)、[LicensesScreen.kt](../../app/src/main/java/com/ebookreader/ui/licenses/LicensesScreen.kt)、[VerticalScrollbar.kt](../../app/src/main/java/com/ebookreader/ui/common/VerticalScrollbar.kt)。
+> 核心源码：[EBookReaderApp.kt](../../app/src/main/java/com/ebookreader/EBookReaderApp.kt)、[MainActivity.kt](../../app/src/main/java/com/ebookreader/MainActivity.kt)、[AppNavGraph.kt](../../app/src/main/java/com/ebookreader/ui/navigation/AppNavGraph.kt)、[NavRoutes.kt](../../app/src/main/java/com/ebookreader/ui/navigation/NavRoutes.kt)、[DesignTokens.kt](../../app/src/main/java/com/ebookreader/ui/theme/DesignTokens.kt)、[Theme.kt](../../app/src/main/java/com/ebookreader/ui/theme/Theme.kt)、[CoreComponentsPreview.kt](../../app/src/main/java/com/ebookreader/ui/theme/CoreComponentsPreview.kt)、[HelpScreen.kt](../../app/src/main/java/com/ebookreader/ui/help/HelpScreen.kt)、[LicensesScreen.kt](../../app/src/main/java/com/ebookreader/ui/licenses/LicensesScreen.kt)、[VerticalScrollbar.kt](../../app/src/main/java/com/ebookreader/ui/common/VerticalScrollbar.kt)。
 
 ---
 
@@ -39,12 +39,15 @@
 
 ---
 
-## 三、全局视觉主题（`Theme.kt`）
+## 三、全局视觉主题与设计令牌（`DesignTokens.kt` & `Theme.kt`）
 
-- 整体采用**纸质暖棕阅读风格**，`EBookReaderTheme` 默认跟随系统深浅色（`isSystemInDarkTheme()`），并同步调整状态栏底色与图标亮暗：
-  - **浅色主题（`LightColors`）**：主色 `#5B4636`、主容器 `#E0D5C7`、背景暖米白 `#FFF8F0`、卡片白 `#FFFFFF`、正文深棕 `#2C1810`；
-  - **深色主题（`DarkColors`）**：主色 `#B8A88A`、主容器 `#4A3728`、背景 `#1A1A1A`、卡片 `#2A2A2A`、正文暖灰 `#C8C0B0`。
-- 提供 `readTagChipColors()` 辅助函数，统一为「已阅」「置顶」特殊标签生成适配深浅色的胶囊配色（被 `BookshelfScreen` 与 `BookDetailScreen` 复用）。
+- 集中式设计令牌位于 `DesignTokens.kt`，业务组件统一通过 `EBookTheme.colors` / `EBookTheme.radius` / `EBookTheme.spacing` / `EBookTheme.typography` 访问：
+  - **色彩语义层（`LightColorTokens` / `DarkColorTokens`）**：三级背景容器（`background`、`surfacePrimary`、`surfaceElevated`）、三级文本对比度（`textPrimary` 90% / `textSecondary` 60% / `textTertiary` 38%）、品牌强调色（浅色 `#5B4636` / 深色 `#B8A88A`）、状态色（`success` / `danger`）、分割线（`divider`）以及特殊标签与布尔检索运算符胶囊色；
+  - **圆角规范（`AppRadius`）**：书籍封面真书微圆角 `5.dp`、卡片 `10.dp`、悬浮菜单 `14.dp`、抽屉与气泡 `18.dp`；
+  - **留白节奏（`AppSpacing`）**：收敛为 `4 / 8 / 12 / 16 / 24 / 32.dp` 六档梯度；
+  - **字体层级（`AppTypography`）**：书名与分区标题启用衬线体（`FontFamily.Serif`），进度百分比与统计数字统一启用等宽数字（`fontFeatureSettings = "tnum"`）。
+- `EBookReaderTheme` 默认跟随系统深浅色（`isSystemInDarkTheme()`），同步注入 `LocalAppColors` 与 Material 3 `ColorScheme` / `Typography` / `Shapes`，并调整状态栏底色与图标亮暗；`readTagChipColors()` 自动读取当前 `EBookTheme.colors` 为「已阅」「置顶」特殊标签提供胶囊配色。
+- `CoreComponentsPreview.kt` 提供 `@LightDarkPreview` 双模式预览画板，覆盖调色盘总览、书架卡片与布尔检索栏、书籍详情头部、阅读器选词菜单及对话/设置/统计核心组件。
 
 ---
 

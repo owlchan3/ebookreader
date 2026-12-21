@@ -48,6 +48,7 @@ import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.DpRect
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.ebookreader.ui.theme.EBookTheme
 
 private enum class Handle { NONE, START, END }
 
@@ -165,7 +166,13 @@ internal fun CustomSelectionOverlay(
             HandleCircle(endCenter, MaterialTheme.colorScheme.primary)
 
             if (!isDragging) {
-                Card(
+                SelectionFloatingMenu(
+                    onCopy = onCopy,
+                    onShare = onShare,
+                    onDictionary = onDictionary,
+                    onHighlight = onHighlight,
+                    onAnnotate = onAnnotate,
+                    onNewChapterTitle = onNewChapterTitle,
                     modifier = Modifier
                         .offset(x = menuX, y = menuY)
                         .pointerInput(Unit) {
@@ -174,26 +181,41 @@ internal fun CustomSelectionOverlay(
                                 awaitFirstDown(requireUnconsumed = false).consume()
                             }
                         },
-                    shape = RoundedCornerShape(12.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 6.dp),
-                ) {
-                    Column(
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                            SelectionActionItem(Icons.Default.ContentCopy, "复制", onCopy)
-                            SelectionActionItem(Icons.Default.Share, "分享", onShare)
-                            SelectionActionItem(Icons.AutoMirrored.Filled.MenuBook, "词典", onDictionary)
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                            SelectionActionItem(Icons.Default.Create, "划线", onHighlight)
-                            SelectionActionItem(Icons.AutoMirrored.Filled.Message, "批注", onAnnotate)
-                            SelectionActionItem(Icons.Default.Title, "新建标题", onNewChapterTitle)
-                        }
-                    }
-                }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun SelectionFloatingMenu(
+    onCopy: () -> Unit,
+    onShare: () -> Unit,
+    onDictionary: () -> Unit,
+    onHighlight: () -> Unit,
+    onAnnotate: () -> Unit,
+    onNewChapterTitle: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Card(
+        modifier = modifier,
+        shape = RoundedCornerShape(EBookTheme.radius.floating),
+        colors = CardDefaults.cardColors(containerColor = EBookTheme.colors.surfacePrimary),
+        elevation = CardDefaults.cardElevation(defaultElevation = 6.dp),
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = EBookTheme.spacing.xs),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                SelectionActionItem(Icons.Default.ContentCopy, "复制", onCopy)
+                SelectionActionItem(Icons.Default.Share, "分享", onShare)
+                SelectionActionItem(Icons.AutoMirrored.Filled.MenuBook, "词典", onDictionary)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                SelectionActionItem(Icons.Default.Create, "划线", onHighlight)
+                SelectionActionItem(Icons.AutoMirrored.Filled.Message, "批注", onAnnotate)
+                SelectionActionItem(Icons.Default.Title, "新建标题", onNewChapterTitle)
             }
         }
     }
@@ -208,7 +230,7 @@ private fun SelectionActionItem(
     Column(
         modifier = Modifier
             .width(68.dp)
-            .clip(RoundedCornerShape(8.dp))
+            .clip(RoundedCornerShape(EBookTheme.radius.small))
             .clickable(onClick = onClick)
             .padding(vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -217,13 +239,13 @@ private fun SelectionActionItem(
         Icon(
             imageVector = icon,
             contentDescription = label,
-            tint = MaterialTheme.colorScheme.onSurface,
+            tint = EBookTheme.colors.textPrimary,
             modifier = Modifier.size(20.dp),
         )
         Text(
             text = label,
-            fontSize = 11.sp,
-            color = MaterialTheme.colorScheme.onSurface,
+            style = EBookTheme.typography.caption,
+            color = EBookTheme.colors.textPrimary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )

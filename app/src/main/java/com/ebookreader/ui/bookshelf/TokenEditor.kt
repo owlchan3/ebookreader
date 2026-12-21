@@ -47,6 +47,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ebookreader.domain.model.TagToken
 import com.ebookreader.domain.model.TokenType
+import com.ebookreader.ui.theme.EBookTheme
 import kotlinx.coroutines.delay
 
 /** Renders tag tokens as chips with cursor navigation between them.
@@ -70,16 +71,16 @@ fun TokenEditor(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 4.dp)
+                    .padding(horizontal = EBookTheme.spacing.xs)
                     .border(
-                        1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f),
-                        RoundedCornerShape(8.dp)
+                        1.dp, EBookTheme.colors.divider,
+                        RoundedCornerShape(EBookTheme.radius.card)
                     )
-                    .padding(horizontal = 12.dp, vertical = 14.dp),
+                    .padding(horizontal = EBookTheme.spacing.md, vertical = 14.dp),
             ) {
                 Text(
                     "选择标签筛选",
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f),
+                    color = EBookTheme.colors.textTertiary,
                     fontSize = 14.sp,
                     modifier = Modifier.align(Alignment.CenterStart),
                 )
@@ -88,7 +89,7 @@ fun TokenEditor(
                     modifier = Modifier.align(Alignment.CenterEnd),
                 ) {
                     Icon(Icons.Default.Close, "关闭", Modifier.size(24.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        tint = EBookTheme.colors.textSecondary)
                 }
             }
         }
@@ -97,16 +98,16 @@ fun TokenEditor(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 4.dp)
+                    .padding(horizontal = EBookTheme.spacing.xs)
                     .border(
-                        1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f),
-                        RoundedCornerShape(8.dp)
+                        1.dp, EBookTheme.colors.divider,
+                        RoundedCornerShape(EBookTheme.radius.card)
                     )
-                    .padding(start = 8.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+                    .padding(start = EBookTheme.spacing.sm, end = EBookTheme.spacing.xs, top = EBookTheme.spacing.sm, bottom = EBookTheme.spacing.sm),
             ) {
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(2.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalArrangement = Arrangement.spacedBy(EBookTheme.spacing.xs),
                     modifier = Modifier.fillMaxWidth().padding(end = 40.dp),
                 ) {
                     tokens.forEachIndexed { i, token ->
@@ -114,7 +115,7 @@ fun TokenEditor(
                             isActive = cursorPos == i,
                             onClick = { onCursorClick(i) },
                         )
-                        TokenChip(token = token)
+                        TagTokenChip(token = token)
                     }
                     CursorSlot(
                         isActive = cursorPos == tokens.size,
@@ -126,7 +127,7 @@ fun TokenEditor(
                     modifier = Modifier.align(Alignment.CenterEnd),
                 ) {
                     Icon(Icons.Default.Close, "关闭", Modifier.size(24.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        tint = EBookTheme.colors.textSecondary)
                 }
             }
         }
@@ -196,33 +197,33 @@ private fun CursorSlot(isActive: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-private fun TokenChip(token: TagToken) {
+internal fun TagTokenChip(token: TagToken) {
+    val palette = EBookTheme.colors
     val (bgColor, textColor, label) = when (token.type) {
         TokenType.TAG -> Triple(
-            MaterialTheme.colorScheme.primaryContainer,
-            MaterialTheme.colorScheme.onPrimaryContainer,
+            palette.accentContainer,
+            palette.onAccentContainer,
             token.text,
         )
         TokenType.AND -> Triple(
-            Color(0xFFE8DEF8), // light purple
-            Color(0xFF4A148C),
+            palette.tokenAndBg,
+            palette.tokenAndText,
             "AND",
         )
         TokenType.OR -> Triple(
-            Color(0xFFFFF3E0), // light orange
-            Color(0xFFE65100),
+            palette.tokenOrBg,
+            palette.tokenOrText,
             "OR",
         )
         TokenType.NO -> Triple(
-            Color(0xFFFFEBEE), // light red/pink
-            Color(0xFFC62828),
+            palette.tokenNoBg,
+            palette.tokenNoText,
             "NO",
         )
         TokenType.LPAREN, TokenType.RPAREN -> {
-            // Darker with nesting depth
-            val alpha = (0.3f + token.depth * 0.25f).coerceAtMost(1.0f)
-            val parenColor = Color(0xFF90CAF9).copy(alpha = alpha.coerceIn(0.3f, 1f))
-            Triple(parenColor, Color(0xFF0D47A1), token.text)
+            // 随括号嵌套层级加深底色不透明度
+            val alpha = (0.35f + token.depth * 0.22f).coerceIn(0.35f, 1.0f)
+            Triple(palette.tokenParenBase.copy(alpha = alpha), palette.tokenParenText, token.text)
         }
     }
 
@@ -233,8 +234,8 @@ private fun TokenChip(token: TagToken) {
 
     val shape = RoundedCornerShape(
         when (token.type) {
-            TokenType.TAG -> 16.dp
-            else -> 8.dp
+            TokenType.TAG -> EBookTheme.radius.pill
+            else -> EBookTheme.radius.small
         }
     )
 

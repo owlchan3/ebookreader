@@ -59,6 +59,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import com.ebookreader.ui.theme.EBookTheme
 import com.ebookreader.ui.theme.readTagChipColors
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
@@ -73,7 +74,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -221,13 +221,13 @@ fun SettingsScreen(
                             Text("已安装插件", style = MaterialTheme.typography.bodyLarge,
                                 fontWeight = FontWeight.Medium)
                             Text("管理已安装的功能插件", style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f))
+                                color = EBookTheme.colors.textSecondary)
                         }
                         Icon(
                             Icons.Default.KeyboardArrowDown,
                             contentDescription = if (repoExpanded) "收起" else "展开",
                             modifier = Modifier.size(20.dp).rotate(if (repoExpanded) 180f else 0f),
-                            tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f),
+                            tint = EBookTheme.colors.textSecondary,
                         )
                     }
                     // Expandable plugin list
@@ -237,7 +237,7 @@ fun SettingsScreen(
                         exit = shrinkVertically(),
                     ) {
                         Column {
-                            HorizontalDivider(Modifier.padding(horizontal = 16.dp))
+                            HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = EBookTheme.colors.divider)
                             // AI Chat Plugin
                             PluginItem(
                                 icon = Icons.Default.SmartToy,
@@ -248,7 +248,7 @@ fun SettingsScreen(
                                 onToggle = { viewModel.setAiEnabled(it) },
                             )
                             if (aiEnabled) {
-                                HorizontalDivider(Modifier.padding(horizontal = 16.dp))
+                                HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = EBookTheme.colors.divider)
                                 Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
                                     PluginConfigItem("API Key",
                                         if (apiKey.isNotBlank()) "已配置 (${apiKey.take(4)}...${apiKey.takeLast(4)})" else "未配置",
@@ -263,7 +263,7 @@ fun SettingsScreen(
                                         onClick = { showDecomposeDialog = true })
                                 }
                             }
-                            HorizontalDivider(Modifier.padding(horizontal = 16.dp))
+                            HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = EBookTheme.colors.divider)
                             // TTS Plugin
                             PluginItem(
                                 icon = Icons.AutoMirrored.Filled.VolumeUp,
@@ -274,7 +274,7 @@ fun SettingsScreen(
                                 onToggle = { viewModel.setTtsEnabled(it) },
                             )
                             if (ttsEnabled) {
-                                HorizontalDivider(Modifier.padding(horizontal = 16.dp))
+                                HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = EBookTheme.colors.divider)
                                 Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
                                     PluginConfigItem("朗读语速",
                                         "${"%.1f".format(ttsSpeed)}x",
@@ -312,7 +312,7 @@ fun SettingsScreen(
                                     }
                                 }
                             }
-                            HorizontalDivider(Modifier.padding(horizontal = 16.dp))
+                            HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = EBookTheme.colors.divider)
                             // 推荐 Plugin
                             PluginItem(
                                 icon = Icons.Default.AutoAwesome,
@@ -323,7 +323,7 @@ fun SettingsScreen(
                                 onToggle = { viewModel.setRecommendEnabled(it) },
                             )
                             if (recommendEnabled) {
-                                HorizontalDivider(Modifier.padding(horizontal = 16.dp))
+                                HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = EBookTheme.colors.divider)
                                 Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
                                     PluginConfigItem("偏好题材",
                                         if (preferredGenres.isEmpty()) "未设置" else "${preferredGenres.size} 个题材",
@@ -359,7 +359,7 @@ fun SettingsScreen(
                         Column(Modifier.weight(1f)) {
                             Text("自定义正则表达式", fontWeight = FontWeight.Medium)
                             Text("添加自定义正则规则来识别章节标题，支持标准 Regex 语法",
-                                fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f))
+                                fontSize = 12.sp, color = EBookTheme.colors.textSecondary)
                         }
                         IconButton(onClick = { showAddPatternDialog = true }, modifier = Modifier.size(32.dp)) {
                             Icon(Icons.Default.Add, "添加规则", Modifier.size(20.dp),
@@ -382,8 +382,8 @@ fun SettingsScreen(
                                                 p.pattern,
                                                 fontSize = 12.sp,
                                                 maxLines = 1,
-                                                color = if (p.enabled) MaterialTheme.colorScheme.onSurface
-                                                        else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f),
+                                                color = if (p.enabled) EBookTheme.colors.textPrimary
+                                                        else EBookTheme.colors.textTertiary,
                                             )
                                         },
                                         trailingIcon = {
@@ -392,7 +392,7 @@ fun SettingsScreen(
                                                 modifier = Modifier.size(16.dp),
                                             ) {
                                                 Icon(Icons.Default.Delete, "删除规则", Modifier.size(14.dp),
-                                                    tint = MaterialTheme.colorScheme.error.copy(alpha = 0.7f))
+                                                    tint = EBookTheme.colors.danger)
                                             }
                                         },
                                     )
@@ -403,7 +403,7 @@ fun SettingsScreen(
                         Spacer(Modifier.height(4.dp))
                         Text("未添加自定义规则。点击 + 添加正则表达式，如 ^\\s*第[\\d]+章\\s+.*$",
                             fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f))
+                            color = EBookTheme.colors.textTertiary)
                     }
                 }
             }
@@ -443,15 +443,15 @@ fun SettingsScreen(
                             Icons.Default.KeyboardArrowDown,
                             contentDescription = if (tagExpanded) "收起" else "展开",
                             modifier = Modifier.size(20.dp).rotate(if (tagExpanded) 180f else 0f),
-                            tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f),
+                            tint = EBookTheme.colors.textSecondary,
                         )
                     }
                     AnimatedVisibility(visible = tagExpanded, enter = expandVertically(), exit = shrinkVertically()) {
                         Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp)) {
-                            HorizontalDivider(Modifier.padding(bottom = 12.dp))
+                            HorizontalDivider(Modifier.padding(bottom = 12.dp), color = EBookTheme.colors.divider)
                             if (tags.isEmpty()) {
                                 Text("暂无标签", fontSize = 13.sp,
-                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f))
+                                    color = EBookTheme.colors.textTertiary)
                             } else {
                                 FlowRow(
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -491,7 +491,7 @@ fun SettingsScreen(
                                                             modifier = Modifier.size(16.dp),
                                                         ) {
                                                             Icon(Icons.Default.Delete, "删除", Modifier.size(14.dp),
-                                                                tint = MaterialTheme.colorScheme.error.copy(alpha = 0.7f))
+                                                                tint = EBookTheme.colors.danger)
                                                         }
                                                     },
                                                 )
@@ -563,7 +563,7 @@ fun SettingsScreen(
                     Text(
                         "请输入您的 API Key，支持 OpenAI/Anthropic 兼容接口。",
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                        color = EBookTheme.colors.textSecondary,
                     )
                     Spacer(Modifier.height(12.dp))
                     OutlinedTextField(
@@ -598,7 +598,7 @@ fun SettingsScreen(
                         "可选。留空使用匿名额度（容易触顶），填写自己的 API Key 可获得更高配额。\n" +
                             "可在 Google Cloud Console 免费申请 Books API 密钥。",
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                        color = EBookTheme.colors.textSecondary,
                     )
                     Spacer(Modifier.height(12.dp))
                     OutlinedTextField(
@@ -632,7 +632,7 @@ fun SettingsScreen(
                         "可添加多个网文搜索地址（如笔趣阁镜像），搜索时逐个尝试。\n" +
                             "这类站点域名经常变动、靠解析网页，属尽力而为。",
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                        color = EBookTheme.colors.textSecondary,
                     )
                     Spacer(Modifier.height(12.dp))
                     if (customSearchUrls.isNotEmpty()) {
@@ -641,8 +641,8 @@ fun SettingsScreen(
                                 Text(url, Modifier.weight(1f), fontSize = 12.sp, maxLines = 1)
                                 val status = customUrlStatus[url]
                                 when (status) {
-                                    true -> Text("生效", fontSize = 12.sp, color = androidx.compose.ui.graphics.Color(0xFF2E7D32))
-                                    false -> Text("失效", fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
+                                    true -> Text("生效", fontSize = 12.sp, color = EBookTheme.colors.success)
+                                    false -> Text("失效", fontSize = 12.sp, color = EBookTheme.colors.danger)
                                     else -> {}
                                 }
                                 IconButton(
@@ -694,7 +694,7 @@ fun SettingsScreen(
                         "用 Pixiv App API 推荐小说。只需填写 refresh_token（密码登录已取消），\n" +
                             "client_id / client_secret 已默认填入 pixivpy 的公开值，一般无需修改。",
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                        color = EBookTheme.colors.textSecondary,
                     )
                     Spacer(Modifier.height(12.dp))
                     OutlinedTextField(tokenInput, { tokenInput = it }, label = { Text("refresh_token") },
@@ -718,9 +718,9 @@ fun SettingsScreen(
                             pixivLoginStatus ?: "",
                             fontSize = 13.sp,
                             color = when (pixivLoginStatus) {
-                                "连接成功" -> androidx.compose.ui.graphics.Color(0xFF2E7D32)
-                                "测试中…" -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
-                                else -> MaterialTheme.colorScheme.error
+                                "连接成功" -> EBookTheme.colors.success
+                                "测试中…" -> EBookTheme.colors.textSecondary
+                                else -> EBookTheme.colors.danger
                             },
                         )
                     }
@@ -750,7 +750,7 @@ fun SettingsScreen(
                         "输入你喜欢的题材关键词（如「克苏鲁」「无限流」「ABO」），\n" +
                             "推荐时会优先参考这些题材（权重越高越优先，默认 1）。",
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                        color = EBookTheme.colors.textSecondary,
                     )
                     Spacer(Modifier.height(12.dp))
                     if (preferredGenres.isNotEmpty()) {
@@ -801,7 +801,7 @@ fun SettingsScreen(
             text = {
                 Column {
                     Text("权重越高，推荐时该题材越优先（默认 1，可为负表示排除）。",
-                        fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
+                        fontSize = 12.sp, color = EBookTheme.colors.textSecondary)
                     Spacer(Modifier.height(12.dp))
                     OutlinedTextField(
                         value = weightInput,
@@ -812,7 +812,7 @@ fun SettingsScreen(
                     )
                     Spacer(Modifier.height(8.dp))
                     Text("英文标签（多个用 | 或逗号分隔，单个标签内可含空格，如 Science Fiction|Sci-Fi；留空则用内置对照）",
-                        fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
+                        fontSize = 12.sp, color = EBookTheme.colors.textSecondary)
                     Spacer(Modifier.height(8.dp))
                     OutlinedTextField(
                         value = englishInput,
@@ -844,7 +844,7 @@ fun SettingsScreen(
                     Text(
                         "输入兼容 OpenAI/Anthropic 格式的 API 端点地址（Base URL）。\n默认：https://api.deepseek.com/v1",
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                        color = EBookTheme.colors.textSecondary,
                     )
                     Spacer(Modifier.height(12.dp))
                     OutlinedTextField(
@@ -858,7 +858,7 @@ fun SettingsScreen(
                     Text(
                         "实际请求路径为 {Base URL}/chat/completions",
                         fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f),
+                        color = EBookTheme.colors.textTertiary,
                     )
                 }
             },
@@ -940,7 +940,7 @@ fun SettingsScreen(
                         Text("从 API 获取模型列表",
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f))
+                            color = EBookTheme.colors.textSecondary)
                         Spacer(Modifier.weight(1f))
                         if (isFetching) {
                             CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
@@ -975,7 +975,7 @@ fun SettingsScreen(
                                 Spacer(Modifier.width(8.dp))
                                 Text(modelId, fontSize = 13.sp,
                                     fontWeight = if (isFetchedSelected) FontWeight.Bold else FontWeight.Normal,
-                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f))
+                                    color = EBookTheme.colors.textPrimary)
                             }
                         }
                     }
@@ -1049,7 +1049,7 @@ fun SettingsScreen(
                     Text(
                         "输入正则表达式来匹配章节标题。\n示例：^\\s*第[\\d]+章\\s+.*$ 可匹配「第1章 开端」。",
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                        color = EBookTheme.colors.textSecondary,
                     )
                     Spacer(Modifier.height(12.dp))
                     OutlinedTextField(
@@ -1098,8 +1098,8 @@ fun SettingsScreen(
                         style = MaterialTheme.typography.bodyMedium)
                     Spacer(Modifier.height(16.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("0.5x", fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f))
+                        Text("0.5x", style = EBookTheme.typography.numericCaption,
+                            color = EBookTheme.colors.textSecondary)
                         Slider(
                             value = speedSlider,
                             onValueChange = { speedSlider = it },
@@ -1107,8 +1107,8 @@ fun SettingsScreen(
                             steps = 14, // 0.1 increments
                             modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
                         )
-                        Text("2.0x", fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f))
+                        Text("2.0x", style = EBookTheme.typography.numericCaption,
+                            color = EBookTheme.colors.textSecondary)
                     }
                 }
             },
@@ -1137,7 +1137,7 @@ fun SettingsScreen(
                     Text(
                         "拆书会逐章调用 AI 生成摘要并合并为全书总结，消耗 AI 模型的 token（输入 + 输出），费用与书籍字数和所选挡位成正比。逐章用低价模型可显著省钱。",
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
+                        color = EBookTheme.colors.textSecondary,
                     )
                     Spacer(Modifier.height(12.dp))
                     Text("逐章模型（低价）", fontWeight = FontWeight.Medium, fontSize = 14.sp)
@@ -1174,7 +1174,7 @@ fun SettingsScreen(
                     )
                     Spacer(Modifier.height(8.dp))
                     Text("总结模型：沿用主设置", fontWeight = FontWeight.Medium, fontSize = 14.sp,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
+                        color = EBookTheme.colors.textSecondary)
                 }
             },
             confirmButton = {
@@ -1222,7 +1222,7 @@ fun SettingsScreen(
                                 Column(Modifier.weight(1f)) {
                                     Text(info.title, fontSize = 14.sp, maxLines = 1)
                                     Text("索引块数：${info.count}", fontSize = 12.sp,
-                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f))
+                                        color = EBookTheme.colors.textSecondary)
                                 }
                                 Text("删除", fontSize = 13.sp, color = MaterialTheme.colorScheme.error)
                             }
@@ -1263,9 +1263,9 @@ fun SettingsScreen(
                     Column(Modifier.verticalScroll(rememberScrollState())) {
                         StorageRow("书籍文件", d.booksBytes)
                         Text("文件 ${d.bookFileCount} 个 / 书架 ${d.bookCount} 本", fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
+                            color = EBookTheme.colors.textSecondary)
                         Text(d.bookBreakdown, fontSize = 12.sp, lineHeight = 18.sp,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
+                            color = EBookTheme.colors.textSecondary)
                         Spacer(Modifier.height(8.dp))
                         StorageRow("封面", d.coversBytes)
                         StorageRow("检索索引", d.indexBytes)
@@ -1275,7 +1275,7 @@ fun SettingsScreen(
                         Spacer(Modifier.height(8.dp))
                         Text("检索索引是「对书籍使用 AI 对话/拆书」时，把全书正文按段存进数据库以便快速检索；删除索引可释放这部分空间，下次使用会自动重建。",
                             fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f))
+                            color = EBookTheme.colors.textSecondary)
                     }
                 }
             },
@@ -1315,7 +1315,7 @@ fun SettingsScreen(
                     if (ttsEngines.isEmpty()) {
                         Spacer(Modifier.height(8.dp))
                         Text("未找到已安装的语音引擎", fontSize = 13.sp,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f))
+                            color = EBookTheme.colors.textSecondary)
                     }
                     ttsEngines.forEach { engine ->
                         val isSelected = engine.packageName == selectedTtsEngine
@@ -1339,7 +1339,7 @@ fun SettingsScreen(
                             Column {
                                 Text(engine.label, fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal)
                                 Text(engine.packageName, fontSize = 11.sp,
-                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f))
+                                    color = EBookTheme.colors.textTertiary)
                             }
                         }
                     }
@@ -1549,7 +1549,7 @@ private fun ProviderOption(selected: Boolean, title: String, subtitle: String, o
         Column {
             Text(title, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal)
             Text(subtitle, fontSize = 11.sp,
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f))
+                color = EBookTheme.colors.textTertiary)
         }
     }
 }
@@ -1569,7 +1569,7 @@ private fun TtsConfigTextDialog(
         text = {
             Column {
                 Text(description, style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
+                    color = EBookTheme.colors.textSecondary)
                 Spacer(Modifier.height(12.dp))
                 OutlinedTextField(
                     value = input,
@@ -1601,7 +1601,7 @@ private fun TtsPickerDialog(
         text = {
             Column {
                 Text(description, style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
+                    color = EBookTheme.colors.textSecondary)
                 Spacer(Modifier.height(12.dp))
                 OutlinedTextField(
                     value = input,
@@ -1635,17 +1635,18 @@ private fun TtsPickerDialog(
 }
 
 @Composable
-private fun SettingsSection(title: String) {
+internal fun SettingsSection(title: String) {
     Text(title, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-        color = MaterialTheme.colorScheme.primary)
-    Spacer(Modifier.height(8.dp))
+        color = EBookTheme.colors.accent)
+    Spacer(Modifier.height(EBookTheme.spacing.sm))
 }
 
 @Composable
 private fun StorageRow(label: String, bytes: Long) {
     Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(label, fontSize = 14.sp, modifier = Modifier.weight(1f))
-        Text(formatBytes(bytes), fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f))
+        Text(formatBytes(bytes), style = EBookTheme.typography.numericCaption.copy(fontSize = 14.sp),
+            color = EBookTheme.colors.textSecondary)
     }
 }
 
@@ -1657,7 +1658,7 @@ private fun formatBytes(bytes: Long): String = when {
 }
 
 @Composable
-private fun SettingsItem(
+internal fun SettingsItem(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     title: String,
     subtitle: String,
@@ -1666,24 +1667,24 @@ private fun SettingsItem(
 ) {
     Card(
         modifier = (if (onClick != null) Modifier.fillMaxWidth().clickable(onClick = onClick) else Modifier.fillMaxWidth()),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        colors = CardDefaults.cardColors(containerColor = EBookTheme.colors.surfacePrimary),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
     ) {
-        Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(icon, null, Modifier.padding(end = 16.dp).size(24.dp), tint = MaterialTheme.colorScheme.primary)
+        Row(Modifier.fillMaxWidth().padding(EBookTheme.spacing.lg), verticalAlignment = Alignment.CenterVertically) {
+            Icon(icon, null, Modifier.padding(end = EBookTheme.spacing.lg).size(24.dp), tint = EBookTheme.colors.accent)
             Column(Modifier.weight(1f)) {
                 Text(title, style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium))
                 Text(subtitle, style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
+                    color = EBookTheme.colors.textSecondary)
             }
-            if (trailing != null) { Spacer(Modifier.width(8.dp)); trailing() }
+            if (trailing != null) { Spacer(Modifier.width(EBookTheme.spacing.sm)); trailing() }
         }
     }
 }
 
 /** A plugin entry in the plugin repository. */
 @Composable
-private fun PluginItem(
+internal fun PluginItem(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     name: String,
     description: String,
@@ -1692,22 +1693,22 @@ private fun PluginItem(
     onToggle: (Boolean) -> Unit,
 ) {
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+        Modifier.fillMaxWidth().padding(horizontal = EBookTheme.spacing.lg, vertical = EBookTheme.spacing.md),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(icon, null, Modifier.size(36.dp).padding(4.dp),
-            tint = if (enabled) MaterialTheme.colorScheme.primary
-                   else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.3f))
-        Spacer(Modifier.width(12.dp))
+        Icon(icon, null, Modifier.size(36.dp).padding(EBookTheme.spacing.xs),
+            tint = if (enabled) EBookTheme.colors.accent
+                   else EBookTheme.colors.textTertiary)
+        Spacer(Modifier.width(EBookTheme.spacing.md))
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
                 Spacer(Modifier.width(6.dp))
-                Text("v$version", fontSize = 11.sp,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f))
+                Text("v$version", style = EBookTheme.typography.numericCaption,
+                    color = EBookTheme.colors.textTertiary)
             }
             Text(description, fontSize = 12.sp,
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f))
+                color = EBookTheme.colors.textSecondary)
         }
         Switch(checked = enabled, onCheckedChange = onToggle)
     }
@@ -1715,7 +1716,7 @@ private fun PluginItem(
 
 /** A configuration row within a plugin's expanded settings. */
 @Composable
-private fun PluginConfigItem(
+internal fun PluginConfigItem(
     label: String,
     value: String,
     onClick: () -> Unit,
@@ -1724,9 +1725,9 @@ private fun PluginConfigItem(
         Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(label, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f))
+        Text(label, fontSize = 13.sp, color = EBookTheme.colors.textSecondary)
         Spacer(Modifier.weight(1f))
-        Text(value, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f),
+        Text(value, fontSize = 13.sp, color = EBookTheme.colors.textTertiary,
             maxLines = 1)
     }
 }

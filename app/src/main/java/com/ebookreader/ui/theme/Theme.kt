@@ -2,39 +2,65 @@ package com.ebookreader.ui.theme
 
 import android.app.Activity
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 
-private val LightColors = lightColorScheme(
-    primary = Color(0xFF5B4636),
-    onPrimary = Color.White,
-    primaryContainer = Color(0xFFE0D5C7),
-    surface = Color.White,
-    onSurface = Color(0xFF2C1810),
-    onSurfaceVariant = Color(0xFF8B6F47),
-    background = Color(0xFFFFF8F0),
-    onBackground = Color(0xFF2C1810),
-)
+private fun AppColorPalette.toMaterialColorScheme(darkTheme: Boolean): ColorScheme =
+    if (darkTheme) {
+        darkColorScheme(
+            primary = accent,
+            onPrimary = onAccent,
+            primaryContainer = accentContainer,
+            onPrimaryContainer = onAccentContainer,
+            secondary = accent,
+            onSecondary = onAccent,
+            secondaryContainer = surfaceElevated,
+            onSecondaryContainer = textPrimary,
+            background = background,
+            onBackground = textPrimary,
+            surface = surfacePrimary,
+            onSurface = textPrimary,
+            surfaceVariant = surfaceElevated,
+            onSurfaceVariant = textSecondary,
+            outline = divider,
+            outlineVariant = divider,
+            error = danger,
+            onError = onDanger,
+        )
+    } else {
+        lightColorScheme(
+            primary = accent,
+            onPrimary = onAccent,
+            primaryContainer = accentContainer,
+            onPrimaryContainer = onAccentContainer,
+            secondary = accent,
+            onSecondary = onAccent,
+            secondaryContainer = surfaceElevated,
+            onSecondaryContainer = textPrimary,
+            background = background,
+            onBackground = textPrimary,
+            surface = surfacePrimary,
+            onSurface = textPrimary,
+            surfaceVariant = surfaceElevated,
+            onSurfaceVariant = textSecondary,
+            outline = divider,
+            outlineVariant = divider,
+            error = danger,
+            onError = onDanger,
+        )
+    }
 
-private val DarkColors = darkColorScheme(
-    primary = Color(0xFFB8A88A),
-    onPrimary = Color(0xFF2C1810),
-    primaryContainer = Color(0xFF4A3728),
-    surface = Color(0xFF2A2A2A),
-    onSurface = Color(0xFFC8C0B0),
-    onSurfaceVariant = Color(0xFF8A8070),
-    background = Color(0xFF1A1A1A),
-    onBackground = Color(0xFFC8C0B0),
-)
-
-/** 「已阅」标签 chip 的配色，按系统深浅主题区分（深色用木纹棕，浅色用暖白底）。 */
+/** 「已阅 / 置顶」专属标签胶囊配色，自动跟随当前 EBookReaderTheme 深浅调色盘。 */
 data class ReadTagChipColors(
     val container: Color,
     val label: Color,
@@ -44,22 +70,25 @@ data class ReadTagChipColors(
 
 @Composable
 fun readTagChipColors(): ReadTagChipColors {
-    val dark = isSystemInDarkTheme()
-    return if (dark) {
-        ReadTagChipColors(
-            container = Color(0xFF363029),
-            label = Color(0xFFC9BFA8),
-            selectedContainer = Color(0xFFBFA77D),
-            selectedLabel = Color(0xFF3E2723),
-        )
-    } else {
-        ReadTagChipColors(
-            container = Color(0xFFEDE3D2),
-            label = Color(0xFF6B4E2E),
-            selectedContainer = Color(0xFFBFA77D),
-            selectedLabel = Color(0xFF3E2723),
-        )
-    }
+    val palette = EBookTheme.colors
+    return ReadTagChipColors(
+        container = palette.specialTagBg,
+        label = palette.specialTagText,
+        selectedContainer = palette.specialTagSelectedBg,
+        selectedLabel = palette.specialTagSelectedText,
+    )
+}
+
+/** 业务组件读取设计令牌的统一入口（如 `EBookTheme.colors.textSecondary`、`EBookTheme.radius.bookCover`）。 */
+object EBookTheme {
+    val colors: AppColorPalette
+        @Composable
+        @ReadOnlyComposable
+        get() = LocalAppColors.current
+
+    val radius: AppRadius get() = AppRadius
+    val spacing: AppSpacing get() = AppSpacing
+    val typography: AppTypography get() = AppTypography
 }
 
 @Composable
@@ -67,19 +96,25 @@ fun EBookReaderTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     content: @Composable () -> Unit,
 ) {
-    val colorScheme = if (darkTheme) DarkColors else LightColors
+    val appColors = if (darkTheme) DarkColorTokens else LightColorTokens
+    val colorScheme = appColors.toMaterialColorScheme(darkTheme)
 
     val view = LocalView.current
     if (!view.isInEditMode) {
         SideEffect {
-            val window = (view.context as Activity).window
+            val window = (view.context as? Activity)?.window ?: return@SideEffect
+            @Suppress("DEPRECATION")
             window.statusBarColor = colorScheme.background.toArgb()
             WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = !darkTheme
         }
     }
 
-    MaterialTheme(
-        colorScheme = colorScheme,
-        content = content,
-    )
+    CompositionLocalProvider(LocalAppColors provides appColors) {
+        MaterialTheme(
+            colorScheme = colorScheme,
+            typography = AppTypography.materialTypography,
+            shapes = AppShapes,
+            content = content,
+        )
+    }
 }

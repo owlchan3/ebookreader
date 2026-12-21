@@ -645,13 +645,13 @@ fun ReaderScreen(
                 )
             }
 
-            // 顶部留白处小字灰色显示当前章节名（靠左、最多两行）
+            // 顶部留白处小字显示当前章节名（靠左、最多两行）
             if (currentChapterTitle.isNotEmpty() && !isUiVisible) {
                 Text(
                     currentChapterTitle,
                     Modifier.align(Alignment.TopStart).padding(start = 16.dp, end = 16.dp, top = 6.dp),
                     fontSize = 11.sp,
-                    color = Color.Gray.copy(alpha = 0.7f),
+                    color = com.ebookreader.ui.theme.EBookTheme.colors.textTertiary,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )

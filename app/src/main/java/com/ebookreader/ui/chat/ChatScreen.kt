@@ -75,6 +75,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.ebookreader.domain.model.Book
+import com.ebookreader.ui.theme.EBookTheme
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -150,7 +151,7 @@ fun ChatScreen(
                         Text(book?.title ?: "AI 对话", maxLines = 1, fontSize = 16.sp)
                         if (selectedConvId != null) {
                             Text("已选择对话", fontSize = 11.sp,
-                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f))
+                                color = EBookTheme.colors.textSecondary)
                         }
                     }
                 },
@@ -169,9 +170,9 @@ fun ChatScreen(
                             contentDescription = "诊断信息",
                             modifier = Modifier.size(20.dp),
                             tint = if (showDiagnostic)
-                                MaterialTheme.colorScheme.primary
+                                EBookTheme.colors.accent
                             else
-                                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                                EBookTheme.colors.textSecondary,
                         )
                     }
                     IconButton(onClick = { viewModel.createNewConversation() }) {
@@ -207,14 +208,14 @@ fun ChatScreen(
                         Modifier
                             .width(280.dp)
                             .fillMaxHeight()
-                            .background(MaterialTheme.colorScheme.surfaceVariant)
-                            .padding(12.dp)
+                            .background(EBookTheme.colors.surfaceElevated)
+                            .padding(EBookTheme.spacing.md)
                     ) {
                         Text("历史对话", fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                        Spacer(Modifier.height(8.dp))
+                        Spacer(Modifier.height(EBookTheme.spacing.sm))
                         if (conversations.isEmpty()) {
                             Text("暂无对话", fontSize = 13.sp,
-                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f))
+                                color = EBookTheme.colors.textTertiary)
                         } else {
                             LazyColumn(Modifier.weight(1f)) {
                                 items(conversations, key = { it.id }) { conv ->
@@ -227,8 +228,8 @@ fun ChatScreen(
                                             },
                                         colors = CardDefaults.cardColors(
                                             containerColor = if (selectedConvId == conv.id)
-                                                MaterialTheme.colorScheme.primaryContainer
-                                            else MaterialTheme.colorScheme.surface
+                                                EBookTheme.colors.accentContainer
+                                            else EBookTheme.colors.surfacePrimary
                                         ),
                                     ) {
                                         Row(Modifier.padding(10.dp),
@@ -238,15 +239,15 @@ fun ChatScreen(
                                                     fontWeight = FontWeight.Medium,
                                                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                                                 Text(formatTimestamp(conv.updatedTimestamp),
-                                                    fontSize = 11.sp,
-                                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f))
+                                                    style = EBookTheme.typography.numericCaption,
+                                                    color = EBookTheme.colors.textTertiary)
                                             }
                                             IconButton(
                                                 onClick = { viewModel.deleteConversation(conv.id) },
                                                 modifier = Modifier.size(28.dp),
                                             ) {
                                                 Icon(Icons.Default.Delete, "删除", Modifier.size(16.dp),
-                                                    tint = MaterialTheme.colorScheme.error.copy(alpha = 0.7f))
+                                                    tint = EBookTheme.colors.danger)
                                             }
                                         }
                                     }
@@ -264,36 +265,36 @@ fun ChatScreen(
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 if (isLoadingBook) {
                                     CircularProgressIndicator(Modifier.size(36.dp))
-                                    Spacer(Modifier.height(12.dp))
+                                    Spacer(Modifier.height(EBookTheme.spacing.md))
                                     Text("正在加载《${book?.title ?: "…"}》…", fontSize = 14.sp,
-                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f))
+                                        color = EBookTheme.colors.textSecondary)
                                 } else {
                                     Icon(Icons.AutoMirrored.Filled.Message, null, Modifier.size(64.dp),
-                                        tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.3f))
-                                    Spacer(Modifier.height(16.dp))
+                                        tint = EBookTheme.colors.accent.copy(alpha = 0.35f))
+                                    Spacer(Modifier.height(EBookTheme.spacing.lg))
                                     if (loadError != null) {
-                                        Text("⚠ 书籍导入异常", fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.error)
-                                        Spacer(Modifier.height(4.dp))
+                                        Text("⚠ 书籍导入异常", fontWeight = FontWeight.Medium, color = EBookTheme.colors.danger)
+                                        Spacer(Modifier.height(EBookTheme.spacing.xs))
                                         Text(loadError!!, fontSize = 12.sp,
-                                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f),
-                                            modifier = Modifier.padding(horizontal = 32.dp))
+                                            color = EBookTheme.colors.textSecondary,
+                                            modifier = Modifier.padding(horizontal = EBookTheme.spacing.xxl))
                                     } else {
                                         Text("点击 + 新建对话",
-                                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f))
+                                            color = EBookTheme.colors.textTertiary)
                                     }
-                                    Spacer(Modifier.height(8.dp))
+                                    Spacer(Modifier.height(EBookTheme.spacing.sm))
                                     TextButton(onClick = { viewModel.createNewConversation() }) {
                                         Text("开始对话")
                                     }
                                     // Diagnostic toggle
-                                    Spacer(Modifier.height(4.dp))
+                                    Spacer(Modifier.height(EBookTheme.spacing.xs))
                                     TextButton(onClick = { showDiagnostic = !showDiagnostic }) {
                                         Icon(
                                             Icons.Default.Build,
                                             contentDescription = null,
                                             modifier = Modifier.size(16.dp),
                                         )
-                                        Spacer(Modifier.width(4.dp))
+                                        Spacer(Modifier.width(EBookTheme.spacing.xs))
                                         Text(if (showDiagnostic) "隐藏诊断" else "诊断信息",
                                             fontSize = 12.sp)
                                     }
@@ -304,19 +305,19 @@ fun ChatScreen(
                                             Modifier
                                                 .fillMaxWidth()
                                                 .weight(1f)
-                                                .padding(horizontal = 12.dp)
+                                                .padding(horizontal = EBookTheme.spacing.md)
                                                 .verticalScroll(scrollStateV)
                                                 .horizontalScroll(scrollStateH)
                                                 .background(
-                                                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                                                    RoundedCornerShape(8.dp),
+                                                    EBookTheme.colors.surfaceElevated,
+                                                    RoundedCornerShape(EBookTheme.radius.card),
                                                 )
-                                                .padding(8.dp),
+                                                .padding(EBookTheme.spacing.sm),
                                         ) {
                                             Text(
                                                 diagnostic,
                                                 fontSize = 10.sp,
-                                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                                                color = EBookTheme.colors.textSecondary,
                                             )
                                         }
                                     }
@@ -333,22 +334,22 @@ fun ChatScreen(
                                     .fillMaxWidth()
                                     .heightIn(max = 200.dp)
                                     .background(
-                                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                                        RoundedCornerShape(8.dp),
+                                        EBookTheme.colors.surfaceElevated,
+                                        RoundedCornerShape(EBookTheme.radius.card),
                                     )
-                                    .padding(8.dp)
+                                    .padding(EBookTheme.spacing.sm)
                                     .verticalScroll(scrollStateV)
                                     .horizontalScroll(scrollStateH),
                             ) {
                                 Text(
                                     diagnostic,
                                     fontSize = 10.sp,
-                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                                    color = EBookTheme.colors.textSecondary,
                                 )
                             }
                         }
                         LazyColumn(
-                            modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp),
+                            modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = EBookTheme.spacing.md),
                             state = listState,
                         ) {
                             // 对话开始前的水印：发送第一条消息后消失
@@ -359,14 +360,14 @@ fun ChatScreen(
                                             Text(
                                                 "进行ai拆书以获得更好的对话效果",
                                                 fontSize = 13.sp,
-                                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.2f),
+                                                color = EBookTheme.colors.textTertiary,
                                             )
                                             indexProgress?.let {
-                                                Spacer(Modifier.height(8.dp))
+                                                Spacer(Modifier.height(EBookTheme.spacing.sm))
                                                 Text(
                                                     it,
                                                     fontSize = 12.sp,
-                                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f),
+                                                    color = EBookTheme.colors.textTertiary,
                                                 )
                                             }
                                         }
@@ -380,37 +381,37 @@ fun ChatScreen(
                             if (isThinking && streamingContent.isEmpty() && isActiveConversation) {
                                 item {
                                     Row(
-                                        Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                                        Modifier.fillMaxWidth().padding(vertical = EBookTheme.spacing.xs),
                                         horizontalArrangement = Arrangement.Start,
                                     ) {
                                         Box(
                                             Modifier
-                                                .clip(RoundedCornerShape(16.dp, 16.dp, 16.dp, 4.dp))
-                                                .background(MaterialTheme.colorScheme.surfaceVariant)
-                                                .padding(12.dp),
+                                                .clip(RoundedCornerShape(EBookTheme.radius.sheet, EBookTheme.radius.sheet, EBookTheme.radius.sheet, EBookTheme.spacing.xs))
+                                                .background(EBookTheme.colors.surfaceElevated)
+                                                .padding(EBookTheme.spacing.md),
                                         ) {
                                             Column {
-                                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                                CircularProgressIndicator(
-                                                    Modifier.size(14.dp),
-                                                    strokeWidth = 2.dp,
-                                                )
-                                                Spacer(Modifier.width(8.dp))
-                                                Text(
-                                                    "正在检索相关内容…",
-                                                    fontSize = 13.sp,
-                                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
-                                                )
+                                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                                    CircularProgressIndicator(
+                                                        Modifier.size(14.dp),
+                                                        strokeWidth = 2.dp,
+                                                    )
+                                                    Spacer(Modifier.width(EBookTheme.spacing.sm))
+                                                    Text(
+                                                        "正在检索相关内容…",
+                                                        fontSize = 13.sp,
+                                                        color = EBookTheme.colors.textSecondary,
+                                                    )
+                                                }
+                                                if (tokenEstimate.isNotEmpty()) {
+                                                    Spacer(Modifier.height(EBookTheme.spacing.xs))
+                                                    Text(
+                                                        tokenEstimate,
+                                                        style = EBookTheme.typography.numericCaption,
+                                                        color = EBookTheme.colors.accent,
+                                                    )
+                                                }
                                             }
-                                            if (tokenEstimate.isNotEmpty()) {
-                                                Spacer(Modifier.height(4.dp))
-                                                Text(
-                                                    tokenEstimate,
-                                                    fontSize = 11.sp,
-                                                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.7f),
-                                                )
-                                            }
-                                        }
                                         }
                                     }
                                 }
@@ -443,30 +444,30 @@ fun ChatScreen(
                                     contentDescription = null,
                                     modifier = Modifier.size(16.dp),
                                     tint = if (chapterFilter.isNotEmpty())
-                                        MaterialTheme.colorScheme.primary
+                                        EBookTheme.colors.accent
                                     else
-                                        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f),
+                                        EBookTheme.colors.textTertiary,
                                 )
-                                Spacer(Modifier.width(4.dp))
+                                Spacer(Modifier.width(EBookTheme.spacing.xs))
                                 Text(
                                     if (chapterFilter.isEmpty()) "指定章节："
                                     else "已选 ${chapterFilter.size} 章：",
                                     fontSize = 11.sp,
-                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                                    color = EBookTheme.colors.textSecondary,
                                 )
                                 if (chapterFilter.isNotEmpty()) {
                                     // Show selected chapter names as compact chips
                                     chapterFilter.take(3).forEach { name ->
-                                        Spacer(Modifier.width(4.dp))
+                                        Spacer(Modifier.width(EBookTheme.spacing.xs))
                                         Text(
                                             name,
                                             fontSize = 10.sp,
-                                            color = MaterialTheme.colorScheme.primary,
+                                            color = EBookTheme.colors.onAccentContainer,
                                             maxLines = 1,
                                             modifier = Modifier
                                                 .background(
-                                                    MaterialTheme.colorScheme.primaryContainer,
-                                                    RoundedCornerShape(6.dp),
+                                                    EBookTheme.colors.accentContainer,
+                                                    RoundedCornerShape(EBookTheme.radius.small),
                                                 )
                                                 .padding(horizontal = 6.dp, vertical = 2.dp),
                                         )
@@ -475,7 +476,7 @@ fun ChatScreen(
                                         Text(
                                             " +${chapterFilter.size - 3}",
                                             fontSize = 10.sp,
-                                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f),
+                                            color = EBookTheme.colors.textSecondary,
                                         )
                                     }
                                     Spacer(Modifier.width(4.dp))
@@ -513,8 +514,8 @@ fun ChatScreen(
                                             Spacer(Modifier.weight(1f))
                                             Text(
                                                 "${chapterFilter.size}/${flatChapters.size}",
-                                                fontSize = 13.sp,
-                                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f),
+                                                style = EBookTheme.typography.numericCaption.copy(fontSize = 13.sp),
+                                                color = EBookTheme.colors.textSecondary,
                                             )
                                         }
                                     },
@@ -559,8 +560,8 @@ fun ChatScreen(
                                                     item {
                                                         Text(
                                                             "无匹配章节",
-                                                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f),
-                                                            modifier = Modifier.padding(16.dp),
+                                                            color = EBookTheme.colors.textTertiary,
+                                                            modifier = Modifier.padding(EBookTheme.spacing.lg),
                                                         )
                                                     }
                                                 }
@@ -615,8 +616,8 @@ fun ChatScreen(
                             ) {
                                 Icon(Icons.AutoMirrored.Filled.Send, "发送", Modifier.size(22.dp),
                                     tint = if (inputText.isNotBlank() && !isStreaming)
-                                        MaterialTheme.colorScheme.primary
-                                    else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.3f))
+                                        EBookTheme.colors.accent
+                                    else EBookTheme.colors.textTertiary)
                             }
                         }
 
@@ -674,8 +675,8 @@ fun ChatScreen(
                 Column {
                     Text("选择要加入对话上下文的书籍，AI 将会参考这些书籍的内容回答问题。",
                         fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
-                    Spacer(Modifier.height(8.dp))
+                        color = EBookTheme.colors.textSecondary)
+                    Spacer(Modifier.height(EBookTheme.spacing.sm))
                     OutlinedTextField(
                         value = searchQuery,
                         onValueChange = { searchQuery = it },
@@ -683,10 +684,10 @@ fun ChatScreen(
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true,
                     )
-                    Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(EBookTheme.spacing.sm))
                     if (filteredBooks.isEmpty()) {
                         Text(if (searchQuery.isEmpty()) "没有更多可导入的书籍" else "未找到匹配的书籍",
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f),
+                            color = EBookTheme.colors.textTertiary,
                             fontSize = 13.sp)
                     } else {
                         LazyColumn(Modifier.height(300.dp)) {
@@ -700,19 +701,19 @@ fun ChatScreen(
                                             if (b.id in decomposedBookIds) {
                                                 Spacer(Modifier.width(6.dp))
                                                 Text("已拆书", fontSize = 10.sp,
-                                                    color = MaterialTheme.colorScheme.primary,
+                                                    color = EBookTheme.colors.accent,
                                                     fontWeight = FontWeight.Bold,
                                                     modifier = Modifier
                                                         .background(
-                                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
-                                                            RoundedCornerShape(4.dp),
+                                                            EBookTheme.colors.accentContainer,
+                                                            RoundedCornerShape(EBookTheme.spacing.xs),
                                                         )
                                                         .padding(horizontal = 4.dp, vertical = 1.dp))
                                             }
                                         }
                                         if (b.author.isNotEmpty())
                                             Text(b.author, fontSize = 12.sp,
-                                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f))
+                                                color = EBookTheme.colors.textSecondary)
                                     }
                                     IconButton(
                                         onClick = { viewModel.importBook(b.id) },
@@ -750,7 +751,7 @@ private fun parseStoredMessage(content: String): ParsedMessage {
 }
 
 @Composable
-private fun MessageBubble(
+internal fun MessageBubble(
     msg: com.ebookreader.domain.model.ChatMessage,
     onToggleReasoning: (() -> Unit)?,
 ) {
@@ -758,18 +759,18 @@ private fun MessageBubble(
     val parsed = if (!isUser) parseStoredMessage(msg.content) else null
     var showStoredReasoning by remember { mutableStateOf(false) }
 
-    Column(Modifier.fillMaxWidth().padding(vertical = 4.dp),
+    Column(Modifier.fillMaxWidth().padding(vertical = EBookTheme.spacing.xs),
         horizontalAlignment = if (isUser) Alignment.End else Alignment.Start) {
         Text(if (isUser) "你" else "AI", fontSize = 11.sp,
-            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f),
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp))
+            color = EBookTheme.colors.textTertiary,
+            modifier = Modifier.padding(horizontal = EBookTheme.spacing.sm, vertical = 2.dp))
         Box(Modifier.widthIn(max = 300.dp).clip(RoundedCornerShape(
-            topStart = 16.dp, topEnd = 16.dp,
-            bottomStart = if (isUser) 16.dp else 4.dp,
-            bottomEnd = if (isUser) 4.dp else 16.dp))
-            .background(if (isUser) MaterialTheme.colorScheme.primary
-            else MaterialTheme.colorScheme.surfaceVariant)
-            .padding(12.dp)) {
+            topStart = EBookTheme.radius.sheet, topEnd = EBookTheme.radius.sheet,
+            bottomStart = if (isUser) EBookTheme.radius.sheet else EBookTheme.spacing.xs,
+            bottomEnd = if (isUser) EBookTheme.spacing.xs else EBookTheme.radius.sheet))
+            .background(if (isUser) EBookTheme.colors.accent
+            else EBookTheme.colors.surfaceElevated)
+            .padding(EBookTheme.spacing.md)) {
             Column {
                 // Collapsible reasoning section for stored messages
                 if (parsed != null && parsed.reasoning.isNotEmpty()) {
@@ -782,27 +783,27 @@ private fun MessageBubble(
                             Icons.Default.Psychology,
                             contentDescription = null,
                             modifier = Modifier.size(14.dp),
-                            tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.7f),
+                            tint = EBookTheme.colors.accent,
                         )
-                        Spacer(Modifier.width(4.dp))
+                        Spacer(Modifier.width(EBookTheme.spacing.xs))
                         Text("思考过程",
                             fontSize = 11.sp,
-                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.7f))
+                            color = EBookTheme.colors.accent)
                         Spacer(Modifier.weight(1f))
                         Text(if (showStoredReasoning) "▲" else "▼",
                             fontSize = 10.sp,
-                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.5f))
+                            color = EBookTheme.colors.textSecondary)
                     }
                     if (showStoredReasoning) {
                         Box(Modifier.fillMaxWidth()
                             .background(
-                                MaterialTheme.colorScheme.surface.copy(alpha = 0.6f),
-                                RoundedCornerShape(6.dp))
+                                EBookTheme.colors.surfacePrimary,
+                                RoundedCornerShape(EBookTheme.radius.small))
                             .padding(6.dp)) {
                             SelectionContainer {
                                 Text(parsed.reasoning,
                                     fontSize = 12.sp,
-                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                                    color = EBookTheme.colors.textSecondary,
                                     lineHeight = 18.sp)
                             }
                         }
@@ -813,11 +814,11 @@ private fun MessageBubble(
                     val answerText = if (parsed != null) parsed.answer else msg.content
                     if (isUser) {
                         Text(answerText,
-                            color = MaterialTheme.colorScheme.onPrimary,
+                            color = EBookTheme.colors.onAccent,
                             fontSize = 15.sp)
                     } else {
                         Text(parseMarkdown(answerText),
-                            color = MaterialTheme.colorScheme.onSurface,
+                            color = EBookTheme.colors.textPrimary,
                             fontSize = 15.sp)
                     }
                 }
@@ -827,7 +828,7 @@ private fun MessageBubble(
 }
 
 @Composable
-private fun StreamingBubble(
+internal fun StreamingBubble(
     content: String,
     reasoningContent: String,
     isReasoning: Boolean,
@@ -838,20 +839,20 @@ private fun StreamingBubble(
     val thinkingSec = if (thinkingTimeMs > 0) thinkingTimeMs / 1000.0 else 0.0
     val hasReasoning = reasoningContent.isNotEmpty()
 
-    Column(Modifier.fillMaxWidth().padding(vertical = 4.dp),
+    Column(Modifier.fillMaxWidth().padding(vertical = EBookTheme.spacing.xs),
         horizontalAlignment = Alignment.Start) {
         Text("AI", fontSize = 11.sp,
-            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f),
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp))
+            color = EBookTheme.colors.textTertiary,
+            modifier = Modifier.padding(horizontal = EBookTheme.spacing.sm, vertical = 2.dp))
 
         // Reasoning panel (collapsible)
         if (hasReasoning) {
             Box(
                 Modifier
                     .widthIn(max = 300.dp)
-                    .clip(RoundedCornerShape(16.dp, 16.dp, 16.dp, 4.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant)
-                    .padding(12.dp),
+                    .clip(RoundedCornerShape(EBookTheme.radius.sheet, EBookTheme.radius.sheet, EBookTheme.radius.sheet, EBookTheme.spacing.xs))
+                    .background(EBookTheme.colors.surfaceElevated)
+                    .padding(EBookTheme.spacing.md),
             ) {
                 Column {
                     Row(
@@ -862,33 +863,33 @@ private fun StreamingBubble(
                             Icons.Default.Psychology,
                             contentDescription = null,
                             modifier = Modifier.size(14.dp),
-                            tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.7f),
+                            tint = EBookTheme.colors.accent,
                         )
-                        Spacer(Modifier.width(4.dp))
+                        Spacer(Modifier.width(EBookTheme.spacing.xs))
                         Text(
                             if (isReasoning) "思考中…" else "已思考 " + "%.1f".format(thinkingSec) + "秒",
-                            fontSize = 11.sp,
-                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.7f))
+                            style = EBookTheme.typography.numericCaption,
+                            color = EBookTheme.colors.accent)
                         Spacer(Modifier.weight(1f))
                         Icon(
                             if (showReasoning) Icons.Default.Close else Icons.AutoMirrored.Filled.Message,
                             contentDescription = null,
                             modifier = Modifier.size(14.dp),
-                            tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.5f),
+                            tint = EBookTheme.colors.textSecondary,
                         )
                     }
                     if (showReasoning) {
-                        Spacer(Modifier.height(4.dp))
+                        Spacer(Modifier.height(EBookTheme.spacing.xs))
                         Box(Modifier.fillMaxWidth()
                             .background(
-                                MaterialTheme.colorScheme.surface.copy(alpha = 0.6f),
-                                RoundedCornerShape(6.dp))
+                                EBookTheme.colors.surfacePrimary,
+                                RoundedCornerShape(EBookTheme.radius.small))
                             .padding(6.dp)) {
                             SelectionContainer {
                                 Text(
                                     reasoningContent,
                                     fontSize = 12.sp,
-                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                                    color = EBookTheme.colors.textSecondary,
                                     lineHeight = 18.sp,
                                 )
                             }
@@ -896,38 +897,38 @@ private fun StreamingBubble(
                     }
                 }
             }
-            Spacer(Modifier.height(4.dp))
+            Spacer(Modifier.height(EBookTheme.spacing.xs))
         }
 
         // Answer bubble — 流式输出期间文本每个 token 都会重绘，SelectionContainer 的长按选择
         // 会被下一次重绘瞬间重置（表现为"有时选不中"）。流式阶段用普通 Text，落库后由
         // MessageBubble 里的 SelectionContainer 提供可选文本。
         Box(Modifier.widthIn(max = 300.dp)
-            .clip(RoundedCornerShape(16.dp, 16.dp, 16.dp, 4.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant)
-            .padding(12.dp)) {
+            .clip(RoundedCornerShape(EBookTheme.radius.sheet, EBookTheme.radius.sheet, EBookTheme.radius.sheet, EBookTheme.spacing.xs))
+            .background(EBookTheme.colors.surfaceElevated)
+            .padding(EBookTheme.spacing.md)) {
             Text(parseMarkdown(content.ifEmpty { "…" }),
-                color = MaterialTheme.colorScheme.onSurface,
+                color = EBookTheme.colors.textPrimary,
                 fontSize = 15.sp)
         }
 
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(start = 8.dp, top = 2.dp),
+            modifier = Modifier.padding(start = EBookTheme.spacing.sm, top = 2.dp),
         ) {
             Icon(
                 Icons.Default.Psychology,
                 contentDescription = null,
                 modifier = Modifier.size(12.dp),
-                tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.6f),
+                tint = EBookTheme.colors.accent,
             )
-            Spacer(Modifier.width(4.dp))
+            Spacer(Modifier.width(EBookTheme.spacing.xs))
             Text(
                 if (isReasoning) "思考中…"
                 else if (thinkingTimeMs > 0) "已思考 " + "%.1f".format(thinkingSec) + "秒 · 正在输入…"
                 else "正在输入…",
-                fontSize = 11.sp,
-                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.6f))
+                style = EBookTheme.typography.numericCaption,
+                color = EBookTheme.colors.accent)
         }
     }
 }

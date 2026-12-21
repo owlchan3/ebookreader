@@ -41,6 +41,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.ebookreader.domain.model.Book
+import com.ebookreader.ui.theme.EBookTheme
 
 @Composable
 fun AddRelatedBookDialog(
@@ -82,8 +83,8 @@ fun AddRelatedBookDialog(
                 if (filteredBooks.isEmpty()) {
                     Text(
                         "没有找到可添加的书籍",
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f),
-                        modifier = Modifier.padding(vertical = 16.dp),
+                        color = EBookTheme.colors.textTertiary,
+                        modifier = Modifier.padding(vertical = EBookTheme.spacing.lg),
                     )
                 } else {
                     LazyColumn(
@@ -104,7 +105,9 @@ fun AddRelatedBookDialog(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Box(
-                                    modifier = Modifier.size(width = 36.dp, height = 52.dp).clip(RoundedCornerShape(4.dp)),
+                                    modifier = Modifier
+                                        .size(width = 36.dp, height = 52.dp)
+                                        .clip(RoundedCornerShape(EBookTheme.radius.bookCover)),
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     if (book.coverPath != null)
@@ -113,10 +116,10 @@ fun AddRelatedBookDialog(
                                         Icon(
                                             Icons.AutoMirrored.Filled.MenuBook, null,
                                             Modifier.size(24.dp),
-                                            tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.6f),
+                                            tint = EBookTheme.colors.accent.copy(alpha = 0.6f),
                                         )
                                 }
-                                Spacer(Modifier.width(12.dp))
+                                Spacer(Modifier.width(EBookTheme.spacing.md))
                                 Column(Modifier.weight(1f)) {
                                     Text(
                                         book.title,
@@ -129,7 +132,7 @@ fun AddRelatedBookDialog(
                                         Text(
                                             book.author,
                                             fontSize = 12.sp,
-                                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                                            color = EBookTheme.colors.textSecondary,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
                                         )

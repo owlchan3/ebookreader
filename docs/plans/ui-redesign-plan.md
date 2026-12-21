@@ -45,9 +45,9 @@
 每一阶段均严格限制在 UI/Theme 层，不触碰底层数据库、导入解析与 Readium 核心补丁（注意：修改阅读器背景/主题联动时需遵守 [../readium-patches.md](../readium-patches.md) 中的 WebView 透明背景契约）：
 
 ### 第 1 阶段：建立 `DesignTokens.kt` 与全局清扫硬编码（纯底座，零业务改动）
-- [ ] 新建 `app/src/main/java/com/ebookreader/ui/theme/DesignTokens.kt` 并接入 `Theme.kt`；
-- [ ] 清理 `SettingsScreen`、`BookshelfScreen`、`BookDetailScreen`、`ChatScreen` 中的零散硬编码 `Color(...)`，统一收敛到语义化 Token；
-- [ ] 为核心基础组件建立首批 `@Preview` 预览画板。
+- [x] 新建 `app/src/main/java/com/ebookreader/ui/theme/DesignTokens.kt` 并接入 `Theme.kt`；
+- [x] 清理 `SettingsScreen`、`BookshelfScreen`、`BookDetailScreen`、`ChatScreen` 中的零散硬编码 `Color(...)`，统一收敛到语义化 Token；
+- [x] 为核心基础组件建立首批 `@Preview` 预览画板（`CoreComponentsPreview.kt`，支持浅色/深色双模式对比）。
 
 ### 第 2 阶段：书库与书籍详情页“门面质感”焕新（视觉提升最显著）
 - [ ] **无封面书籍自动生成「素雅纸感书封」**：根据书名哈希映射低饱和度莫兰迪/宣纸配色 + 细内框装帧线 + 衬线体书名与作者排版，彻底告别简陋图标占位；

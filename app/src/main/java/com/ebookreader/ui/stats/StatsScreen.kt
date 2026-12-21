@@ -51,6 +51,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.ebookreader.data.local.entity.DailyReadingSessionEntity
 import com.ebookreader.domain.model.Book
+import com.ebookreader.ui.theme.EBookTheme
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -146,8 +147,9 @@ private fun DailyReadingChart(
 
             // Chart
             val chartHeight = 160.dp
-            val primaryColor = MaterialTheme.colorScheme.primary
-            val surfaceVariant = MaterialTheme.colorScheme.surfaceVariant
+            val primaryColor = EBookTheme.colors.accent
+            val surfaceVariant = EBookTheme.colors.divider
+            val pointSurfaceColor = EBookTheme.colors.surfacePrimary
 
             Canvas(
                 Modifier.fillMaxWidth().height(chartHeight)
@@ -197,8 +199,8 @@ private fun DailyReadingChart(
                     if (isSelected) {
                         drawCircle(primaryColor.copy(alpha = 0.25f), radius = 10f, center = point)
                     }
-                    drawCircle(if (isSelected) primaryColor else Color.White, radius = if (isSelected) 7f else 5f, center = point)
-                    drawCircle(if (isSelected) Color.White else primaryColor, radius = if (isSelected) 4f else 3f, center = point)
+                    drawCircle(if (isSelected) primaryColor else pointSurfaceColor, radius = if (isSelected) 7f else 5f, center = point)
+                    drawCircle(if (isSelected) pointSurfaceColor else primaryColor, radius = if (isSelected) 4f else 3f, center = point)
                 }
             }
 
@@ -209,8 +211,8 @@ private fun DailyReadingChart(
                     Text(
                         label,
                         Modifier.weight(1f).clickable { onSelectDay(dateStr) },
-                        fontSize = 11.sp,
-                        color = if (isSel) primaryColor else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f),
+                        style = EBookTheme.typography.numericCaption,
+                        color = if (isSel) primaryColor else EBookTheme.colors.textSecondary,
                         fontWeight = if (isSel) FontWeight.Bold else FontWeight.Normal,
                         textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                     )
@@ -226,9 +228,9 @@ private fun DailyReadingChart(
             val weekMins = (weekTotal % 3600) / 60
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                 Text("今日: ${todayMinutes}分钟", fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
+                    color = EBookTheme.colors.textSecondary)
                 Text("本周: ${weekHours}小时${weekMins}分钟", fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
+                    color = EBookTheme.colors.textSecondary)
             }
 
             // 选中某天的详情
@@ -236,7 +238,7 @@ private fun DailyReadingChart(
                 val day = days.find { it.first == sel }
                 if (day != null) {
                     Spacer(Modifier.height(10.dp))
-                    HorizontalDivider()
+                    HorizontalDivider(color = EBookTheme.colors.divider)
                     Spacer(Modifier.height(8.dp))
                     Text(
                         "$sel · ${formatDuration(day.second)}",
@@ -247,13 +249,13 @@ private fun DailyReadingChart(
                     Spacer(Modifier.height(6.dp))
                     if (topBooks.isEmpty()) {
                         Text("当日暂无阅读记录", fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f))
+                            color = EBookTheme.colors.textTertiary)
                     } else {
                         topBooks.forEachIndexed { i, b ->
                             Text(
                                 "${i + 1}. ${b.title}  ·  ${formatDuration(b.seconds)}",
                                 fontSize = 12.sp,
-                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
+                                color = EBookTheme.colors.textSecondary,
                             )
                             if (i < topBooks.lastIndex) Spacer(Modifier.height(3.dp))
                         }
@@ -311,12 +313,11 @@ private fun StatsOverview(books: List<Book>, totalReadingSeconds: Long, readBook
         Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("总阅读时长", fontSize = 14.sp,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
+                    color = EBookTheme.colors.textSecondary)
                 Text(
                     "${readingHours}小时${readingMinutes}分钟",
-                    fontSize = 24.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary,
+                    style = EBookTheme.typography.numericStat.copy(fontSize = 24.sp),
+                    color = EBookTheme.colors.accent,
                 )
             }
         }
@@ -337,7 +338,7 @@ private fun FormatDistribution(books: List<Book>) {
                 .mapValues { it.value.size }
                 .entries.sortedByDescending { it.value }
             if (formatCounts.isEmpty()) {
-                Text("暂无数据", fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f))
+                Text("暂无数据", fontSize = 14.sp, color = EBookTheme.colors.textTertiary)
             } else {
                 val total = books.size.toFloat()
                 formatCounts.forEach { (format, count) ->
@@ -350,16 +351,16 @@ private fun FormatDistribution(books: List<Book>) {
                         Box(Modifier.weight(1f).padding(horizontal = 8.dp)) {
                             Box(
                                 Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp))
-                                    .background(MaterialTheme.colorScheme.surfaceVariant),
+                                    .background(EBookTheme.colors.surfaceElevated),
                             )
                             Box(
                                 Modifier.fillMaxWidth(fraction = percent / 100f).height(8.dp)
                                     .clip(RoundedCornerShape(4.dp))
-                                    .background(MaterialTheme.colorScheme.primary),
+                                    .background(EBookTheme.colors.accent),
                             )
                         }
                         Text("${count}本", fontSize = 13.sp,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
+                            color = EBookTheme.colors.textSecondary)
                     }
                 }
             }
@@ -383,7 +384,7 @@ private fun TopAuthors(books: List<Book>) {
                 .mapValues { it.value.size }
                 .entries.sortedByDescending { it.value }.take(5)
             if (authorCounts.isEmpty()) {
-                Text("暂无数据", fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f))
+                Text("暂无数据", fontSize = 14.sp, color = EBookTheme.colors.textTertiary)
             } else {
                 authorCounts.forEachIndexed { index, (author, count) ->
                     Row(
@@ -394,13 +395,13 @@ private fun TopAuthors(books: List<Book>) {
                             "${index + 1}",
                             fontSize = 16.sp,
                             fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary,
+                            color = EBookTheme.colors.accent,
                             modifier = Modifier.width(24.dp),
                         )
                         Text(author, Modifier.weight(1f), fontSize = 14.sp,
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text("${count}本", fontSize = 13.sp,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
+                            color = EBookTheme.colors.textSecondary)
                     }
                 }
             }
@@ -421,7 +422,7 @@ private fun RecentlyAdded(books: List<Book>) {
         Column(Modifier.padding(16.dp)) {
             val recent = books.sortedByDescending { it.addedTimestamp }.take(5)
             if (recent.isEmpty()) {
-                Text("暂无数据", fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f))
+                Text("暂无数据", fontSize = 14.sp, color = EBookTheme.colors.textTertiary)
             } else {
                 recent.forEach { book ->
                     Row(
@@ -432,12 +433,12 @@ private fun RecentlyAdded(books: List<Book>) {
                             Text(book.title, fontSize = 14.sp, fontWeight = FontWeight.Medium,
                                 maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(book.author.ifEmpty { "未知作者" }, fontSize = 12.sp,
-                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f))
+                                color = EBookTheme.colors.textSecondary)
                         }
                         Text(
                             dateFormat.format(Date(book.addedTimestamp)),
-                            fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f),
+                            style = EBookTheme.typography.numericCaption.copy(fontSize = 12.sp),
+                            color = EBookTheme.colors.textTertiary,
                         )
                     }
                 }
@@ -447,17 +448,17 @@ private fun RecentlyAdded(books: List<Book>) {
 }
 
 @Composable
-private fun StatCard(label: String, value: String, modifier: Modifier = Modifier) {
+internal fun StatCard(label: String, value: String, modifier: Modifier = Modifier) {
     Card(
         modifier,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        colors = CardDefaults.cardColors(containerColor = EBookTheme.colors.surfacePrimary),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
     ) {
-        Column(Modifier.padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(value, fontSize = 22.sp, fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.primary)
-            Spacer(Modifier.height(4.dp))
-            Text(label, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
+        Column(Modifier.padding(EBookTheme.spacing.lg), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(value, style = EBookTheme.typography.numericStat,
+                color = EBookTheme.colors.accent)
+            Spacer(Modifier.height(EBookTheme.spacing.xs))
+            Text(label, fontSize = 13.sp, color = EBookTheme.colors.textSecondary)
         }
     }
 }
