@@ -748,13 +748,13 @@ class ChatRepositoryImpl(
         val charset = detectCharset(raw)
         val text = String(raw, charset)
         val sampleLen = minOf(text.length, 2000).coerceAtLeast(1)
-        val badRatio = text.take(2000).count { it == ' ' || it == '�' }.toFloat() / sampleLen
+        val badRatio = text.take(2000).count { it == '\u0000' || it == '�' }.toFloat() / sampleLen
         if (badRatio > 0.1f) {
             for (fallback in listOf("UTF-8", "GBK", "GB18030")) {
                 try {
                     val fb = Charset.forName(fallback)
                     val fbText = String(raw, fb)
-                    val fbBad = fbText.take(2000).count { it == ' ' || it == '�' }.toFloat() /
+                    val fbBad = fbText.take(2000).count { it == '\u0000' || it == '�' }.toFloat() /
                         minOf(fbText.length, 2000).coerceAtLeast(1)
                     if (fbBad < 0.05f) return fbText
                 } catch (_: Exception) {}

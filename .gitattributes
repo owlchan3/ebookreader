@@ -1,0 +1,23 @@
+# 统一文本文件在仓库内使用 LF，避免 Windows 下反复出现 CRLF/LF 告警
+* text=auto eol=lf
+
+# Windows 脚本必须保留 CRLF
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
+
+# 明确的二进制资产（避免被误做文本换行转换）
+*.onnx binary
+*.jar binary
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.otf binary
+*.ttf binary
+*.woff binary
+*.woff2 binary
+*.cbz binary
+*.zip binary
+*.jks binary
+*.keystore binary
