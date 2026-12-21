@@ -8,6 +8,7 @@
 每次任务不要全盘扫描整个仓库（尤其不要搜索 `readium-kit/demos/`、`readium-kit/test-app/`、`readium-kit/docs/`）。先按需查阅：
 
 - 架构、模块边界与巨石文件拆分规则：`docs/architecture.md`
+- **各功能模块详解与提示词/算法文档总索引**：`docs/features/README.md`
 - 魔改 Readium 补丁台账与不变量：`docs/readium-patches.md`
 - Room v22 数据库与备份兼容指南：`docs/database-guide.md`
 - 环境搭建、JDK/词典/签名配置：`docs/dev-setup.md`
