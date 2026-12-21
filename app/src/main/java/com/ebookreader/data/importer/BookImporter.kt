@@ -319,18 +319,29 @@ class BookImporter(private val context: Context) {
             val userPatterns = extraPatterns.mapNotNull { p ->
                 try { Regex(p) } catch (_: Exception) { null }
             }
-            val chapterPatterns = builtinChapterPatterns + userPatterns
 
-            // 第一遍：找出所有标题（暂不去重）
-            val rawChapters = mutableListOf<DetectedChapter>()
+            // 第一遍：找出所有标题（记录是否由用户自定义正则命中）
+            data class RawChapter(val title: String, val startIndex: Int, val fromUserPattern: Boolean)
+            val rawChapters = mutableListOf<RawChapter>()
             var charOffset = 0
             val lines = text.split("\n")
             for (line in lines) {
-                for (pattern in chapterPatterns) {
+                var matched = false
+                for (pattern in builtinChapterPatterns) {
                     val match = pattern.find(line)
                     if (match != null) {
-                        rawChapters.add(DetectedChapter(match.value.trim(), charOffset))
+                        rawChapters.add(RawChapter(match.value.trim(), charOffset, fromUserPattern = false))
+                        matched = true
                         break
+                    }
+                }
+                if (!matched) {
+                    for (pattern in userPatterns) {
+                        val match = pattern.find(line)
+                        if (match != null) {
+                            rawChapters.add(RawChapter(match.value.trim(), charOffset, fromUserPattern = true))
+                            break
+                        }
                     }
                 }
                 charOffset += line.length + 1 // +1 for \n
@@ -340,7 +351,7 @@ class BookImporter(private val context: Context) {
             // 或叙述里提到的「第X话」；再按标题去重，保留第一个「真实」章节（目录里的同名标题
             // 内容短被跳过，正文里的真章节被保留）。
             val minChapterChars = 100
-            val chapters = mutableListOf<DetectedChapter>()
+            val chapters = mutableListOf<RawChapter>()
             for (i in rawChapters.indices) {
                 val ch = rawChapters[i]
                 val end = if (i + 1 < rawChapters.size) rawChapters[i + 1].startIndex else text.length
@@ -350,10 +361,10 @@ class BookImporter(private val context: Context) {
                 }
             }
 
-            // Filter out false positives: if a "chapter" appears only once and there are 50+ candidates,
-            // many of them are likely paragraph numbers, not chapters.
-            return if (chapters.size > 30) {
+            // Filter out false positives when > 30 candidates, while always preserving explicit user custom patterns.
+            val filtered = if (chapters.size > 30) {
                 chapters.filter { ch ->
+                    if (ch.fromUserPattern) return@filter true
                     val t = ch.title
                     t.contains("章") || t.contains("回") || t.contains("卷") ||
                         t.contains("节") || t.contains("部") || t.contains("篇") ||
@@ -367,6 +378,7 @@ class BookImporter(private val context: Context) {
             } else {
                 chapters
             }
+            return filtered.map { DetectedChapter(it.title, it.startIndex) }
         }
     }
 
@@ -397,8 +409,10 @@ class BookImporter(private val context: Context) {
         val title = txtFile.nameWithoutExtension.replaceFirst(Regex("""^\d{10,}_"""), "")
         val epubFile = File(txtFile.parentFile, "${txtFile.nameWithoutExtension}.epub")
 
-        // Detect chapters
-        val detectedChapters = detectChapters(text)
+        // Detect chapters (honor enabled custom regex patterns on initial import as well)
+        val customPatterns = runCatching { Injector.apiKeyManager().getEnabledChapterPatterns() }
+            .getOrDefault(emptyList())
+        val detectedChapters = detectChapters(text, customPatterns)
 
         // Build EpubChapter list
         val chapters = if (detectedChapters.isNotEmpty()) {

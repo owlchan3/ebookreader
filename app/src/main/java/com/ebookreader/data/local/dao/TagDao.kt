@@ -70,6 +70,9 @@ abstract class TagDao {
     @Query("SELECT * FROM tag_groups ORDER BY name COLLATE NOCASE ASC")
     abstract fun getAllTagGroups(): Flow<List<TagGroupEntity>>
 
+    @Query("SELECT * FROM tag_groups ORDER BY name COLLATE NOCASE ASC")
+    abstract suspend fun getAllTagGroupsSync(): List<TagGroupEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     abstract suspend fun insertTagGroup(group: TagGroupEntity): Long
 

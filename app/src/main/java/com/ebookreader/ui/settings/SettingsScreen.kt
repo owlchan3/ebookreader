@@ -59,6 +59,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import com.ebookreader.ui.theme.readTagChipColors
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -456,6 +457,7 @@ fun SettingsScreen(
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                                     verticalArrangement = Arrangement.spacedBy(4.dp),
                                 ) {
+                                    val specialChipColors = readTagChipColors()
                                     tags.forEach { tag ->
                                         key(tag.id) {
                                             if (tag.isReadTag) {
@@ -464,8 +466,8 @@ fun SettingsScreen(
                                                     onClick = { showReadTagIntro = true },
                                                     label = { Text(tag.name, fontSize = 13.sp) },
                                                     colors = InputChipDefaults.inputChipColors(
-                                                        containerColor = Color(0xFF363029),
-                                                        labelColor = Color(0xFFC9BFA8),
+                                                        containerColor = specialChipColors.container,
+                                                        labelColor = specialChipColors.label,
                                                     ),
                                                 )
                                             } else if (tag.isPinTag) {
@@ -474,8 +476,8 @@ fun SettingsScreen(
                                                     onClick = { showPinTagIntro = true },
                                                     label = { Text(tag.name, fontSize = 13.sp) },
                                                     colors = InputChipDefaults.inputChipColors(
-                                                        containerColor = Color(0xFF363029),
-                                                        labelColor = Color(0xFFC9BFA8),
+                                                        containerColor = specialChipColors.container,
+                                                        labelColor = specialChipColors.label,
                                                     ),
                                                 )
                                             } else {

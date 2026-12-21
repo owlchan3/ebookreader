@@ -10,7 +10,9 @@ import timber.log.Timber
 class EBookReaderApp : Application(), ImageLoaderFactory {
     override fun onCreate() {
         super.onCreate()
-        Timber.plant(Timber.DebugTree())
+        if (BuildConfig.DEBUG) {
+            Timber.plant(Timber.DebugTree())
+        }
         Injector.init(this)
     }
 

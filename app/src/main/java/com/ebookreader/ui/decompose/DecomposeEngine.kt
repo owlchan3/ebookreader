@@ -391,9 +391,9 @@ object DecomposeEngine {
                 model = null,
                 apiKeyOverride = "",
                 baseUrlOverride = "",
-                // 单模块输出可能较长（如人物小传/世界观），单轮预算给足。
-                // 注意：这个值会被原样发给服务端，超出所用端点的合法区间会被拒绝（HTTP 400）。
-                maxTokens = 12000,
+                // 使用各端点通用的 8192 单轮上限（官方 deepseek-chat 等超过会报 HTTP 400），
+                // 长内容依靠 DeepSeekClient 内置的最多 8 轮自动续写无缝补齐。
+                maxTokens = DeepSeekClient.DEFAULT_MAX_OUTPUT_TOKENS,
             ).getOrNull() ?: continue
             val raw = result.content.trim()
             // 同 generateChapter：截断但非空的结果不能算成功

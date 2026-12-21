@@ -25,7 +25,7 @@ class DeepSeekClient(private val apiKeyManager: ApiKeyManager) {
          * 注意这里只是默认值，不再对调用方传入的值做上夹取 —— 各方端点合法区间不一致，
          * 传了超出该端点范围的值会被服务端拒绝（HTTP 400）。
          */
-        private const val DEFAULT_MAX_OUTPUT_TOKENS = 8192
+        internal const val DEFAULT_MAX_OUTPUT_TOKENS = 8192
 
         /**
          * 撞上单次上限后自动续写的最大轮数。
@@ -47,6 +47,24 @@ class DeepSeekClient(private val apiKeyManager: ApiKeyManager) {
 
         /** 续写轮数用尽仍未写完时追加到结尾的提示，让用户知道内容不完整。 */
         const val TRUNCATION_NOTICE = "\n\n> ⚠️ 内容较长，已达单次生成上限，以上内容可能未写完。"
+
+        /**
+         * 解析模型返回的重排段落编号（模型看到的是 1-based「段落 1..N」），
+         * 转换为去重且在合法范围内的 0-based 下标列表。
+         */
+        internal fun parseRerankIndices(content: String, chunkCount: Int, topK: Int): List<Int> {
+            if (chunkCount <= 0 || topK <= 0) return emptyList()
+            val numberRegex = Regex("""\d+""")
+            return content.trim().lines()
+                .mapNotNull { line ->
+                    val num = numberRegex.find(line)?.value?.take(4)?.toIntOrNull()
+                    num?.let { it - 1 }
+                }
+                .filter { it in 0 until chunkCount }
+                .distinct()
+                .take(topK)
+                .toList()
+        }
     }
 
     private val client = OkHttpClient.Builder()
@@ -466,7 +484,7 @@ class DeepSeekClient(private val apiKeyManager: ApiKeyManager) {
         for ((i, chunk) in chunks.withIndex()) {
             val label = if (chunk.chapterTitle.isNotBlank()) " [${chunk.chapterTitle}]" else ""
             val bookLabel = if (chunk.bookTitle.isNotBlank()) "《${chunk.bookTitle}》" else ""
-            chunksText.appendLine("--- 段落 ${i}$bookLabel$label ---")
+            chunksText.appendLine("--- 段落 ${i + 1}$bookLabel$label ---")
             chunksText.appendLine(chunk.content.take(600))
             chunksText.appendLine()
         }
@@ -508,15 +526,7 @@ class DeepSeekClient(private val apiKeyManager: ApiKeyManager) {
                     .getJSONObject("message")
                     .getString("content")
 
-                val indices = content.trim().lines()
-                    .map { it.trim() }
-                    .mapNotNull { line ->
-                        val num = line.filter { it.isDigit() }.take(3)
-                        num.toIntOrNull()?.let { it - 1 }
-                    }
-                    .filter { it in chunks.indices }
-                    .take(topK)
-                    .toList()
+                val indices = parseRerankIndices(content, chunks.size, topK)
 
                 if (indices.isEmpty()) {
                     Result.success(chunks.indices.take(topK).toList())

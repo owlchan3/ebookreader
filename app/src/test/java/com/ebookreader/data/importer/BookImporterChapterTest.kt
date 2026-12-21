@@ -64,4 +64,22 @@ class BookImporterChapterTest {
         assertEquals(20, chapters.size)
         assertTrue(chapters.all { it.title.startsWith("第") })
     }
+
+    @Test
+    fun detectChapters_preservesUserCustomPatternsEvenWhenOverThirtyChapters() {
+        val text = buildString {
+            for (i in 1..35) {
+                appendLine("=== 场景 $i ===")
+                appendLine(pad())
+            }
+        }
+
+        val chapters = BookImporter.detectChapters(
+            text = text,
+            extraPatterns = listOf("""^=== 场景 \d+ ===$"""),
+        )
+        assertEquals(35, chapters.size)
+        assertEquals("=== 场景 1 ===", chapters.first().title)
+        assertEquals("=== 场景 35 ===", chapters.last().title)
+    }
 }

@@ -328,127 +328,118 @@ class BookshelfViewModel(application: Application) : AndroidViewModel(applicatio
         //           factor = "NO" TAG_NAME | TAG_NAME | "(" expr ")"
         // Output: positive CNF + set of negated tag IDs
 
-        private var pos = 0
-        private var input = ""
-        private lateinit var tagMap: Map<String, Long>
-        private var negatedTags = mutableSetOf<Long>()
-
         fun parseTagQuery(query: String, tags: List<Tag>): List<List<Long>> {
             val result = parseTagQueryFull(query, tags)
-            // Merge negated tags as singleton positive groups for backward compat
-            // (Backward compat: return only positive groups for old callers)
             return result.positiveGroups
         }
 
         fun parseTagQueryFull(query: String, tags: List<Tag>): TagQueryResult {
             if (query.isBlank()) return TagQueryResult(emptyList(), emptySet())
-            tagMap = tags.associate { it.name.lowercase() to it.id }
-            negatedTags = mutableSetOf()
-            input = query.trim()
-            pos = 0
-            val result = parseExpression()
-            val groups = if (result.isEmpty()) emptyList() else result.map { it.toList() }
-            return TagQueryResult(groups, negatedTags.toSet())
+            return TagQueryParser(query.trim(), tags.associate { it.name.lowercase() to it.id }).parse()
         }
 
-        private fun peek(): Char? = if (pos < input.length) input[pos] else null
-        private fun consume(): Char = input[pos++]
-        private fun skipSpaces() { while (peek() == ' ') consume() }
+        /** 无共享可变状态的局部解析器，确保多线程并发调用安全。 */
+        private class TagQueryParser(
+            private val input: String,
+            private val tagMap: Map<String, Long>,
+        ) {
+            private var pos = 0
+            private val negatedTags = mutableSetOf<Long>()
 
-        private fun parseExpression(): MutableList<MutableSet<Long>> {
-            // expr = term ("OR" term)*
-            var left = parseTerm()
-            skipSpaces()
-            while (pos < input.length && input.regionMatches(pos, "OR", 0, 2) &&
-                (pos + 2 >= input.length || input[pos + 2] == ' ' || input[pos + 2] == '(' || input[pos + 2] == 'N')) {
-                pos += 2 // skip "OR"
-                skipSpaces()
-                val right = parseTerm()
-                // OR distributes over AND: cross product
-                left = orCnf(left, right)
-                skipSpaces()
+            fun parse(): TagQueryResult {
+                val result = parseExpression()
+                val groups = if (result.isEmpty()) emptyList() else result.map { it.toList() }
+                return TagQueryResult(groups, negatedTags.toSet())
             }
-            return left
-        }
 
-        private fun parseTerm(): MutableList<MutableSet<Long>> {
-            // term = factor ("AND" factor)*
-            var left = parseFactor()
-            skipSpaces()
-            while (pos < input.length && input.regionMatches(pos, "AND", 0, 3) &&
-                (pos + 3 >= input.length || input[pos + 3] == ' ' || input[pos + 3] == '(' || input[pos + 3] == 'N')) {
-                pos += 3 // skip "AND"
-                skipSpaces()
-                val right = parseFactor()
-                // AND: concatenate groups
-                left.addAll(right)
-                skipSpaces()
-            }
-            return left
-        }
+            private fun peek(): Char? = if (pos < input.length) input[pos] else null
+            private fun consume(): Char = input[pos++]
+            private fun skipSpaces() { while (peek() == ' ') consume() }
 
-        private fun parseFactor(): MutableList<MutableSet<Long>> {
-            skipSpaces()
-            // Check for "NO" prefix (negation)
-            var negated = false
-            if (input.regionMatches(pos, "NO", 0, 2) &&
-                (pos + 2 >= input.length || input[pos + 2] == ' ' || input[pos + 2] == '(')) {
-                pos += 2 // skip "NO"
+            private fun parseExpression(): MutableList<MutableSet<Long>> {
+                var left = parseTerm()
                 skipSpaces()
-                negated = true
+                while (pos < input.length && input.regionMatches(pos, "OR", 0, 2) &&
+                    (pos + 2 >= input.length || input[pos + 2] == ' ' || input[pos + 2] == '(' || input[pos + 2] == 'N')) {
+                    pos += 2
+                    skipSpaces()
+                    val right = parseTerm()
+                    left = orCnf(left, right)
+                    skipSpaces()
+                }
+                return left
             }
-            if (peek() == '(') {
-                consume() // '('
-                val inner = parseExpression()
+
+            private fun parseTerm(): MutableList<MutableSet<Long>> {
+                var left = parseFactor()
                 skipSpaces()
-                if (peek() == ')') consume() // ')'
+                while (pos < input.length && input.regionMatches(pos, "AND", 0, 3) &&
+                    (pos + 3 >= input.length || input[pos + 3] == ' ' || input[pos + 3] == '(' || input[pos + 3] == 'N')) {
+                    pos += 3
+                    skipSpaces()
+                    val right = parseFactor()
+                    left.addAll(right)
+                    skipSpaces()
+                }
+                return left
+            }
+
+            private fun parseFactor(): MutableList<MutableSet<Long>> {
+                skipSpaces()
+                var negated = false
+                if (input.regionMatches(pos, "NO", 0, 2) &&
+                    (pos + 2 >= input.length || input[pos + 2] == ' ' || input[pos + 2] == '(')) {
+                    pos += 2
+                    skipSpaces()
+                    negated = true
+                }
+                if (peek() == '(') {
+                    consume()
+                    val inner = parseExpression()
+                    skipSpaces()
+                    if (peek() == ')') consume()
+                    if (negated) {
+                        for (group in inner) negatedTags.addAll(group)
+                        return mutableListOf()
+                    }
+                    return inner
+                }
+                val start = pos
+                while (pos < input.length) {
+                    val c = input[pos]
+                    if (c == ' ' || c == '(' || c == ')') break
+                    if (input.regionMatches(pos, "AND", 0, 3)) {
+                        if (pos + 3 >= input.length || input[pos + 3] == ' ' || input[pos + 3] == '(') break
+                    }
+                    if (input.regionMatches(pos, "OR", 0, 2)) {
+                        if (pos + 2 >= input.length || input[pos + 2] == ' ' || input[pos + 2] == '(') break
+                    }
+                    if (input.regionMatches(pos, "NO", 0, 2)) {
+                        if (pos + 2 >= input.length || input[pos + 2] == ' ' || input[pos + 2] == '(') break
+                    }
+                    pos++
+                }
+                val name = input.substring(start, pos).trim()
+                val tagId = tagMap[name.lowercase()] ?: -1L
                 if (negated) {
-                    // Negate entire group: add all tags to exclusion (not well-supported, but handle simply)
-                    for (group in inner) negatedTags.addAll(group)
+                    if (tagId > 0) negatedTags.add(tagId)
                     return mutableListOf()
                 }
-                return inner
+                return mutableListOf(mutableSetOf(tagId))
             }
-            // Tag name: read until space, operator keyword, or paren
-            val start = pos
-            while (pos < input.length) {
-                val c = input[pos]
-                if (c == ' ' || c == '(' || c == ')') break
-                // Check for AND/OR/NO keyword at this position
-                if (input.regionMatches(pos, "AND", 0, 3)) {
-                    if (pos + 3 >= input.length || input[pos + 3] == ' ' || input[pos + 3] == '(') break
-                }
-                if (input.regionMatches(pos, "OR", 0, 2)) {
-                    if (pos + 2 >= input.length || input[pos + 2] == ' ' || input[pos + 2] == '(') break
-                }
-                if (input.regionMatches(pos, "NO", 0, 2)) {
-                    if (pos + 2 >= input.length || input[pos + 2] == ' ' || input[pos + 2] == '(') break
-                }
-                pos++
-            }
-            val name = input.substring(start, pos).trim()
-            val tagId = tagMap[name.lowercase()] ?: -1L
-            if (negated) {
-                if (tagId > 0) negatedTags.add(tagId)
-                return mutableListOf()
-            }
-            return mutableListOf(mutableSetOf(tagId))
-        }
 
-        private fun orCnf(
-            a: MutableList<MutableSet<Long>>,
-            b: MutableList<MutableSet<Long>>,
-        ): MutableList<MutableSet<Long>> {
-            // (clause_a1 AND clause_a2 AND ...) OR (clause_b1 AND clause_b2 AND ...)
-            // = (clause_a1 OR clause_b1) AND (clause_a1 OR clause_b2) AND (clause_a2 OR clause_b1) AND ...
-            // Each clause is an OR-set already; merging two OR-sets = union of their tags
-            val result = mutableListOf<MutableSet<Long>>()
-            for (aGroup in a) {
-                for (bGroup in b) {
-                    result.add((aGroup + bGroup).toMutableSet())
+            private fun orCnf(
+                a: MutableList<MutableSet<Long>>,
+                b: MutableList<MutableSet<Long>>,
+            ): MutableList<MutableSet<Long>> {
+                val result = mutableListOf<MutableSet<Long>>()
+                for (aGroup in a) {
+                    for (bGroup in b) {
+                        result.add((aGroup + bGroup).toMutableSet())
+                    }
                 }
+                return result
             }
-            return result
         }
     }
 

@@ -49,8 +49,45 @@ class TagRepositoryImpl(private val tagDao: TagDao) : TagRepository {
     override suspend fun insertTag(tag: Tag): Long =
         tagDao.insertTag(tag.toEntity())
 
-    override suspend fun updateTag(tag: Tag) =
+    override suspend fun updateTag(tag: Tag) {
+        val oldName = tagDao.getTagById(tag.id)?.name
         tagDao.updateTag(tag.toEntity())
+        if (oldName != null && !oldName.equals(tag.name, ignoreCase = false)) {
+            val groups = tagDao.getAllTagGroupsSync()
+            for (group in groups) {
+                if (group.query.isBlank()) continue
+                val rewritten = rewriteTagNameInQuery(group.query, oldName, tag.name)
+                if (rewritten != group.query) {
+                    tagDao.updateTagGroup(group.copy(query = rewritten))
+                }
+            }
+        }
+    }
+
+    companion object {
+        private val QUERY_OPERATORS = setOf("(", ")", "AND", "OR", "NO")
+
+        /**
+         * 重命名标签时，同步重写命名书架表达式中的旧标签名。
+         * 按空白与括号边界精确匹配标签 token，避免误伤运算符或其他标签名的子串。
+         */
+        internal fun rewriteTagNameInQuery(query: String, oldName: String, newName: String): String {
+            if (query.isBlank() || oldName.isBlank() || newName.isBlank()) return query
+            val trimmedOld = oldName.trim()
+            val trimmedNew = newName.trim()
+            val tokenRegex = Regex("""\(|\)|[^\s()]+""")
+            return tokenRegex.replace(query) { match ->
+                val tok = match.value
+                if (tok in QUERY_OPERATORS) {
+                    tok
+                } else if (tok.equals(trimmedOld, ignoreCase = true)) {
+                    trimmedNew
+                } else {
+                    tok
+                }
+            }
+        }
+    }
 
     override suspend fun deleteTag(tag: Tag) =
         tagDao.deleteTag(tag.toEntity())
