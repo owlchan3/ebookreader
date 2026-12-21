@@ -26,7 +26,10 @@
    - 种子词做共现扩展后，对书库其他书按 `Σ(扩展池权重 × 候选词权重 × ln(1 + df))` 打分（`ln(1 + df)` 压低只在 1 本书出现的专名、抬升跨书通用主题词）；命中热门作者 `+0.6`；种子书自身打 `0.2` 折；
    - 取最多 4 本关键词推荐，不足 5 本的部分用未读随机书（排除「已阅」标签及已读完的书）补齐。
 2. **联网多源检索（最终精选 8 本）**：
-   - **支持 7 个来源**：Google Books（`gb:`）、Open Library（`ol:`，中文词先经 `GenreTranslations` 译为英文）、豆瓣读书（`db:`）、Pixiv 小说（`pixiv:`，需用户填刷新凭据）、以及通过 `Xiu2BookSourceClient`（加载 `assets/official_sources.json`）接入的起点（`qd:`）、晋江（`jj:`）、菠萝包（`sf:`）。
+   - **支持 7 个来源**：Google Books（`gb:`）、Open Library（`ol:`，中文词先经 `GenreTranslations` 57 条映射译为英文）、豆瓣读书（`db:`）、Pixiv 小说（`pixiv:`，需用户填刷新凭据）、以及通过 `Xiu2BookSourceClient`（加载 `assets/official_sources.json`）接入的起点（`qd:`）、晋江（`jj:`）、菠萝包（`sf:`）。
+   - **各书源客户端与资产状态补充**：
+     - [PixivClient.kt](../../app/src/main/java/com/ebookreader/data/network/PixivClient.kt)：通过 OAuth2 `refresh_token` 换取并缓存 `access_token`（提前 60s 过期），请求头附带 `X-Client-Time` 与 `X-Client-Hash`（MD5），支持按标签搜、按书名搜、官方推荐与登录测试；
+     - [Xiu2BookSourceClient.kt](../../app/src/main/java/com/ebookreader/data/network/Xiu2BookSourceClient.kt)：轻量 Legado 书源规则子集引擎（支持 GET/POST、HTML CSS 链与 JSON 路径，仅搜索与跳外链，不抓正文）；当前全部调用点均加载 `assets/official_sources.json`（起点/晋江/菠萝包 3 源），`assets/xiu2_shuyuan.json`（10 个第三方站）与 [WebNovelClient.kt](../../app/src/main/java/com/ebookreader/data/network/WebNovelClient.kt)（仅用于设置页 URL 测试）当前均**未接入**推荐召回链路。
    - **质量门控与综合评分**：
      - 硬门控 `qualityGatePass()`：仅 Pixiv 强制要求收藏数 `>= 100`（`popularity >= log10(101)`）；
      - 总分 = `scoreCandidate()` + `1.0 × qualityScore()`：

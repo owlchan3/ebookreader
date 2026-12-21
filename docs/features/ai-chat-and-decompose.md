@@ -64,6 +64,21 @@ flowchart TD
 - **后台事件摘要补全**：进入对话时异步每次取 10 个未总结分块调用 `generateEventSummaries()` 写入 `eventSummary` 并立刻重新向量化，强化检索命中。
 - **未命中参考书兜底**：如果某本已导入的书在标准 RAG 下 0 命中——主书会填入「开头 2,000 字 + 结尾 1,500 字」，引入的参考书则只填入「简介前 500 字」。
 
+### 2（续）. 对话管理、参考书引入与导出格式
+- **多会话侧栏**：左侧 `280.dp` 侧栏按 `updatedTimestamp DESC` 列出本书全部对话；首次进入自动选中最新对话或自动新建「与《书名》的对话」；通过 `activeConversationId == selectedConvId` 严格隔离流式回复与思考气泡，切会话不串台（删除对话直接生效，无二次确认）。
+- **输入草稿持久化**：未发送的输入内容实时存入 `ai_plugin_prefs` 的 `chat_input_$bookId`（返回重进不丢草稿），发送后自动清除。
+- **引入参考书弹窗**：排除主书与已引入书，按「**已完成 AI 拆书的书优先（带『已拆书』徽标）→ 添加时间倒序**」排序，最多展示前 30 本，支持按书名/作者搜索；已引入书以 chip 显示在输入栏下方，可随时点 `×` 移除。
+- **指定章节弹窗**：聚合所有已引入书的去重章节列表，支持关键字过滤（当前区分大小写）、勾选多章或一键清空。
+- **导出对话（纯文本 + 系统分享）**：顶栏分享按钮调用 `chatRepository.exportConversation(convId)`，通过 `Intent.ACTION_SEND`（`text/plain`，标题 `"导出对话"`）发送，固定格式如下：
+  ```text
+  === {对话标题} ===
+  创建时间: yyyy-MM-dd HH:mm:ss
+  导出时间: yyyy-MM-dd HH:mm:ss
+
+  [用户/AI/系统] yyyy-MM-dd HH:mm:ss
+  {消息正文（含推理链时按 [思考过程]...[正文]... 原样导出）}
+  ```
+
 ### 3. 全书问答涉及的全部提示词原文
 
 #### (1) 标准 RAG — 查询扩展（`DeepSeekClient.expandQuery`，`max_tokens = 256`）
@@ -147,6 +162,11 @@ flowchart LR
 - **模型路由**：
   - 类型分类与逐章 Map 阶段：优先使用拆书独立配置（`decompose_map_model`、`decompose_api_key`、`decompose_base_url`），留空回退主配置；
   - 全书总结与 6 个深度模块：强制使用主模型与主 API 配置。
+- **拆书结果页交互（[DecomposeScreen.kt](../../app/src/main/java/com/ebookreader/ui/decompose/DecomposeScreen.kt)）**：
+  - 展示顺序固定为：`全书总结` → 6 个非空深度模块卡片 → `每章概述`（逐章梗概/关键事件/人物），右侧挂载 `VerticalScrollbar`；
+  - **页内搜索**：输入关键词后隐藏全局模块，对各章的 `title / summary / events / characters` 4 个字段做忽略大小写匹配；
+  - **悬浮目录跳转**：右下角 FAB 打开目录弹窗（同步搜索过滤结果），点击平滑滚至对应行；
+  - **失败处理与删除重拆**：单章 3 次重试失败弹不可外点取消的 `NeedsRetry` 弹窗（「重试」或「标记失败并继续」）；顶栏红色删除按钮在已完成态删除结果并退出，在生成中则取消任务、清库并重启前台服务重拆。
 
 ### 2. 拆书全部提示词原文
 

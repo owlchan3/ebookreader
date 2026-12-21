@@ -18,6 +18,31 @@
 
 ---
 
+## 一（续）、阅读手势、热区、亮度与三套主题
+
+### 1. 顶栏/底栏 3 秒自动隐藏与点击热区
+- **点击热区（EPUB / 固定版式 / PDF 统一）**：屏幕左右两侧固定 **`120.dp`** 宽度为翻页热区（左上一页、右下一页，不按屏幕百分比）；中间区域点击切换顶栏/底栏显示。
+- **3 秒自动隐藏条件**：仅当 `isUiVisible == true` **且** 未在拖动进度条 **且** 左侧目录抽屉关闭 **且** 书签/批注/搜索/设置面板全部关闭时，开始 3,000ms 倒计时自动收起；顶栏隐藏时左上角以浅灰小字显示当前章节名（最多 2 行）。
+- **目录抽屉手势保护**：PDF 收起态与文字选择态禁用从左缘滑出目录，防止与翻页或拖手柄冲突。
+
+### 2. 亮度调节（20%–100%）
+- **实现方式**：未修改系统窗口亮度，而是在阅读内容上方叠加全屏半透明黑色遮罩 `Color.Black.copy(alpha = 1.0f - brightness)`（透明度 `0.0..0.8`，默认 `1.0f` 无遮罩），持久化于 `reader_prefs` 的 `reader_brightness`。
+
+### 3. 三套阅读主题色值（持久化于 `reader_prefs` 的 `reader_theme`）
+流式 EPUB 均设置 `overridePublisherColors = false`（保留书籍自带彩色强调字）并锁定横排 LTR：
+
+| 主题 | 重排 EPUB 正文色 / 背景色 | 设置面板色块 | PDF 背景色 |
+|---|---|---|---|
+| **默认**（`default`） | 默认白底近黑字（不覆写） | `#FFFFFF` / `#121212` | `#FFFFFF` |
+| **棕褐**（`sepia`） | 字 `#3A2D1F` / 底 `#E6D0A3`（链接 `#7A4A12`） | `#F0E2C4` / `#3A2D1F` | `#FAF4E8` |
+| **暗黑**（`dark`） | 字 `#FFEFD5` / 底 `#000000`（链接 `#63CAFF`） | `#000000` / `#FFEFD5` | `#000000` |
+
+### 4. 书内全文搜索（`performSearch`）
+- 调用 Readium `publication.search(query)` 拉取全部分页命中结果；每条展示 `【章节名】前文25字「命中词」后文25字`；
+- 点击结果调用 `goToLocator()`：流式阅读优先按 `textAnchor > cssSelector > htmlId > progression` 精确定位到命中词，PDF 按 `locations.position - 1` 跳页。
+
+---
+
 ## 二、精确页码计算、缓存与字号重排恢复
 
 ### 1. 两层持久化缓存（存在 `ApiKeyManager` 的 `SharedPreferences`）
@@ -54,6 +79,14 @@
 | 页码/百分比 | 按 `locatorJson` 结合当前页数缓存实时重算 | 按创建时的 `pageIndex` 与当前 `_totalPages` 计算 | 同划线 |
 
 > 装饰合并保护：`refreshDecorations()` 会把 `"annotations"` 装饰组与 `"tts"` 朗读高亮组合并后再统一下发，防止朗读高亮冲掉用户的划线标记。
+
+### 选词浮层、固定版式菜单与弹窗防误触设计
+- **流式自定义选词浮层**（[CustomSelectionOverlay.kt](../../app/src/main/java/com/ebookreader/ui/reader/CustomSelectionOverlay.kt)）：
+  - 逐行绘制半透明选区（`primary` 35% 透明度），起止圆形手柄（`22.dp`，命中半径 `24.dp`）按阅读顺序水平向外偏移 `12.dp` 避免遮挡文字，两手柄交叉后自动换向；
+  - 拖动期间隐藏浮动菜单，拖动事件经 `Channel.CONFLATED` 合并节流后串行调用 `controller.extendSelectionStart/End`；
+  - 浮动菜单（`256.dp × 52.dp`）避让手柄优先放下方（溢出则放上方），提供**复制 / 分享 / 划线 / 批注 / 词典** 5 项；6 种预设颜色为黄 `#FFEB3B`、绿 `#4CAF50`、蓝 `#2196F3`、粉 `#E91E63`、橙 `#FF9800`、紫 `#9C27B0`。
+- **固定版式选词菜单**（[TextSelectionActionModeCallback.kt](../../app/src/main/java/com/ebookreader/ui/reader/TextSelectionActionModeCallback.kt)）：加载 `menu_text_selection.xml`，当前固定版式仅启用「复制」与「分享」。
+- **书签 / 批注弹窗防误触**：两个 `ModalBottomSheet` 均锁定 `sheetGesturesEnabled = false`、`dragHandle = null`、`shouldDismissOnBackPress = false`（仅点击外部遮罩关闭）；批注/划线两页签与左侧目录抽屉均挂载自定义像素级拖动滚动条 [VerticalScrollbar.kt](../../app/src/main/java/com/ebookreader/ui/common/VerticalScrollbar.kt)。
 
 ---
 
