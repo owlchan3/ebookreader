@@ -15,6 +15,12 @@ object Kf8Processor {
     /** 可见文本少于该长度的章节视为“空壳”（如封面图被单独抽出后遗留的空 part），剔除。 */
     private const val MIN_CHAPTER_TEXT = 20
 
+    /** 单条变长整数的最大字节数：7 位一组，5 字节已能表示全部 32 位取值。 */
+    private const val MAX_VWI_BYTES = 8
+
+    /** 重建出的 part 总字节上限，防止畸形骨架/碎片表把堆撑爆。 */
+    private const val MAX_PARTS_BYTES = 128L * 1024 * 1024
+
     /**
      * 把 rawML 解析为章节列表。
      * @param images 图片资源（resourceIndex 相对 firstResource 的 0-based 序号）。
@@ -67,14 +73,32 @@ object Kf8Processor {
     }
 
     // ── 大端无符号读（记录内字节，非 ByteBuffer） ──
-    private fun u32(d: ByteArray, o: Int): Int =
-        ((d[o].toInt() and 0xFF) shl 24) or ((d[o + 1].toInt() and 0xFF) shl 16) or
+    /**
+     * 记录内读取的越界检查。
+     *
+     * 这些偏移全部来自文件内的索引字段，畸形文件可以指向记录之外。这里统一抛
+     * 带说明的 [MobiException]（而不是让数组访问抛 ArrayIndexOutOfBoundsException），
+     * 用户看到的是「导入失败：KF8 索引数据越界」，日志里也能直接定位。
+     */
+    private fun checkBounds(d: ByteArray, o: Int, len: Int) {
+        if (o < 0 || o > d.size - len) throw MobiException("KF8 索引数据越界")
+    }
+
+    private fun u32(d: ByteArray, o: Int): Int {
+        checkBounds(d, o, 4)
+        return ((d[o].toInt() and 0xFF) shl 24) or ((d[o + 1].toInt() and 0xFF) shl 16) or
             ((d[o + 2].toInt() and 0xFF) shl 8) or (d[o + 3].toInt() and 0xFF)
+    }
 
-    private fun u16(d: ByteArray, o: Int): Int =
-        ((d[o].toInt() and 0xFF) shl 8) or (d[o + 1].toInt() and 0xFF)
+    private fun u16(d: ByteArray, o: Int): Int {
+        checkBounds(d, o, 2)
+        return ((d[o].toInt() and 0xFF) shl 8) or (d[o + 1].toInt() and 0xFF)
+    }
 
-    private fun u8(d: ByteArray, o: Int): Int = d[o].toInt() and 0xFF
+    private fun u8(d: ByteArray, o: Int): Int {
+        checkBounds(d, o, 1)
+        return d[o].toInt() and 0xFF
+    }
 
     private fun concat(list: List<ByteArray>): ByteArray {
         val out = ByteArrayOutputStream()
@@ -91,11 +115,17 @@ object Kf8Processor {
             throw MobiException("KF8 流表(FDST)缺失，无法解析")
         }
         val numFlows = u32(fdst, 8)
+        // 条目在记录内的位置是 12 + i*8，据此反推真实上限。numFlows 来自文件字段，
+        // 畸形文件可以写成 2^31 量级 —— 那样 IntArray(numFlows) / ArrayList(numFlows)
+        // 就是一次注定失败的巨额分配（OutOfMemoryError 会直接闪退）。
+        val maxFlows = (fdst.size - 12).coerceAtLeast(0) / 8
+        if (numFlows <= 0 || numFlows > maxFlows) throw MobiException("KF8 流表(FDST)条目数异常")
         val starts = IntArray(numFlows) { u32(fdst, 12 + it * 8) }
         val flows = ArrayList<ByteArray>(numFlows)
         for (i in 0 until numFlows) {
             val s = starts[i]
             val e = if (i + 1 < numFlows) starts[i + 1] else rawMl.size
+            if (s < 0 || s > e || e > rawMl.size) throw MobiException("KF8 流表(FDST)偏移越界")
             flows.add(rawMl.copyOfRange(s, e))
         }
         if (flows.isEmpty()) throw MobiException("KF8 正文流为空")
@@ -107,6 +137,10 @@ object Kf8Processor {
         var value = 0
         var consumed = 0
         while (true) {
+            // 原实现靠数组越界来终止循环。这里显式判断：既给出可读的错误，
+            // 也避免畸形数据（永远读不到末字节）把循环拖成一次漫长的越界读取。
+            if (consumed >= MAX_VWI_BYTES) throw MobiException("KF8 变长整数过长")
+            checkBounds(d, offset + consumed, 1)
             val v = d[offset + consumed].toInt() and 0xFF
             consumed++
             value = (value shl 7) or (v and 0x7F)
@@ -148,6 +182,13 @@ object Kf8Processor {
             val op1 = u32(d, 0xa4 + 8)
             val op2 = u32(d, 0xa4 + 12)
             if (h.code == 0xfdea || ocnt != 0 || oentries > 0) {
+                // 序表条目紧跟在 op1+4 / op2+4 之后，长度必须塞得进这条记录。
+                // 不先校验就直接 ShortArray(oentries)：oentries 是文件里的 32 位值，
+                // 写成天文数字时是一次巨额分配（OutOfMemoryError → 闪退）。
+                // 下面的 u16 越界本来也会抛，这里只是把失败提前到分配之前。
+                if (oentries < 0 || op1 < 0 || op2 < 0) throw MobiException("KF8 索引序表偏移非法")
+                val maxEntries = minOf((d.size - (op1 + 4)).coerceAtLeast(0), (d.size - (op2 + 4)).coerceAtLeast(0) / 2)
+                if (oentries > maxEntries) throw MobiException("KF8 索引序表越界")
                 ordt1 = d.copyOfRange(op1 + 4, op1 + 4 + oentries)
                 ordt2 = ShortArray(oentries) { u16(d, op2 + 4 + it * 2).toShort() }
             }
@@ -243,6 +284,9 @@ object Kf8Processor {
             val idx = offset
             val (pos, ilen) = vwi(d, offset)
             offset += pos
+            // ilen 是文件里的变长整数：用 Long 判断上界，避免 offset + ilen 溢出成负数后
+            // 让 copyOfRange 拿到非法区间。
+            if (ilen < 0 || offset.toLong() + ilen > d.size) break
             ctoc[idx] = d.copyOfRange(offset, offset + ilen)
             offset += ilen
         }
@@ -260,6 +304,11 @@ object Kf8Processor {
         var d = pdb.loadRecord(bytes, idx)
         val (idxhdr, _, _) = parseIndxHeader(d)
         val indexCount = idxhdr.count
+        // 索引记录连续排在本记录之后，越界的 indexCount 会让下面的循环空转上亿次、
+        // 每次 loadRecord 都返回空数组，表现为「导入卡死」。
+        if (indexCount < 0 || idx + 1 + indexCount > pdb.recordCount) {
+            throw MobiException("KF8 索引记录数越界")
+        }
         var recOff = 0
         val off = idx + indexCount + 1
         for (j in 0 until idxhdr.nctoc) {
@@ -273,6 +322,14 @@ object Kf8Processor {
             val (hdrinfo, _, ordt2) = parseIndxHeader(d)
             val idxtPos = hdrinfo.start
             val entryCount = hdrinfo.count
+            // 位置表是 idxtPos+4 起的 entryCount 个 u16，必须塞得进这条记录。
+            // 不校验就直接 IntArray(entryCount + 1)：entryCount 是文件里的 32 位值，
+            // 写成天文数字时是一次巨额分配（OutOfMemoryError → 闪退）。
+            if (idxtPos < 0 || entryCount < 0 ||
+                entryCount > (d.size - idxtPos - 4).coerceAtLeast(0) / 2
+            ) {
+                throw MobiException("KF8 索引位置表越界")
+            }
             val idxPositions = IntArray(entryCount + 1)
             for (j in 0 until entryCount) idxPositions[j] = u16(d, idxtPos + 4 + 2 * j)
             idxPositions[entryCount] = idxtPos
@@ -280,10 +337,17 @@ object Kf8Processor {
                 val startPos = idxPositions[j]
                 val endPos = idxPositions[j + 1]
                 val textLength = u8(d, startPos)
+                checkBounds(d, startPos + 1, textLength)
                 var text = d.copyOfRange(startPos + 1, startPos + 1 + textLength)
                 if (ordt2 != null) {
                     val mapped = ByteArray(text.size)
-                    for (x in text.indices) mapped[x] = ordt2[u8(text, x)].toByte()
+                    for (x in text.indices) {
+                        // ordt2 只有 oentries 项，而 text 里的字节可以取到 255，
+                        // 少项时直接索引会越界；这里显式拦住并给出说明。
+                        val v = u8(text, x)
+                        if (v >= ordt2.size) throw MobiException("KF8 索引序表越界")
+                        mapped[x] = ordt2[v].toByte()
+                    }
                     text = mapped
                 }
                 val tagMap = getTagMap(controlByteCount, tagTable, d, startPos + 1 + textLength, endPos)
@@ -323,18 +387,29 @@ object Kf8Processor {
     private fun buildParts(flow0: ByteArray, skeltbl: List<Skeleton>, fragtbl: List<Fragment>): List<ByteArray> {
         val parts = mutableListOf<ByteArray>()
         var fragptr = 0
+        var totalBytes = 0L
         for (sk in skeltbl) {
-            var baseptr = sk.skelpos + sk.skellen
-            var skeleton = flow0.copyOfRange(sk.skelpos, minOf(baseptr, flow0.size))
-            repeat(sk.fragcnt) {
+            // 骨架表与碎片表是两条独立的索引，畸形文件里 fragcnt 可能远大于碎片表实际条数。
+            // 缺口部分按「能拼多少拼多少」处理，而不是整个骨架丢掉。
+            val fragcnt = sk.fragcnt.coerceIn(0, (fragtbl.size - fragptr).coerceAtLeast(0))
+            // skelpos/skellen/insertpos 都可能为负：负的下界会让 copyOfRange 直接抛异常，
+            // 所以起止位置一律先夹到 [0, flow0.size] 再切片（上界沿用原来的 clamp 语义）。
+            val skelStart = sk.skelpos.coerceIn(0, flow0.size)
+            var baseptr = skelStart + sk.skellen
+            var skeleton = flow0.copyOfRange(skelStart, baseptr.coerceIn(skelStart, flow0.size))
+            repeat(fragcnt) {
                 val fr = fragtbl[fragptr]
-                val slice = flow0.copyOfRange(baseptr, minOf(baseptr + fr.length, flow0.size))
-                val rel = fr.insertpos - sk.skelpos
-                skeleton = skeleton.copyOfRange(0, minOf(rel, skeleton.size)) + slice +
-                    skeleton.copyOfRange(minOf(rel, skeleton.size), skeleton.size)
+                val sliceStart = baseptr.coerceIn(0, flow0.size)
+                val sliceEnd = (baseptr + fr.length).coerceIn(sliceStart, flow0.size)
+                val slice = flow0.copyOfRange(sliceStart, sliceEnd)
+                val rel = (fr.insertpos - sk.skelpos).coerceIn(0, skeleton.size)
+                skeleton = skeleton.copyOfRange(0, rel) + slice +
+                    skeleton.copyOfRange(rel, skeleton.size)
                 baseptr += fr.length
                 fragptr++
             }
+            totalBytes += skeleton.size
+            if (totalBytes > MAX_PARTS_BYTES) throw MobiException("KF8 重建内容过大，无法转换")
             parts.add(skeleton)
         }
         return parts

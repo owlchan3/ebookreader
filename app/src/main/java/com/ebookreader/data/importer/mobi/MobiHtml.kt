@@ -280,13 +280,23 @@ private fun splitByHeadingsOrWhole(html: String, imageByResourceIndex: Map<Int, 
         .ifEmpty { listOf(MobiChapter("正文", sanitizeHtml(body.html()))) }
 }
 
-/** 展平 DOM：标题元素作为独立 chunk，其余整体作为 chunk；跳过 mbp:pagebreak。 */
-private fun linearize(root: Node, chunks: MutableList<Node>) {
+/**
+ * 展平 DOM：标题元素作为独立 chunk，其余整体作为 chunk；跳过 mbp:pagebreak。
+ *
+ * [depth] 只用于挡住畸形文件的超深嵌套：真实书籍的 DOM 深度在几十层以内，
+ * 而递归没有上限时（配合 jsoup 对畸形 HTML 的容忍）可以深到把调用栈打穿 ——
+ * StackOverflowError 是 Error 不是 Exception，会直接让 App 闪退。
+ */
+private const val MAX_DOM_DEPTH = 256
+
+private fun linearize(root: Node, chunks: MutableList<Node>, depth: Int = 0) {
+    if (depth > MAX_DOM_DEPTH) throw MobiException("HTML 嵌套层级过深，无法解析")
     for (child in root.childNodes()) {
         when {
             child is Element && child.tagName().lowercase() in HEADING_TAGS -> chunks.add(child)
             child is Element && child.tagName().lowercase() == "mbp:pagebreak" -> {}
-            child is Element && child.select("h1,h2,h3,h4,h5,h6").isNotEmpty() -> linearize(child, chunks)
+            child is Element && child.select("h1,h2,h3,h4,h5,h6").isNotEmpty() ->
+                linearize(child, chunks, depth + 1)
             else -> chunks.add(child)
         }
     }

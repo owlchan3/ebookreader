@@ -16,7 +16,10 @@ class ExthMetadata(
 ) {
     companion object {
         fun parse(record0: ByteArray, offset: Int, length: Int, codepage: Int): ExthMetadata? {
-            if (offset < 0 || length < 12 || offset + length > record0.size) return null
+            // 用 Long 相加：offset/length 都来自文件字段，两者相加会溢出成负数，
+            // 让这个上界判断失效。
+            val endL = offset.toLong() + length
+            if (offset < 0 || length < 12 || endL > record0.size) return null
             if (record0[offset] != 'E'.code.toByte() || record0[offset + 1] != 'X'.code.toByte() ||
                 record0[offset + 2] != 'T'.code.toByte() || record0[offset + 3] != 'H'.code.toByte()
             ) return null
@@ -24,7 +27,7 @@ class ExthMetadata(
             val buf = ByteBuffer.wrap(record0).order(ByteOrder.BIG_ENDIAN)
             val numItems = buf.i32At(offset + 8)
             var pos = offset + 12
-            val end = offset + length
+            val end = endL.toInt()
             var author: String? = null
             var description: String? = null
             var updatedTitle: String? = null
@@ -35,7 +38,9 @@ class ExthMetadata(
             while (pos + 8 <= end && count < numItems) {
                 val id = buf.i32At(pos)
                 val size = buf.i32At(pos + 4)
-                if (size < 8 || pos + size > end) break
+                // 同样用 Long：size 是文件里的 32 位值，pos + size 溢出成负数后
+                // 这个守卫就形同虚设，后面的 copyOfRange 会拿到越界区间。
+                if (size < 8 || pos.toLong() + size > end) break
                 val contentStart = pos + 8
                 val contentLen = size - 8
                 when (id) {

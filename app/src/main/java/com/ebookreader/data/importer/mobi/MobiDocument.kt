@@ -5,6 +5,24 @@ import java.io.File
 /** MOBI/AZW3 转换过程中的专用异常，消息会直接展示给用户。 */
 class MobiException(message: String) : Exception(message)
 
+/**
+ * 单个 MOBI/AZW3 文件的体积上限。
+ *
+ * 解析要把整个文件读进堆（`readBytes()`），且每条图片记录还会被 `loadRecord` 再复制一份，
+ * 因此实际峰值约为文件体积的两倍。超过这个量级的多半不是正常电子书：与其让 `readBytes()`
+ * 抛 OutOfMemoryError（Error，会直接闪退），不如提前拒绝并给出可读的提示。
+ */
+private const val MAX_MOBI_FILE_BYTES = 150L * 1024 * 1024
+
+/**
+ * 正文记录解压后的总字节上限。
+ *
+ * PalmDOC/HUFF-CDIC 都是压缩格式，一个几百 KB 的畸形文件可以解压出几十 GB（「解压炸弹」），
+ * 之后的 `ByteArray(total)` 就是一次注定失败的巨额分配。
+ * 限额取得比图片预算小得多：正文记录里只有文字，一本大部头中文书解压后也就几 MB。
+ */
+private const val MAX_DECOMPRESSED_BYTES = 64L * 1024 * 1024
+
 /** 一张内联/封面图片（来自图片资源记录）。 */
 data class MobiImage(
     val recordIndex: Int,     // PDB 记录绝对下标
@@ -71,6 +89,10 @@ private fun detectImageType(data: ByteArray): Pair<String, String>? {
  * 阶段范围：不支持纯 KF8（version>=8）、DRM。
  */
 fun parseMobi(file: File): MobiDocument {
+    if (file.length() > MAX_MOBI_FILE_BYTES) {
+        val mb = file.length() / 1024 / 1024
+        throw MobiException("文件体积过大（${mb}MB），超出可转换范围")
+    }
     val bytes = file.readBytes()
     val pdb = PdbHeader.parse(bytes)
     val record0 = pdb.loadRecord(bytes, 0)
@@ -141,8 +163,14 @@ private fun decompressTextRecords(pdb: PdbHeader, bytes: ByteArray, header: Mobi
         }
         decompressed.add(out)
     }
-    val total = decompressed.sumOf { it.size }
-    val raw = ByteArray(total)
+    // 必须用 Long 累加：单条记录的 size 是 Int，多条相加会溢出成负数，
+    // 接着 ByteArray(total) 要么抛 NegativeArraySizeException，要么是一次巨额分配直接 OOM。
+    var total = 0L
+    for (d in decompressed) total += d.size
+    if (total > MAX_DECOMPRESSED_BYTES) {
+        throw MobiException("该文件解压后体积异常（${total / 1024 / 1024}MB），无法转换")
+    }
+    val raw = ByteArray(total.toInt())
     var off = 0
     for (d in decompressed) {
         System.arraycopy(d, 0, raw, off, d.size)

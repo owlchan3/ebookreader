@@ -115,7 +115,9 @@ class MobiHeader(
             val compression = buf.u16At(0x00)
             val textRecordCount = buf.u16At(0x08)
             val cryptoType = buf.u16At(0x0C)
-            val isMobi = record0.size > 20 &&
+            // 除魔法数外还要求记录至少 0x84 字节：下面是按固定偏移直读的，
+            // 短记录会在 i32At(0x80) 之类的读取上越界。真实的 MOBI record 0 从不短于 0xE4。
+            val isMobi = record0.size >= 0x84 &&
                 record0[16] == 'M'.code.toByte() && record0[17] == 'O'.code.toByte() &&
                 record0[18] == 'B'.code.toByte() && record0[19] == 'I'.code.toByte()
 
@@ -167,10 +169,11 @@ class MobiHeader(
             val titleOffset = buf.i32At(0x54)
             val titleLength = buf.i32At(0x58)
             var title = fallbackTitle
-            if (titleOffset in 1 until record0.size && titleLength > 0 &&
-                titleOffset + titleLength <= record0.size
-            ) {
-                title = decodeMobiText(record0.copyOfRange(titleOffset, titleOffset + titleLength), codepage)
+            // 用 Long 相加：titleLength 来自文件，两位 32 位整数相加会溢出成负数，
+            // 使 `<= record0.size` 这个上界判断失效。
+            val titleEnd = titleOffset.toLong() + titleLength
+            if (titleOffset in 1 until record0.size && titleLength > 0 && titleEnd <= record0.size) {
+                title = decodeMobiText(record0.copyOfRange(titleOffset, titleEnd.toInt()), codepage)
                     .trim().ifBlank { fallbackTitle }
             }
 
@@ -179,7 +182,7 @@ class MobiHeader(
             val hasExth = (exthFlags and 0x40) != 0
             val exthOffset = headerLength + 16
             var exthLength = 0
-            if (hasExth && exthOffset + 4 <= record0.size) {
+            if (hasExth && exthOffset >= 0 && exthOffset + 4 <= record0.size) {
                 exthLength = buf.i32At(exthOffset + 4)
                 exthLength = ((exthLength + 3) shr 2) shl 2 // 对齐到 4 字节边界
             }
@@ -189,7 +192,9 @@ class MobiHeader(
             var trailers = 0
             if (headerLength >= 0xE4 && record0.size > 0x68 + 4) {
                 val minVersion = buf.i32At(0x68)
-                if (minVersion >= 5) {
+                // 0xF2 要读到 0xF4 字节；原来的判断只看 0x68（108），
+                // 记录长度落在 109..243 之间时会直接越界读。
+                if (minVersion >= 5 && record0.size >= 0xF4) {
                     val flags = buf.u16At(0xF2)
                     multibyte = (flags and 1) != 0
                     var f = flags

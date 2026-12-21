@@ -10,6 +10,11 @@ import java.io.ByteArrayOutputStream
  */
 internal class HuffCdic(pdb: PdbHeader, bytes: ByteArray, header: MobiHeader) {
 
+    private companion object {
+        /** 短语嵌套解压的最大深度，远超真实文件（1~2 层），只用来挡住畸形文件的栈溢出。 */
+        const val MAX_PHRASE_DEPTH = 32
+    }
+
     private class Dict1(val codeLen: Int, val terminal: Boolean, val maxCode: Long)
     private class Phrase(val data: ByteArray, val decompressed: Boolean)
 
@@ -78,7 +83,13 @@ internal class HuffCdic(pdb: PdbHeader, bytes: ByteArray, header: MobiHeader) {
     }
 
     /** 解压单条正文记录。 */
-    fun unpack(data: ByteArray): ByteArray {
+    fun unpack(data: ByteArray): ByteArray = unpack(data, 0)
+
+    private fun unpack(data: ByteArray, depth: Int): ByteArray {
+        // 短语可以嵌套引用尚未解压的短语。环状引用已被 `dictionary[r] = null` 拦住，
+        // 但一条足够长的嵌套链仍能把调用栈打穿 —— StackOverflowError 是 Error 不是
+        // Exception，会直接让 App 闪退。真实文件的嵌套深度只有 1~2 层。
+        if (depth > MAX_PHRASE_DEPTH) throw MobiException("Huffman 短语嵌套过深")
         var bitsleft = data.size * 8
         val buf = data.copyOf(data.size + 8)
         val out = ByteArrayOutputStream(data.size.coerceAtLeast(256))
@@ -109,7 +120,7 @@ internal class HuffCdic(pdb: PdbHeader, bytes: ByteArray, header: MobiHeader) {
             if (!phrase.decompressed) {
                 // 短语本身仍是 Huffman 编码：递归解压并缓存，避免重复
                 dictionary[r] = null
-                val dec = unpack(phrase.data)
+                val dec = unpack(phrase.data, depth + 1)
                 dictionary[r] = Phrase(dec, true)
                 out.write(dec)
             } else {

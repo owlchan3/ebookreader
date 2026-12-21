@@ -51,9 +51,15 @@ class BookImporter(private val context: Context) {
             val destFile = copyToInternal(uri, fileName)
                 ?: return@withContext Result.failure(Exception("无法读取文件"))
             processCopied(destFile)
-        } catch (e: Exception) {
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            // 这里必须兜 Throwable 而不只是 Exception：畸形文件会让解析器抛
+            // OutOfMemoryError / StackOverflowError，二者都是 Error、不是 Exception，
+            // 漏出去就是整个 App 闪退（部分设备导入 MOBI 闪退即由此而来）。
+            // 兜住之后最差也只是弹一条「导入失败」，不会杀掉进程。
             Timber.e(e, "Import failed")
-            Result.failure(e)
+            Result.failure(if (e is Exception) e else Exception("导入失败：${e::class.java.simpleName}"))
         }
     }
 
@@ -77,7 +83,11 @@ class BookImporter(private val context: Context) {
                 FileOutputStream(destFile).use { output -> input.copyTo(output) }
             } != null
         }
-        return if (ok) destFile else null
+        // 复制失败时删掉半截文件，否则内部存储里会留下无法使用的孤儿文件
+        return if (ok) destFile else {
+            destFile.delete()
+            null
+        }
     }
 
     /** 对已复制到内部存储的文件做格式转换 + Readium 解析 + 建书。 */
@@ -111,15 +121,21 @@ class BookImporter(private val context: Context) {
             epubFile
         } else if (extension == "mobi" || extension == "azw" || extension == "azw3") {
             // MOBI/AZW3 → EPUB：解析 mobi7 正文 → 章节 → EPUB（删除原文件，保留生成的 EPUB）
-            val epubFile = convertMobiToEpub(destFile)
-            destFile.delete()
-            epubFile
+            // 用 finally 而不是顺序语句：转换抛错时原来的 destFile.delete() 会被跳过，
+            // 内部存储里就留下一份几十 MB 的孤儿文件。
+            try {
+                convertMobiToEpub(destFile)
+            } finally {
+                destFile.delete()
+            }
         } else if (isPdbMobi(destFile)) {
             // QQ/Edge 可能把 azw3 按 MIME(octet-stream) 另存为 .bin/.prc：按内容嗅探识别为 MOBI/AZW3
             originalExtension = "mobi"
-            val epubFile = convertMobiToEpub(destFile)
-            destFile.delete()
-            epubFile
+            try {
+                convertMobiToEpub(destFile)
+            } finally {
+                destFile.delete()
+            }
         } else {
             destFile
         }

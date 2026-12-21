@@ -51,6 +51,12 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="application/pdf" />
             </intent-filter>
+            <!-- cbz（漫画包）由 Readium 原生支持，之前同样漏了声明 -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="application/vnd.comicbook+zip" />
+            </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -66,7 +72,34 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="text/plain" />
             </intent-filter>
-            <!-- azw3/azw 无标准 MIME：按扩展名匹配（file:// 路径，部分文件管理器使用） -->
+            <!-- docx / doc：这两个是系统 MimeTypeMap 认可的标准 MIME，之前漏掉了，
+                 导致 Word 文档不在「打开方式」列表里 -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="application/vnd.openxmlformats-officedocument.wordprocessingml.document" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="application/msword" />
+            </intent-filter>
+            <!-- docx / doc 的兜底：部分文件管理器按扩展名判定失败后统一报 octet-stream。
+                 这类过滤器用 pathPattern 收窄到具体扩展名，不会命中其他文件 -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" android:mimeType="*/*" android:pathPattern=".*\.docx" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" android:mimeType="*/*" android:pathPattern=".*\.doc" />
+            </intent-filter>
+            <!-- azw3/azw 没有标准 MIME，只能按扩展名匹配。
+                 注意：Android 7 (API 24) 起禁止应用间传递 file:// URI，现代文件管理器一律传
+                 content://，所以只声明 scheme="file" 的过滤器实际不会命中；这里两种 scheme 都声明。
+                 content:// 的 pathPattern 对 FileProvider 型 URI（路径以文件名结尾）有效 -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -75,7 +108,17 @@
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" android:mimeType="*/*" android:pathPattern=".*\.azw3" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
                 <data android:scheme="file" android:mimeType="*/*" android:pathPattern=".*\.azw" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" android:mimeType="*/*" android:pathPattern=".*\.azw" />
             </intent-filter>
         </activity>
 
