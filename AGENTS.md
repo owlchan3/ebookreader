@@ -1,6 +1,6 @@
 # EBookReader — AI 协作开发规则（AGENTS.md）
 
-本项目是 Android 本地电子书阅读器 `EBookReader`（包名 `com.ebookreader`），仓库根目录为 `D:\EBookReader\ebook-reader`。
+本项目是 Android 本地电子书阅读器 `EBookReader`（包名 `com.ebookreader`），请在仓库根目录运行构建与 Git 命令。
 所有后续开发、排错与重构遵循**低风险、小步提交、可独立回退、自动化验证优先**原则。
 
 ## 1. 关键上下文与按需文档
@@ -29,7 +29,7 @@
 |---|---|
 | `app/src/main/java/com/ebookreader/di/Injector.kt` | 手动单例依赖注入入口（无 Hilt/Koin） |
 | `app/src/main/java/com/ebookreader/data/importer/` | 书籍导入门面 `BookImporter` 与自研 `mobi/*` 解析器 |
-| `app/src/main/java/com/ebookreader/data/local/` | Room `AppDatabase`（v22 / 16 表）、DAO、Entity、离线词典解析 |
+| `app/src/main/java/com/ebookreader/data/local/` & `data/dictionary/` | Room `AppDatabase`（v22 / 16 表）、DAO、Entity、词典解析器与 `DictionaryService` |
 | `app/src/main/java/com/ebookreader/data/backup/` | 全库 ZIP 备份与破坏式恢复 `BackupManager` |
 | `app/src/main/java/com/ebookreader/data/ml/` | 端侧 ONNX 向量模型 `EmbeddingModel`、关键词提取 `KeywordExtractor` |
 | `app/src/main/java/com/ebookreader/data/network/` | `ApiKeyManager`、DeepSeek/OpenAI 兼容客户端、云端 TTS、推荐书源 |

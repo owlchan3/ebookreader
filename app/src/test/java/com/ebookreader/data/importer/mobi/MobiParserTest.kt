@@ -46,11 +46,13 @@ class MobiParserTest {
         version: Int = 6,
         title: String = "测试电子书",
         exthBytes: ByteArray? = null,
+        huffRecordOffset: Int = 0,
+        huffRecordCount: Int = 0,
         fdst: Int = 0,
         skelidx: Int = 0,
         fragidx: Int = 0,
     ): ByteArray {
-        val headerLen = 0xE8 // 232 bytes
+        val headerLen = 0x100 // 256 bytes -> mobiEnd = 0x110 (> 0x108), safely past KF8 fields
         val mobiEnd = 16 + headerLen
         val exthLen = exthBytes?.size ?: 0
         val titleBytes = title.toByteArray(Charsets.UTF_8)
@@ -73,6 +75,8 @@ class MobiParserTest {
         buf.putInt(0x58, titleBytes.size)
         buf.putInt(0x68, version) // minVersion
         buf.putInt(0x6C, textRecordCount + 1) // firstResource
+        if (huffRecordOffset > 0) buf.putInt(0x70, huffRecordOffset)
+        if (huffRecordCount > 0) buf.putInt(0x74, huffRecordCount)
         if (exthBytes != null) {
             buf.putInt(0x80, 0x40) // hasExth flag
         }
@@ -204,6 +208,75 @@ class MobiParserTest {
         val input = byteArrayOf('X'.code.toByte(), (pair shr 8).toByte(), (pair and 0xFF).toByte())
         val out = PalmDocLz77.decompress(input)
         assertArrayEquals("X".toByteArray(Charsets.US_ASCII), out)
+    }
+
+    // ── HuffCdic decompression & StackOverflow depth guard tests ──
+
+    @Test
+    fun huffCdic_decompressesPhraseAndGuardsDeepRecursion() {
+        // Build an 8-bit fixed-width HUFF table where byte (255 - r) maps to dictionary[r]
+        val off1 = 24
+        val off2 = off1 + 256 * 4
+        val huff = ByteBuffer.allocate(off2 + 32 * 8).order(ByteOrder.BIG_ENDIAN).apply {
+            put("HUFF".toByteArray(Charsets.US_ASCII))
+            putInt(0x18)
+            putInt(off1)
+            putInt(off2)
+            position(off1)
+            val entry = (255 shl 8) or 0x80 or 8
+            repeat(256) { putInt(entry) }
+        }.array()
+
+        // Build CDIC with 35 phrases: 0 -> 1 -> ... -> 33 -> 34 ("OK")
+        val phraseCount = 35
+        val offsetsTableSize = phraseCount * 2
+        val body = ByteArrayOutputStream()
+        val relOffsets = IntArray(phraseCount)
+        for (r in 0 until phraseCount) {
+            relOffsets[r] = offsetsTableSize + body.size()
+            if (r < phraseCount - 1) {
+                // Compressed phrase referencing (r + 1)
+                body.write(0x00)
+                body.write(0x01) // decompressed=false, len=1
+                body.write(255 - (r + 1))
+            } else {
+                // Terminal decompressed phrase "OK"
+                body.write(0x80)
+                body.write(0x02) // decompressed=true, len=2
+                body.write("OK".toByteArray(Charsets.US_ASCII))
+            }
+        }
+        val cdicPayload = body.toByteArray()
+        val cdic = ByteBuffer.allocate(16 + offsetsTableSize + cdicPayload.size).order(ByteOrder.BIG_ENDIAN).apply {
+            put("CDIC".toByteArray(Charsets.US_ASCII))
+            putInt(0x10)
+            putInt(phraseCount)
+            putInt(8) // bits -> capacity 256
+            for (o in relOffsets) putShort(o.toShort())
+            put(cdicPayload)
+        }.array()
+
+        val rec0 = buildMobiRecord0(
+            compression = 0x4448,
+            textRecordCount = 1,
+            huffRecordOffset = 2,
+            huffRecordCount = 2,
+        )
+        val pdbBytes = buildPdb("huff_test", listOf(rec0, ByteArray(1), huff, cdic))
+        val pdb = PdbHeader.parse(pdbBytes)
+        val header = MobiHeader.parse(pdb.loadRecord(pdbBytes, 0), "huff_test")
+        val decoder = HuffCdic(pdb, pdbBytes, header)
+
+        // Direct terminal phrase 34 succeeds
+        assertArrayEquals("OK".toByteArray(Charsets.US_ASCII), decoder.unpack(byteArrayOf((255 - 34).toByte())))
+
+        // 34-level nested chain exceeds MAX_PHRASE_DEPTH (32) -> MobiException instead of StackOverflowError
+        try {
+            decoder.unpack(byteArrayOf((255 - 0).toByte()))
+            fail("Expected MobiException for deeply nested HUFF/CDIC phrases")
+        } catch (e: MobiException) {
+            assertTrue(e.message.orEmpty().contains("嵌套过深"))
+        }
     }
 
     // ── Kf8Processor OOM / bounds guard tests ──

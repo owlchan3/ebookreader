@@ -8,7 +8,7 @@ description: >-
 # Android Build & Verification SOP
 
 ## 1. Environment Pre-Check (Windows)
-Before running `.\gradlew.bat` in `D:\EBookReader\ebook-reader`:
+Before running `.\gradlew.bat` at the repository root (see `docs/dev-setup.md` for local machine paths):
 - Ensure JDK 17 is active. If `$env:JAVA_HOME` points to an invalid path (e.g. `D:\Java`), set:
   ```powershell
   $env:JAVA_HOME = 'C:\Program Files\Java\jdk-17'

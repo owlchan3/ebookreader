@@ -2,10 +2,10 @@
 
 ## 1. 数据库概览
 
-- 实现文件：[AppDatabase.kt](file:///D:/EBookReader/ebook-reader/app/src/main/java/com/ebookreader/data/local/AppDatabase.kt)
+- 实现文件：[AppDatabase.kt](../app/src/main/java/com/ebookreader/data/local/AppDatabase.kt)
 - 数据库文件名：`ebook_reader.db`
 - 当前版本：**v22**（`exportSchema = true`，Schema JSON 导出至 `app/schemas/com.ebookreader.data.local.AppDatabase/`）
-- 历史迁移策略：v1–v4 允许破坏式重建（`fallbackToDestructiveMigrationFrom(1, 2, 3, 4)`）；**v5 起全部通过显式 `Migration` 无损升级**（共 17 条迁移，含历史回退用的 `MIGRATION_19_18`）。
+- 历史迁移策略：v1–v4 允许破坏式重建（`fallbackToDestructiveMigrationFrom(1, 2, 3, 4)`）；**v5 起全部通过显式 `Migration` 无损升级**（共 17 条迁移，含历史回退用的 `MIGRATION_19_18`；注：历史上跳过了 `MIGRATION_10_11`，v10→v11 不存在）。
 
 ## 2. 实体表清单（16 张表 / 11 个 DAO）
 
@@ -13,9 +13,9 @@
 |---|---|---|---|---|
 | 书籍与目录 | `BookEntity` | `books` | `BookDao` | 主键自增；含 `filePath`、`originalFilePath`、`currentLocator`、`totalCharacters` |
 | | `ChapterEntity` | `chapters` | `BookDao` | 关联 `books` |
-| | `BookRelationCrossRef` | `book_relations` | `BookDao` | 相关书籍（作者自动关联 / 手动添加 / 屏蔽标记） |
+| | `BookRelationCrossRef` | `book_relation_cross_ref` | `BookDao` | 相关书籍（作者自动关联 / 手动添加 / 屏蔽标记） |
 | 标签与书架 | `TagEntity` | `tags` | `TagDao` | 内置特殊标签名：「已阅」「置顶」 |
-| | `BookTagCrossRef` | `book_tags` | `TagDao` | 书-标签多对多关联 |
+| | `BookTagCrossRef` | `book_tag_cross_ref` | `TagDao` | 书-标签多对多关联 |
 | | `TagGroupEntity` | `tag_groups` | `TagDao` | 命名书架，含 `query` 布尔检索表达式 |
 | 标注与书签 | `BookmarkEntity` | `bookmarks` | `BookmarkDao` | 关联 `books` |
 | | `AnnotationEntity` | `annotations` | `AnnotationDao` | 外键 `bookId → books(id) ON DELETE CASCADE`，`index_annotations_bookId` |
@@ -30,7 +30,7 @@
 
 ## 3. 备份与恢复契约（`BackupManager`）
 
-实现文件：[BackupManager.kt](file:///D:/EBookReader/ebook-reader/app/src/main/java/com/ebookreader/data/backup/BackupManager.kt)
+实现文件：[BackupManager.kt](../app/src/main/java/com/ebookreader/data/backup/BackupManager.kt)
 
 - **导出（`exportBackup`）**：
   1. 先执行 `AppDatabase.getInstance(context).checkpoint()`（`PRAGMA wal_checkpoint(FULL)`），把 WAL 合并进主库文件；
@@ -46,7 +46,7 @@
 
 ## 4. 修改数据库表的强制清单
 
-1. 核对涉及的 Entity、DAO、Mapper（[EntityMappers.kt](file:///D:/EBookReader/ebook-reader/app/src/main/java/com/ebookreader/data/mapper/EntityMappers.kt)）和 Domain Model。
+1. 核对涉及的 Entity、DAO、Mapper（[EntityMappers.kt](../app/src/main/java/com/ebookreader/data/mapper/EntityMappers.kt)）和 Domain Model。
 2. 将 `AppDatabase` 的 `version` 加 1，并编写 `MIGRATION_N_N1` 加入 `.addMigrations(...)`。
 3. 注意 SQLite/Room 精确校验规则：非空列 `ALTER TABLE` 必须带 `DEFAULT`，且列类型、`NOT NULL`、外键、索引名称必须与 `@Entity` 注解完全一致（历史上 v18→v19 曾因默认约束差异触发 Room 校验崩溃）。
 4. 运行 `:app:kspDebugKotlin` 自动生成新的 `app/schemas/.../<version>.json`，并把生成的 JSON 文件连同代码一并提交。

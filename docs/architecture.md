@@ -2,7 +2,7 @@
 
 ## 1. 整体分层
 
-EBookReader 是纯客户端、本地优先（Local-First）的 Android Jetpack Compose 应用，采用轻量化 MVVM + Repository 分层，通过手动单例 [Injector.kt](file:///D:/EBookReader/ebook-reader/app/src/main/java/com/ebookreader/di/Injector.kt) 组装依赖。
+EBookReader 是纯客户端、本地优先（Local-First）的 Android Jetpack Compose 应用，采用轻量化 MVVM + Repository 分层，通过手动单例 [Injector.kt](../app/src/main/java/com/ebookreader/di/Injector.kt) 组装依赖。
 
 ```text
 UI Layer (Jetpack Compose + ViewModels)
@@ -16,7 +16,7 @@ Domain Layer (domain/model/*, domain/repository/*)
         │
         ▼
 Data Layer
-   ├── data/local/       Room AppDatabase (v22, 16 表) + 离线词典解析 (Moedict / ECDICT)
+   ├── data/local/       Room AppDatabase (v22, 16 表) + 词典解析器 (Moedict / ECDICT)；`DictionaryService` 位于 `data/dictionary/`
    ├── data/importer/    BookImporter + 自研 mobi/* (PalmDB/HUFF/KF8 → EPUB)
    ├── data/ml/          ONNX Runtime (bge-small-zh) + jieba/THUOCL 关键词提取
    ├── data/network/     ApiKeyManager + DeepSeekClient (OpenAI 兼容) + CloudTts + 推荐书源
@@ -29,12 +29,12 @@ Vendored Engine
 
 ## 2. 入口、导航与全局通信
 
-- **Application**：[EBookReaderApp.kt](file:///D:/EBookReader/ebook-reader/app/src/main/java/com/ebookreader/EBookReaderApp.kt) 初始化 `Timber`、`Injector.init(this)`，并提供自定义 Coil `ImageLoader`（针对 `*.pximg.net` 自动注入 Pixiv `Referer` 头）。
-- **Activity**：[MainActivity.kt](file:///D:/EBookReader/ebook-reader/app/src/main/java/com/ebookreader/MainActivity.kt) 承载 `MainScreen()`，处理两类外部 Intent：
+- **Application**：[EBookReaderApp.kt](../app/src/main/java/com/ebookreader/EBookReaderApp.kt) 初始化 `Timber`、`Injector.init(this)`，并提供自定义 Coil `ImageLoader`（针对 `*.pximg.net` 自动注入 Pixiv `Referer` 头）。
+- **Activity**：[MainActivity.kt](../app/src/main/java/com/ebookreader/MainActivity.kt) 承载 `MainScreen()`，处理两类外部 Intent：
   - 拆书通知栏回跳：`pendingDecompose`（`Pair<Long, String>?`）；
   - 系统「打开方式」导入：`importRequests`（`MutableStateFlow<Uri?>`），由 `BookshelfScreen` 消费。
 - **动态底栏**：`MainScreen()` 监听 `SharedPreferences("ai_plugin_prefs")` 的 `recommend_enabled` 键动态决定是否显示「推荐」Tab。
-- **路由表**：见 [NavRoutes.kt](file:///D:/EBookReader/ebook-reader/app/src/main/java/com/ebookreader/ui/navigation/NavRoutes.kt) 与 [AppNavGraph.kt](file:///D:/EBookReader/ebook-reader/app/src/main/java/com/ebookreader/ui/navigation/AppNavGraph.kt)，其中 `Chat` 与 `Decompose` 路由带 AI 插件开关守卫。
+- **路由表**：见 [NavRoutes.kt](../app/src/main/java/com/ebookreader/ui/navigation/NavRoutes.kt) 与 [AppNavGraph.kt](../app/src/main/java/com/ebookreader/ui/navigation/AppNavGraph.kt)，其中 `Chat` 与 `Decompose` 路由带 AI 插件开关守卫。
 
 ## 3. 核心依赖装配（`Injector`）
 
@@ -48,9 +48,9 @@ Vendored Engine
 
 ## 4. 后台服务与任务
 
-- [TtsPlaybackService.kt](file:///D:/EBookReader/ebook-reader/app/src/main/java/com/ebookreader/ui/reader/TtsPlaybackService.kt)：前台朗读服务，熄屏/后台保活与通知栏控制。
-- [DecomposeService.kt](file:///D:/EBookReader/ebook-reader/app/src/main/java/com/ebookreader/ui/decompose/DecomposeService.kt)：AI 拆书前台服务，支持批次落盘、断点续拆与单章重试。
-- [KeywordAutoGenerator.kt](file:///D:/EBookReader/ebook-reader/app/src/main/java/com/ebookreader/background/KeywordAutoGenerator.kt)：导入后异步提取书籍关键词。
+- [TtsPlaybackService.kt](../app/src/main/java/com/ebookreader/ui/reader/TtsPlaybackService.kt)：前台朗读服务，熄屏/后台保活与通知栏控制。
+- [DecomposeService.kt](../app/src/main/java/com/ebookreader/ui/decompose/DecomposeService.kt)：AI 拆书前台服务，支持批次落盘、断点续拆与单章重试。
+- [KeywordAutoGenerator.kt](../app/src/main/java/com/ebookreader/background/KeywordAutoGenerator.kt)：导入后异步提取书籍关键词。
 
 ## 5. 资产与外部依赖说明
 
@@ -65,9 +65,9 @@ Vendored Engine
 
 以下文件超过 1,000 行，属于高风险热点，遵循**绞杀者模式（只抽不堆、先补单测再搬移、重构与新需求分提交）**：
 
-1. `ui/reader/ReaderViewModel.kt`（3,200+ 行）→ 建议按 `ReaderTtsController`、`ReaderAnnotationController`、`ReaderPaginationCache`、`ReaderSearchController`、`ReadingSessionTracker` 逐步拆出。
-2. `ui/settings/SettingsScreen.kt`（1,670+ 行）→ 按设置面板分组拆成独立 Section Composable。
-3. `ui/reader/ReaderScreen.kt`（1,610+ 行）→ 按顶底栏、弹窗面板、选词浮层、TTS 胶囊拆分。
-4. `data/importer/BookImporter.kt`（1,440+ 行）→ 逐步拆出纯 JVM 可测的 `TxtCleaner`、`ChapterDetector`、`EpubRepairer`、`DocxDocExtractor`。
-5. `data/repository/ChatRepositoryImpl.kt`（1,200+ 行）→ 拆出 `BookChunker` 与 `HybridRetriever`。
-6. `ui/chat/ChatViewModel.kt`（1,060+ 行）→ 拆出流式响应状态机与参考书检索编排。
+1. `ui/reader/ReaderViewModel.kt`（~3,200 行）→ 建议按 `ReaderTtsController`、`ReaderAnnotationController`、`ReaderPaginationCache`、`ReaderSearchController`、`ReadingSessionTracker` 逐步拆出。
+2. `ui/settings/SettingsScreen.kt`（~1,730 行）→ 按设置面板分组拆成独立 Section Composable。
+3. `ui/reader/ReaderScreen.kt`（~1,680 行）→ 按顶底栏、弹窗面板、选词浮层、TTS 胶囊拆分。
+4. `data/importer/BookImporter.kt`（~1,560 行）→ 逐步拆出纯 JVM 可测的 `TxtCleaner`、`ChapterDetector`、`EpubRepairer`、`DocxDocExtractor`。
+5. `data/repository/ChatRepositoryImpl.kt`（~1,320 行）→ 拆出 `BookChunker` 与 `HybridRetriever`。
+6. `ui/chat/ChatViewModel.kt`（~1,210 行）→ 拆出流式响应状态机与参考书检索编排。

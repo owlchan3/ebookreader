@@ -25,6 +25,12 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      - name: Accept Android SDK licenses
+        run: |
+          if [ -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+          fi
+
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
@@ -32,10 +38,22 @@ jobs:
         run: chmod +x gradlew
 
       - name: Run JVM unit tests
-        run: ./gradlew :app:testDebugUnitTest --no-daemon --console=plain -Dorg.gradle.java.home="$JAVA_HOME"
+        run: >-
+          ./gradlew :app:testDebugUnitTest --no-daemon --console=plain
+          -Dorg.gradle.java.home="$JAVA_HOME"
+          -Dorg.gradle.jvmargs="-Xmx3072m -Dfile.encoding=UTF-8"
 
-      - name: Run Android Lint and Debug build
-        run: ./gradlew :app:lintDebug :app:assembleDebug --no-daemon --console=plain -Dorg.gradle.java.home="$JAVA_HOME"
+      - name: Build Debug APK
+        run: >-
+          ./gradlew :app:assembleDebug --no-daemon --console=plain
+          -Dorg.gradle.java.home="$JAVA_HOME"
+          -Dorg.gradle.jvmargs="-Xmx3072m -Dfile.encoding=UTF-8"
+
+      - name: Run Android Lint
+        run: >-
+          ./gradlew :app:lintDebug --no-daemon --console=plain
+          -Dorg.gradle.java.home="$JAVA_HOME"
+          -Dorg.gradle.jvmargs="-Xmx3072m -Dfile.encoding=UTF-8"
 
       - name: Upload test & lint reports
         if: always()

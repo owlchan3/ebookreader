@@ -5,6 +5,8 @@
 ## [Unreleased]
 
 ### Fixed
+- 修复 `MobiBytes.asciiAt` 调用 API 35 专有 `ByteBuffer.get(offset, dst)` 导致 Android 8–14 设备导入 MOBI/AZW3 闪退（`NoSuchMethodError`）的隐患，改用兼容 API 1+ 的 `duplicate().position().get()`。
+- 修复 `AndroidManifest.xml` 中 6 处 `pathPattern` 过滤器缺少 `android:host="*"` 导致匹配失效的问题，以及 `menu_text_selection.xml` 使用 `app:showAsAction` 的命名空间错误。
 - 强化 MOBI/AZW3/KF8 导入器的边界检查、递归深度上限与内存上限（防止畸形文件触发 OOM/StackOverflow 闪退），并在 `finally` 中确保清理临时文件。
 - 补全 `AndroidManifest.xml` 中 DOCX、DOC、CBZ 与 `content://` 协议下 AZW/AZW3 的系统「打开方式」Intent Filter。
 - 修复 `ChatRepositoryImpl.kt` 中两个原始 NUL 字节导致的文本工具识别异常（替换为 `'\u0000'`）。
@@ -27,7 +29,7 @@
 ## [1.0.2] - 2026-09-02
 - 新增流式阅读自定义选词菜单（复制/分享/划线/批注），翻页与滚动模式均支持选词。
 
-## [1.0.1] - 2026-09-01
+## [1.0.1] - 2026-08-31
 - 书籍统计改为「总字数 / 已读字数」。
 
 ## [1.0.0] - 2026-08-31

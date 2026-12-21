@@ -10,9 +10,9 @@
 - [ ] 清理历史编译警告（`MobiHtml.kt` 冗余 `?:`、`BookDetailScreen.kt` 废弃 `LocalLifecycleOwner` 导入、`SettingsViewModel.kt` 冗余 `?:`）
 
 ## 架构减负（绞杀者模式，按需渐进拆分）
-- [ ] 从 `ReaderViewModel.kt`（3,200+ 行）优先剥离：`ReadingSessionTracker` → `ReaderTtsController` → `ReaderAnnotationController`
-- [ ] 从 `BookImporter.kt`（1,440+ 行）剥离纯 JVM 可测的 `TxtCleaner` 与 `ChapterDetector`
-- [ ] 按设置分组拆分 `SettingsScreen.kt`（1,670+ 行）
+- [ ] 从 `ReaderViewModel.kt`（~3,200 行）优先剥离：`ReadingSessionTracker` → `ReaderTtsController` → `ReaderAnnotationController`
+- [ ] 从 `BookImporter.kt`（~1,560 行）剥离纯 JVM 可测的 `TxtCleaner` 与 `ChapterDetector`
+- [ ] 按设置分组拆分 `SettingsScreen.kt`（~1,730 行）
 
 ## 产品功能候选（源自 README「已知限制」）
 - [ ] **标注导出（高价值、低风险）**：支持将单本书的书签、划线与批注导出为 Markdown / 纯文本并系统分享
