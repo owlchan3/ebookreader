@@ -9,6 +9,7 @@ import org.jsoup.parser.Parser
 import java.io.File
 import java.io.FileOutputStream
 import java.net.URLDecoder
+import java.net.URLEncoder
 import java.nio.charset.Charset
 import java.util.zip.CRC32
 import java.util.zip.ZipEntry
@@ -18,20 +19,28 @@ import kotlin.math.abs
 
 /** 手动拆分章节结果。 */
 data class SplitChapterResult(
-    /** 新章节在 EPUB 包内的相对路径（与 Readium Locator href 一致，无前导斜杠）。 */
+    /** 新章节在 EPUB 包内的解码后相对路径（无前导斜杠，调用 Readium 时请使用 Url.fromDecodedPath）。 */
     val newChapterHref: String,
     /** 新章节标题。 */
     val newTitle: String,
+)
+
+/** 只读阶段准备好的待写入拆分数据；校验通过后再关闭 Publication 并原子落盘。 */
+class PreparedChapterSplit internal constructor(
+    internal val epubFile: File,
+    internal val replacements: Map<String, ByteArray>,
+    internal val additions: Map<String, ByteArray>,
+    val result: SplitChapterResult,
 )
 
 /**
  * 在 EPUB 指定章节中，按用户选中的文字位置「结束本章并将剩余内容新建为新章节」。
  *
  * 适用于所有流式 EPUB（含原生 EPUB、TXT/DOCX/DOC/MOBI 转换生成的 EPUB）：
- * 1. 按 DOM 路径把原章节 XHTML 安全切分为前后两份合法 XML 文档（保留样式、图片引用与 pre-wrap 换行）；
- * 2. 更新 OPF 的 manifest 与 spine，将新章节插在原章节正后方；
- * 3. 同步更新 EPUB3 nav.xhtml 和/或 EPUB2 toc.ncx 目录；
- * 4. 原子写回 ZIP（保留 mimetype 无压缩 STORED），失败时自动回滚不损坏原书。
+ * 1. 两阶段提交：`prepareSplit()` 只读解析与校验（失败不关闭阅读器、不丢当前位置），
+ *    `commitSplit()` 原子写回 ZIP（保留 mimetype 无压缩 STORED，失败自动回滚）；
+ * 2. 支持精确匹配 → 空白折叠匹配 → 紧凑无空白匹配（兼容跨段落 `<p>` / `<br/>` 选区）；
+ * 3. 更新 OPF（manifest + spine）、EPUB3 `nav.xhtml` 与 EPUB2 `toc.ncx`（自动按路径段 percent-encode）。
  */
 object EpubChapterSplitter {
 
@@ -41,9 +50,9 @@ object EpubChapterSplitter {
         val rawText: String,
     )
 
-    private data class NormalizedIndex(
+    private data class IndexedText(
         val text: String,
-        val normToRaw: IntArray,
+        val indexToRaw: IntArray,
     )
 
     private data class SplitLocation(
@@ -51,6 +60,7 @@ object EpubChapterSplitter {
         val offsetInSegment: Int,
     )
 
+    /** 便捷一步调用（主要用于单测或离线批处理）。 */
     fun splitChapterAtSelection(
         epubFile: File,
         chapterHref: String,
@@ -60,6 +70,28 @@ object EpubChapterSplitter {
         fallbackSelectedTexts: List<String> = emptyList(),
         uniqueSuffix: String = System.currentTimeMillis().toString(),
     ): SplitChapterResult {
+        val prepared = prepareSplit(
+            epubFile = epubFile,
+            chapterHref = chapterHref,
+            selectedText = selectedText,
+            newTitle = newTitle,
+            progression = progression,
+            fallbackSelectedTexts = fallbackSelectedTexts,
+            uniqueSuffix = uniqueSuffix,
+        )
+        return commitSplit(prepared)
+    }
+
+    /** 阶段 1（只读）：校验选区并生成所有待更新的 ZIP 条目字节，不修改磁盘文件。 */
+    fun prepareSplit(
+        epubFile: File,
+        chapterHref: String,
+        selectedText: String,
+        newTitle: String,
+        progression: Double? = null,
+        fallbackSelectedTexts: List<String> = emptyList(),
+        uniqueSuffix: String = System.currentTimeMillis().toString(),
+    ): PreparedChapterSplit {
         val cleanTitle = newTitle.trim().replace(Regex("""\s+"""), " ")
         if (cleanTitle.isEmpty()) throw IllegalArgumentException("章节标题不能为空")
         if (!epubFile.exists()) throw IllegalArgumentException("书籍文件不存在")
@@ -101,10 +133,14 @@ object EpubChapterSplitter {
                 progression = progression,
             )
 
-            // 4. 计算新章节路径（放在原章节同目录，保证相对 CSS 与图片路径完全有效）
+            // 4. 计算新章节路径（放在原章节同目录，保证相对 CSS 与图片路径有效）
             val chapterDir = parentDir(targetZipPath)
-            val origBaseName = targetZipPath.substringAfterLast('/').substringBeforeLast('.')
-            val origExt = targetZipPath.substringAfterLast('.', "xhtml").ifBlank { "xhtml" }
+            val fileNameOnly = targetZipPath.substringAfterLast('/')
+            val dotIdx = fileNameOnly.lastIndexOf('.')
+            val origBaseName = if (dotIdx > 0) fileNameOnly.substring(0, dotIdx) else fileNameOnly
+            val origExt = if (dotIdx > 0 && dotIdx < fileNameOnly.lastIndex) {
+                fileNameOnly.substring(dotIdx + 1)
+            } else "xhtml"
             val safeBase = origBaseName.replace(Regex("""[^A-Za-z0-9_\-]"""), "_").ifBlank { "ch" }
             var newName = "${safeBase}_s${uniqueSuffix}.$origExt"
             var candidatePath = if (chapterDir.isEmpty()) newName else "$chapterDir/$newName"
@@ -119,17 +155,18 @@ object EpubChapterSplitter {
             additions[newChapterZipPath] = afterHtml.toByteArray(Charsets.UTF_8)
 
             // 5. 更新 OPF (manifest + spine)
-            val existingIds = opfDoc.select("manifest > item").map { it.attr("id") }.toMutableSet()
+            val manifestItems = opfDoc.select("manifest > item")
+            val existingIds = manifestItems.map { it.attr("id") }.toMutableSet()
             var newItemId = "split_$uniqueSuffix"
             var idSeq = 1
             while (newItemId in existingIds) {
                 newItemId = "split_${uniqueSuffix}_${idSeq++}"
             }
 
-            val origItem = findManifestItemByZipPath(opfDoc, opfDir, targetZipPath)
+            val origItem = findManifestItemByZipPath(manifestItems, opfDir, targetZipPath)
                 ?: throw IllegalStateException("OPF 清单中未找到当前章节项")
             val origItemId = origItem.attr("id")
-            val newHrefRelToOpf = relativePath(opfDir, newChapterZipPath)
+            val newHrefRelToOpf = percentEncodePath(relativePath(opfDir, newChapterZipPath))
 
             val newItem = Element(org.jsoup.parser.Tag.valueOf("item"), "").apply {
                 attr("id", newItemId)
@@ -140,7 +177,9 @@ object EpubChapterSplitter {
 
             val spine = opfDoc.selectFirst("spine")
                 ?: throw IllegalStateException("OPF 中缺少 spine 节点")
-            val origItemRef = spine.selectFirst("itemref[idref=$origItemId]")
+            val origItemRef = spine.children().firstOrNull {
+                it.tagName().equals("itemref", ignoreCase = true) && it.attr("idref") == origItemId
+            }
             val newItemRef = Element(org.jsoup.parser.Tag.valueOf("itemref"), "").apply {
                 attr("idref", newItemId)
             }
@@ -153,7 +192,7 @@ object EpubChapterSplitter {
                 .toByteArray(Charsets.UTF_8)
 
             // 6. 更新 EPUB3 nav.xhtml 目录（若存在）
-            val navItem = opfDoc.select("manifest > item").firstOrNull { item ->
+            val navItem = manifestItems.firstOrNull { item ->
                 item.attr("properties").split(Regex("""\s+""")).contains("nav")
             }
             if (navItem != null) {
@@ -175,8 +214,8 @@ object EpubChapterSplitter {
 
             // 7. 更新 EPUB2 toc.ncx 目录（若存在）
             val ncxId = spine.attr("toc")
-            val ncxItem = (if (ncxId.isNotBlank()) opfDoc.selectFirst("manifest > item[id=$ncxId]") else null)
-                ?: opfDoc.selectFirst("manifest > item[media-type=application/x-dtbncx+xml]")
+            val ncxItem = (if (ncxId.isNotBlank()) manifestItems.firstOrNull { it.attr("id") == ncxId } else null)
+                ?: manifestItems.firstOrNull { it.attr("media-type").equals("application/x-dtbncx+xml", ignoreCase = true) }
             if (ncxItem != null) {
                 val ncxZipPath = resolvePath(opfDir, percentDecode(ncxItem.attr("href")))
                 if (ncxZipPath in allEntryNames) {
@@ -196,13 +235,18 @@ object EpubChapterSplitter {
             }
         }
 
-        // 8. 原子写回 ZIP
-        rewriteEpubAtomically(epubFile, replacements, additions)
-
-        return SplitChapterResult(
-            newChapterHref = newChapterZipPath,
-            newTitle = cleanTitle,
+        return PreparedChapterSplit(
+            epubFile = epubFile,
+            replacements = replacements,
+            additions = additions,
+            result = SplitChapterResult(newChapterHref = newChapterZipPath, newTitle = cleanTitle),
         )
+    }
+
+    /** 阶段 2（写入）：将 [prepareSplit] 准备好的结果原子写回磁盘（调用前应先关闭 Publication 句柄）。 */
+    fun commitSplit(prepared: PreparedChapterSplit): SplitChapterResult {
+        rewriteEpubAtomically(prepared.epubFile, prepared.replacements, prepared.additions)
+        return prepared.result
     }
 
     // ── 核心 DOM 切分算法 ──────────────────────────────────────────────
@@ -305,17 +349,25 @@ object EpubChapterSplitter {
         val rawMatchPos = if (exactMatches.isNotEmpty()) {
             pickClosestMatch(exactMatches, fullText.length, progression)
         } else {
-            // 策略 B：空白折叠规范化匹配（兼容跨行/NBSP/多空格选区）
+            // 策略 B：空白折叠规范化匹配（兼容多空格/NBSP）
             val normDoc = buildNormalizedIndex(fullText)
             val normSel = normalizeWhitespace(selectedText)
-            if (normSel.isEmpty()) return null
-            val normMatches = findAllOccurrences(normDoc.text, normSel)
-            if (normMatches.isEmpty()) return null
-            val rawCandidates = normMatches.map { normDoc.normToRaw[it] }
-            pickClosestMatch(rawCandidates, fullText.length, progression)
+            val normMatches = if (normSel.isNotEmpty()) findAllOccurrences(normDoc.text, normSel) else emptyList()
+            if (normMatches.isNotEmpty()) {
+                val rawCandidates = normMatches.map { normDoc.indexToRaw[it] }
+                pickClosestMatch(rawCandidates, fullText.length, progression)
+            } else {
+                // 策略 C：去全部空白的紧凑匹配（兼容 WebView 跨 <p>/<br/> 选区插入换行导致不匹配）
+                val compactDoc = buildCompactIndex(fullText)
+                val compactSel = stripAllWhitespace(selectedText)
+                if (compactSel.isEmpty()) return null
+                val compactMatches = findAllOccurrences(compactDoc.text, compactSel)
+                if (compactMatches.isEmpty()) return null
+                val rawCandidates = compactMatches.map { compactDoc.indexToRaw[it] }
+                pickClosestMatch(rawCandidates, fullText.length, progression)
+            }
         }
 
-        // 将全文偏移映射到具体 TextSegment 与段内偏移
         for (seg in segments) {
             val segEnd = seg.docStart + seg.rawText.length
             if (rawMatchPos in seg.docStart until segEnd) {
@@ -359,7 +411,7 @@ object EpubChapterSplitter {
         return sb.toString().trimEnd()
     }
 
-    private fun buildNormalizedIndex(raw: String): NormalizedIndex {
+    private fun buildNormalizedIndex(raw: String): IndexedText {
         val sb = StringBuilder(raw.length)
         val map = IntArray(raw.length)
         var outLen = 0
@@ -382,11 +434,34 @@ object EpubChapterSplitter {
             outLen--
             sb.setLength(outLen)
         }
-        return NormalizedIndex(sb.toString(), map.copyOf(outLen))
+        return IndexedText(sb.toString(), map.copyOf(outLen))
     }
 
-    /** 保留 (path, offset) 之前的内容，删除其后所有兄弟节点。 */
+    private fun stripAllWhitespace(s: String): String {
+        val sb = StringBuilder(s.length)
+        for (c in s) {
+            if (!c.isWhitespace() && c != '\u00A0') sb.append(c)
+        }
+        return sb.toString()
+    }
+
+    private fun buildCompactIndex(raw: String): IndexedText {
+        val sb = StringBuilder(raw.length)
+        val map = IntArray(raw.length)
+        var outLen = 0
+        for (i in raw.indices) {
+            val c = raw[i]
+            if (!c.isWhitespace() && c != '\u00A0') {
+                sb.append(c)
+                map[outLen++] = i
+            }
+        }
+        return IndexedText(sb.toString(), map.copyOf(outLen))
+    }
+
+    /** 保留 (path, offset) 之前的内容，删除其后所有兄弟节点并自底向上清理空壳祖先。 */
     private fun trimAfter(root: Element, path: List<Int>, splitOffset: Int) {
+        val ancestors = ArrayList<Element>(path.size)
         var curr: Node = root
         for (depth in path.indices) {
             val childIdx = path[depth]
@@ -399,14 +474,21 @@ object EpubChapterSplitter {
                 val kept = tn.wholeText.substring(0, splitOffset)
                 if (kept.isEmpty()) tn.remove() else tn.text(kept)
             } else {
+                if (next is Element) ancestors.add(next)
                 curr = next
             }
         }
-        pruneEmptyTrailingWrappers(root)
+        for (i in ancestors.lastIndex downTo 0) {
+            val el = ancestors[i]
+            if (el.text().isEmpty() && el.selectFirst("img,svg,image,hr,br") == null) {
+                el.remove()
+            } else break
+        }
     }
 
-    /** 保留 (path, offset) 及之后的内容，删除其前所有兄弟节点。 */
+    /** 保留 (path, offset) 及之后的内容，删除其前所有兄弟节点并自底向上清理空壳祖先。 */
     private fun trimBefore(root: Element, path: List<Int>, splitOffset: Int) {
+        val ancestors = ArrayList<Element>(path.size)
         var curr: Node = root
         for (depth in path.indices) {
             val childIdx = path[depth]
@@ -419,26 +501,14 @@ object EpubChapterSplitter {
                 val kept = tn.wholeText.substring(splitOffset)
                 if (kept.isEmpty()) tn.remove() else tn.text(kept)
             } else {
+                if (next is Element) ancestors.add(next)
                 curr = next
             }
         }
-        pruneEmptyLeadingWrappers(root)
-    }
-
-    private fun pruneEmptyTrailingWrappers(root: Element) {
-        while (root.childNodeSize() > 0) {
-            val last = root.childNode(root.childNodeSize() - 1)
-            if (last is Element && last.text().isEmpty() && last.selectFirst("img,svg,image,hr,br") == null) {
-                last.remove()
-            } else break
-        }
-    }
-
-    private fun pruneEmptyLeadingWrappers(root: Element) {
-        while (root.childNodeSize() > 0) {
-            val first = root.childNode(0)
-            if (first is Element && first.text().isEmpty() && first.selectFirst("img,svg,image,hr,br") == null) {
-                first.remove()
+        for (i in ancestors.lastIndex downTo 0) {
+            val el = ancestors[i]
+            if (el.text().isEmpty() && el.selectFirst("img,svg,image,hr,br") == null) {
+                el.remove()
             } else break
         }
     }
@@ -457,12 +527,11 @@ object EpubChapterSplitter {
             nav.attr("epub:type").split(Regex("""\s+""")).contains("toc")
         } ?: navDoc.selectFirst("nav") ?: return null
 
-        val newHrefRel = relativePath(navDir, newChapterZipPath)
+        val newHrefRel = percentEncodePath(relativePath(navDir, newChapterZipPath))
         val newLi = Element(org.jsoup.parser.Tag.valueOf("li"), "").apply {
             appendElement("a").attr("href", newHrefRel).text(newTitle)
         }
 
-        // 查找指向原章节的最后一个 <li>，把新章节插在其正后方
         val matchingAnchor = tocNav.select("a[href]").lastOrNull { a ->
             val cleanHref = percentDecode(a.attr("href").substringBefore('#').substringBefore('?'))
             resolvePath(navDir, cleanHref) == origChapterZipPath
@@ -488,7 +557,7 @@ object EpubChapterSplitter {
         val ncxDoc = parseXml(ncxRaw)
         val navMap = ncxDoc.selectFirst("navMap") ?: return null
 
-        val newHrefRel = relativePath(ncxDir, newChapterZipPath)
+        val newHrefRel = percentEncodePath(relativePath(ncxDir, newChapterZipPath))
         val newNavPoint = Element(org.jsoup.parser.Tag.valueOf("navPoint"), "").apply {
             attr("id", "nav_$newItemId")
             attr("playOrder", "0")
@@ -497,7 +566,7 @@ object EpubChapterSplitter {
         }
 
         val matchingNavPoint = navMap.select("navPoint").lastOrNull { np ->
-            val src = np.selectFirst("> content")?.attr("src")
+            val src = np.children().firstOrNull { it.tagName().equals("content", ignoreCase = true) }?.attr("src")
                 ?: np.selectFirst("content")?.attr("src")
                 ?: ""
             val cleanSrc = percentDecode(src.substringBefore('#').substringBefore('?'))
@@ -509,7 +578,6 @@ object EpubChapterSplitter {
             navMap.appendChild(newNavPoint)
         }
 
-        // 顺次重排 playOrder
         navMap.select("navPoint").forEachIndexed { idx, np ->
             np.attr("playOrder", (idx + 1).toString())
         }
@@ -608,8 +676,8 @@ object EpubChapterSplitter {
         return allEntries.firstOrNull { it.equals(clean, ignoreCase = true) || it.equals(joined, ignoreCase = true) }
     }
 
-    private fun findManifestItemByZipPath(opfDoc: Document, opfDir: String, targetZipPath: String): Element? {
-        return opfDoc.select("manifest > item").firstOrNull { item ->
+    private fun findManifestItemByZipPath(manifestItems: List<Element>, opfDir: String, targetZipPath: String): Element? {
+        return manifestItems.firstOrNull { item ->
             val href = percentDecode(item.attr("href").substringBefore('#'))
             resolvePath(opfDir, href) == targetZipPath
         }
@@ -684,4 +752,10 @@ object EpubChapterSplitter {
 
     private fun percentDecode(s: String): String =
         runCatching { URLDecoder.decode(s.replace("+", "%2B"), "UTF-8") }.getOrDefault(s)
+
+    private fun percentEncodePath(path: String): String =
+        path.split('/').joinToString("/") { seg ->
+            if (seg == ".." || seg == "." || seg.isEmpty()) seg
+            else URLEncoder.encode(seg, "UTF-8").replace("+", "%20")
+        }
 }

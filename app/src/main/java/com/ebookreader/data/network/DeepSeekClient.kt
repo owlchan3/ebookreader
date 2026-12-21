@@ -57,7 +57,7 @@ class DeepSeekClient(private val apiKeyManager: ApiKeyManager) {
             val numberRegex = Regex("""\d+""")
             return content.trim().lines()
                 .mapNotNull { line ->
-                    val num = numberRegex.find(line)?.value?.take(4)?.toIntOrNull()
+                    val num = numberRegex.find(line)?.value?.toIntOrNull()
                     num?.let { it - 1 }
                 }
                 .filter { it in 0 until chunkCount }

@@ -1057,6 +1057,9 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
     /**
      * 手动拆分章节：在选中文字处结束当前章节，并将本章剩余内容新建为新章节，
      * 选中的文字（或用户微调后的标题）作为新章节标题。
+     *
+     * 两阶段提交：先在 IO 线程只读校验与生成切分数据（校验失败不关书、不丢当前位置）；
+     * 通过后再切回主线程关闭 Publication 与清空内存缓存，原子落盘后重载并跳转新章首屏。
      */
     fun confirmSplitChapter(customTitle: String) {
         val pending = _pendingChapterSplit.value ?: return
@@ -1068,7 +1071,16 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         _pendingChapterSplit.value = null
         _isRefreshingToc.value = true
 
-        viewModelScope.launch(Dispatchers.IO) {
+        // 提前在主线程捕获当前视口进度（Readium 选区 Locator 未填 progression，以此回退用于重复词消歧）
+        val effectiveProgression = pending.locator.locations.progression
+            ?: currentLocator?.locations?.progression
+        val convMode = _chineseConversion.value
+        val curPage = _currentPageIndex.value
+        val curTotal = _totalPages.value
+        val cacheKeySnapshot = pageCountCacheKey
+
+        viewModelScope.launch {
+            var publicationClosed = false
             try {
                 if (!book.filePath.endsWith(".epub", ignoreCase = true)) {
                     _tocRefreshMessage.value = "当前格式暂不支持手动新建章节"
@@ -1080,63 +1092,83 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                     return@launch
                 }
 
-                // 若当前处于繁简转换视图，准备反向转换后的备选匹配文本以定位原始 EPUB 正文
-                val convMode = _chineseConversion.value
-                val fallbacks = buildList {
-                    if (convMode == "t2s") {
-                        runCatching { ZhConverterUtil.toTraditional(pending.text) }.getOrNull()?.let { add(it) }
-                    } else if (convMode == "s2t") {
-                        runCatching { ZhConverterUtil.toSimple(pending.text) }.getOrNull()?.let { add(it) }
+                // 阶段 1（IO 只读）：校验选区与准备待写入数据，失败直接提示，不影响当前阅读状态
+                val prepared = withContext(Dispatchers.IO) {
+                    val fallbacks = buildList {
+                        if (convMode == "t2s") {
+                            runCatching { ZhConverterUtil.toTraditional(pending.text) }.getOrNull()?.let { add(it) }
+                        } else if (convMode == "s2t") {
+                            runCatching { ZhConverterUtil.toSimple(pending.text) }.getOrNull()?.let { add(it) }
+                        }
                     }
-                }
-
-                // 覆写 EPUB 前关闭当前 Publication 句柄
-                activePublication?.close()
-                activePublication = null
-
-                val splitResult = EpubChapterSplitter.splitChapterAtSelection(
-                    epubFile = epubFile,
-                    chapterHref = pending.locator.href.toString(),
-                    selectedText = pending.text,
-                    newTitle = title,
-                    progression = pending.locator.locations.progression,
-                    fallbackSelectedTexts = fallbacks,
-                )
-
-                // 清空过期页数缓存，确保重载后按新章节数重算页码
-                val apiKeyManager = Injector.apiKeyManager()
-                apiKeyManager.setCachedPositionCounts("poscount_${book.id}", IntArray(0))
-                pageCountCacheKey?.let { key ->
-                    apiKeyManager.setCachedPageCounts(key, emptyMap())
-                }
-                actualPagesPerChapter.clear()
-
-                // 更新数据库进度定位到新章节开头，使重载后直接落在新章节首屏
-                val newUrl = Url(splitResult.newChapterHref)
-                if (newUrl != null) {
-                    val newLocatorJson = Locator(
-                        href = newUrl,
-                        mediaType = MediaType.XHTML,
-                        title = splitResult.newTitle,
-                        locations = Locator.Locations(progression = 0.0),
-                    ).toJSON().toString()
-                    bookRepository.updateReadingProgress(
-                        book.id,
-                        _currentPageIndex.value,
-                        _totalPages.value,
-                        newLocatorJson,
-                        System.currentTimeMillis(),
+                    EpubChapterSplitter.prepareSplit(
+                        epubFile = epubFile,
+                        chapterHref = pending.locator.href.toString(),
+                        selectedText = pending.text,
+                        newTitle = title,
+                        progression = effectiveProgression,
+                        fallbackSelectedTexts = fallbacks,
                     )
                 }
 
+                // 阶段 2（主线程）：先置 Loading 停掉旧 UI 监听，安全关闭 Publication 与清理内存态
+                _uiState.value = ReaderUiState.Loading
+                activePublication?.close()
+                activePublication = null
+                publicationClosed = true
+                actualPagesPerChapter.clear()
+
+                // 阶段 3（IO 写入）：原子覆写 EPUB、清理过期繁简副本与页数缓存、更新 DB 定位到新章开头
+                val splitResult = withContext(Dispatchers.IO) {
+                    val res = EpubChapterSplitter.commitSplit(prepared)
+
+                    // 清理可能存在的旧繁简转换缓存副本，防止同秒 mtime 命中旧内容
+                    val baseName = epubFile.nameWithoutExtension
+                    File(epubFile.parentFile, "$baseName.t2s2.epub").delete()
+                    File(epubFile.parentFile, "$baseName.s2t2.epub").delete()
+
+                    val apiKeyManager = Injector.apiKeyManager()
+                    apiKeyManager.setCachedPositionCounts("poscount_${book.id}", IntArray(0))
+                    cacheKeySnapshot?.let { key ->
+                        apiKeyManager.setCachedPageCounts(key, emptyMap())
+                    }
+
+                    // 使用 Url.fromDecodedPath 兼容含中文/空格目录的 EPUB 路径编码
+                    val rawHref = if (pending.locator.href.toString().startsWith("/")) {
+                        "/${res.newChapterHref.trimStart('/')}"
+                    } else {
+                        res.newChapterHref
+                    }
+                    val newUrl = Url.fromDecodedPath(rawHref) ?: Url(rawHref)
+                    if (newUrl != null) {
+                        val newLocatorJson = Locator(
+                            href = newUrl,
+                            mediaType = MediaType.XHTML,
+                            title = res.newTitle,
+                            locations = Locator.Locations(progression = 0.0),
+                        ).toJSON().toString()
+                        bookRepository.updateReadingProgress(
+                            book.id,
+                            curPage,
+                            curTotal,
+                            newLocatorJson,
+                            System.currentTimeMillis(),
+                        )
+                    }
+                    res
+                }
+
+                // 阶段 4（主线程）：重载阅读器并直接落在新章首屏
                 loadedBookId = null
                 loadBook(book.id)
                 _tocRefreshMessage.value = "已新建章节：${splitResult.newTitle}"
             } catch (e: Exception) {
                 Timber.e(e, "Failed to split chapter")
                 _tocRefreshMessage.value = e.message?.take(80) ?: "新建章节失败"
-                loadedBookId = null
-                loadBook(book.id)
+                if (publicationClosed) {
+                    loadedBookId = null
+                    loadBook(book.id)
+                }
             } finally {
                 _isRefreshingToc.value = false
             }

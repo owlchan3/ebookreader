@@ -43,6 +43,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.DpRect
 import androidx.compose.ui.unit.dp
@@ -113,8 +114,8 @@ internal fun CustomSelectionOverlay(
         }
 
         // 2 行 × 3 列紧凑浮层（6 项带图标与中文标签，避免窄屏溢出与误点）
-        val menuWidth = 212.dp
-        val menuHeight = 108.dp
+        val menuWidth = 224.dp
+        val menuHeight = 116.dp
         val menuX = (rect.left + (rect.right - rect.left) / 2 - menuWidth / 2)
             .coerceIn(0.dp, (maxWidth - menuWidth).coerceAtLeast(0.dp))
 
@@ -165,7 +166,14 @@ internal fun CustomSelectionOverlay(
 
             if (!isDragging) {
                 Card(
-                    modifier = Modifier.offset(x = menuX, y = menuY),
+                    modifier = Modifier
+                        .offset(x = menuX, y = menuY)
+                        .pointerInput(Unit) {
+                            // 消费卡片内边距/间隙的触摸事件，避免点到按钮缝隙时漏给父层误关闭选区
+                            awaitEachGesture {
+                                awaitFirstDown(requireUnconsumed = false).consume()
+                            }
+                        },
                     shape = RoundedCornerShape(12.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                     elevation = CardDefaults.cardElevation(defaultElevation = 6.dp),
@@ -199,7 +207,7 @@ private fun SelectionActionItem(
 ) {
     Column(
         modifier = Modifier
-            .width(64.dp)
+            .width(68.dp)
             .clip(RoundedCornerShape(8.dp))
             .clickable(onClick = onClick)
             .padding(vertical = 6.dp),
@@ -217,6 +225,7 @@ private fun SelectionActionItem(
             fontSize = 11.sp,
             color = MaterialTheme.colorScheme.onSurface,
             maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }

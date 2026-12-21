@@ -327,19 +327,20 @@ class BookImporter(private val context: Context) {
             val lines = text.split("\n")
             for (line in lines) {
                 var matched = false
-                for (pattern in builtinChapterPatterns) {
+                // 优先匹配用户自定义正则，确保即使用户规则与内置宽松规则（如 Part N）重叠也能被保留
+                for (pattern in userPatterns) {
                     val match = pattern.find(line)
                     if (match != null) {
-                        rawChapters.add(RawChapter(match.value.trim(), charOffset, fromUserPattern = false))
+                        rawChapters.add(RawChapter(match.value.trim(), charOffset, fromUserPattern = true))
                         matched = true
                         break
                     }
                 }
                 if (!matched) {
-                    for (pattern in userPatterns) {
+                    for (pattern in builtinChapterPatterns) {
                         val match = pattern.find(line)
                         if (match != null) {
-                            rawChapters.add(RawChapter(match.value.trim(), charOffset, fromUserPattern = true))
+                            rawChapters.add(RawChapter(match.value.trim(), charOffset, fromUserPattern = false))
                             break
                         }
                     }

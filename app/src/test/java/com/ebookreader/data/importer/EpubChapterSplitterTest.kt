@@ -242,4 +242,79 @@ class EpubChapterSplitterTest {
             epub.delete()
         }
     }
+
+    @Test
+    fun splitChapterAtSelection_handlesCrossBlockLineBreakSelectionAndNoEmptyWrappers() {
+        val body = "<p>上一段正文。</p><div><p><b>跨行标题</b><br/>副标题</p></div><p>新章节剩余正文。</p>"
+        val epub = createSyntheticEpub(body)
+        try {
+            // WebView Selection.toString() inserts '\n' at <br/> / block boundaries
+            val res = EpubChapterSplitter.splitChapterAtSelection(
+                epubFile = epub,
+                chapterHref = "OEBPS/c0.xhtml",
+                selectedText = "跨行标题\n副标题",
+                newTitle = "跨行标题 副标题",
+                progression = 0.5,
+                uniqueSuffix = "t3",
+            )
+            ZipFile(epub).use { zip ->
+                val beforeHtml = zip.getInputStream(zip.getEntry("OEBPS/c0.xhtml")).bufferedReader().readText()
+                val afterHtml = zip.getInputStream(zip.getEntry(res.newChapterHref)).bufferedReader().readText()
+                assertTrue(beforeHtml.contains("上一段正文。"))
+                assertFalse(beforeHtml.contains("<div>"))
+                assertTrue(afterHtml.contains("跨行标题"))
+                assertTrue(afterHtml.contains("副标题"))
+                assertTrue(afterHtml.contains("新章节剩余正文。"))
+            }
+        } finally {
+            epub.delete()
+        }
+    }
+
+    @Test
+    fun splitChapterAtSelection_handlesChineseDirectoryPathAndPercentEncodesOpfNav() {
+        val file = File.createTempFile("ebookreader_cjk_dir_", ".epub")
+        try {
+            ZipOutputStream(FileOutputStream(file)).use { zos ->
+                fun addText(name: String, content: String) {
+                    zos.putNextEntry(ZipEntry(name))
+                    zos.write(content.toByteArray(Charsets.UTF_8))
+                    zos.closeEntry()
+                }
+                addText(
+                    "META-INF/container.xml",
+                    """<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>""",
+                )
+                addText(
+                    "OEBPS/content.opf",
+                    """<package xmlns="http://www.idpf.org/2007/opf" version="3.0"><manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/><item id="c0" href="%E7%AC%AC%E4%B8%80%E5%8D%B7/ch1.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="c0"/></spine></package>""",
+                )
+                addText(
+                    "OEBPS/nav.xhtml",
+                    """<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="toc"><ol><li><a href="%E7%AC%AC%E4%B8%80%E5%8D%B7/ch1.xhtml">第一章</a></li></ol></nav></body></html>""",
+                )
+                addText(
+                    "OEBPS/第一卷/ch1.xhtml",
+                    """<html xmlns="http://www.w3.org/1999/xhtml"><head><title>第一章</title></head><body><p>前半部分内容。</p><p>第二小节</p><p>后半部分内容。</p></body></html>""",
+                )
+            }
+
+            val res = EpubChapterSplitter.splitChapterAtSelection(
+                epubFile = file,
+                chapterHref = "OEBPS/%E7%AC%AC%E4%B8%80%E5%8D%B7/ch1.xhtml",
+                selectedText = "第二小节",
+                newTitle = "第二小节",
+                progression = 0.5,
+                uniqueSuffix = "cjk",
+            )
+            assertEquals("OEBPS/第一卷/ch1_scjk.xhtml", res.newChapterHref)
+            ZipFile(file).use { zip ->
+                assertNotNull(zip.getEntry("OEBPS/第一卷/ch1_scjk.xhtml"))
+                val opfRaw = zip.getInputStream(zip.getEntry("OEBPS/content.opf")).bufferedReader().readText()
+                assertTrue(opfRaw.contains("%E7%AC%AC%E4%B8%80%E5%8D%B7/ch1_scjk.xhtml"))
+            }
+        } finally {
+            file.delete()
+        }
+    }
 }
