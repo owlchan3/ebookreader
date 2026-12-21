@@ -54,7 +54,7 @@ import com.ebookreader.data.local.entity.TagGroupEntity
         BookKeywordEntity::class,
     ],
     version = 22,
-    exportSchema = false,
+    exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun bookDao(): BookDao

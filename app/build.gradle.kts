@@ -77,6 +77,10 @@ kotlin {
     }
 }
 
+ksp {
+    arg("room.schemaLocation", "$projectDir/schemas")
+}
+
 dependencies {
     coreLibraryDesugaring(libs.desugar.jdk.libs)
 
@@ -145,5 +149,8 @@ dependencies {
 
     // OpenCC4j（词级繁简转换）
     implementation(libs.opencc4j)
+
+    // Unit testing (pure JVM)
+    testImplementation(libs.junit)
 
 }
