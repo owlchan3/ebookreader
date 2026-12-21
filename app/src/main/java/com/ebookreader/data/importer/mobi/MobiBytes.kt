@@ -13,7 +13,10 @@ internal fun ByteBuffer.u32At(offset: Int): Long = getInt(offset).toLong() and 0
 /** 读固定偏移处的 ASCII 字符串（去尾部 NUL 与空白）。 */
 internal fun ByteBuffer.asciiAt(offset: Int, len: Int): String {
     val b = ByteArray(len)
-    get(offset, b)
+    // 使用 duplicate().position(offset).get(b) 兼容 minSdk 26（绝对批量 get(index, dst) 仅在 API 35+ 可用）
+    val dup = duplicate()
+    dup.position(offset)
+    dup.get(b)
     val nul = 0.toChar()
     return b.toString(Charsets.US_ASCII).trimEnd(nul).trim()
 }
