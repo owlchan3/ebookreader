@@ -1,0 +1,34 @@
+# Changelog
+
+本项目采用语义化版本号（Semantic Versioning）与 Conventional Commits 规范记录变更。
+
+## [Unreleased]
+
+### Fixed
+- 强化 MOBI/AZW3/KF8 导入器的边界检查、递归深度上限与内存上限（防止畸形文件触发 OOM/StackOverflow 闪退），并在 `finally` 中确保清理临时文件。
+- 补全 `AndroidManifest.xml` 中 DOCX、DOC、CBZ 与 `content://` 协议下 AZW/AZW3 的系统「打开方式」Intent Filter。
+- 修复 `ChatRepositoryImpl.kt` 中两个原始 NUL 字节导致的文本工具识别异常（替换为 `'\u0000'`）。
+
+### Engineering / Workflow
+- 新增 `AGENTS.md`、`.agents/skills/`（5 个项目专属技能）与 `docs/` 工程台账（架构、Readium 补丁、数据库、环境配置、路线图）。
+- 接入 JUnit JVM 单元测试与首批核心模块回归用例，开启 Room `exportSchema = true`。
+- 新增 `.gitattributes` 与 GitHub Actions CI（单测、Lint、Debug 构建）。
+
+## [1.1.0] - 2026-09-05
+- 新增 MOBI / AZW3 导入、mobi7 章节拆分与内联目录映射。
+- 书架支持多词 AND 文本搜索、格式匹配与「按格式」排序。
+- 新增系统「打开方式」导入入口。
+- 后续提交（`9d2c3ed` ~ `1c60e5e`）新增端侧语义检索（ONNX `bge-small-zh`）、关键词词云、共现推荐、`.doc` 支持、繁简转换换行修复、进度显示开关与 AI 输出触及上限自动续写。
+
+## [1.0.3] - 2026-09-02
+- 修复长按行首/行尾选词边界与手柄拖入页边距异常。
+- 新增离线词典查询（萌典中文 + ECDICT 英汉）。
+
+## [1.0.2] - 2026-09-02
+- 新增流式阅读自定义选词菜单（复制/分享/划线/批注），翻页与滚动模式均支持选词。
+
+## [1.0.1] - 2026-09-01
+- 书籍统计改为「总字数 / 已读字数」。
+
+## [1.0.0] - 2026-08-31
+- 初始版本发布。
