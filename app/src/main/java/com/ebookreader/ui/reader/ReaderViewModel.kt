@@ -1141,11 +1141,16 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                     }
                     val newUrl = Url.fromDecodedPath(rawHref) ?: Url(rawHref)
                     if (newUrl != null) {
+                        val targetProgression = if (res.renamedOnly) {
+                            effectiveProgression ?: 0.0
+                        } else {
+                            0.0
+                        }
                         val newLocatorJson = Locator(
                             href = newUrl,
                             mediaType = MediaType.XHTML,
                             title = res.newTitle,
-                            locations = Locator.Locations(progression = 0.0),
+                            locations = Locator.Locations(progression = targetProgression),
                         ).toJSON().toString()
                         bookRepository.updateReadingProgress(
                             book.id,
@@ -1158,10 +1163,14 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                     res
                 }
 
-                // 阶段 4（主线程）：重载阅读器并直接落在新章首屏
+                // 阶段 4（主线程）：重载阅读器
                 loadedBookId = null
                 loadBook(book.id)
-                _tocRefreshMessage.value = "已新建章节：${splitResult.newTitle}"
+                _tocRefreshMessage.value = if (splitResult.renamedOnly) {
+                    "已更新本章标题：${splitResult.newTitle}"
+                } else {
+                    "已新建章节：${splitResult.newTitle}"
+                }
             } catch (e: Exception) {
                 Timber.e(e, "Failed to split chapter")
                 _tocRefreshMessage.value = e.message?.take(80) ?: "新建章节失败"
@@ -1493,61 +1502,111 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun deleteChapter(title: String) {
+    /**
+     * 长按目录合并章节：直接在当前 EPUB 内将目标章节正文并入上一章，
+     * 不再从源 `.txt` 全量重建，避免覆盖用户手动「新建标题」拆分出的章节，
+     * 同时使原生 EPUB 与 MOBI/AZW3 转换书也能使用合并章节。
+     */
+    fun deleteChapter(item: TocItem) {
         val book = _book.value ?: return
         if (_isRefreshingToc.value) return
         _isRefreshingToc.value = true
-        viewModelScope.launch(Dispatchers.IO) {
+
+        val curPage = _currentPageIndex.value
+        val curTotal = _totalPages.value
+        val cacheKeySnapshot = pageCountCacheKey
+        val activeHref = currentLocator?.href?.toString()
+
+        viewModelScope.launch {
+            var publicationClosed = false
             try {
-                val app = getApplication<Application>()
-                val apiKeyManager = Injector.apiKeyManager()
-                val importer = BookImporter(app)
-
+                if (!book.filePath.endsWith(".epub", ignoreCase = true)) {
+                    _tocRefreshMessage.value = "当前格式暂不支持合并章节"
+                    return@launch
+                }
                 val epubFile = File(book.filePath)
-                val siblingTxt = File(epubFile.parentFile, "${epubFile.nameWithoutExtension}.txt")
-                val isTextDerived = book.format == "TXT" || book.format == "DOCX"
-
-                // 原生 EPUB 等格式不支持删除章节，直接给出提示
-                if (!siblingTxt.exists() && !isTextDerived) {
-                    _tocRefreshMessage.value = "仅支持从 TXT/DOCX 导入的书籍删除章节"
+                if (!epubFile.exists()) {
+                    _tocRefreshMessage.value = "书籍文件不存在"
                     return@launch
                 }
 
-                // Add this title to hidden set, then regenerate
-                apiKeyManager.addHiddenChapterTitle(book.id, title)
-                val hiddenTitles = apiKeyManager.getHiddenChapterTitles(book.id)
+                // 阶段 1（IO 只读）：校验并准备合并（第一章/封面等校验失败时不关书、不丢位置）
+                val prepared = withContext(Dispatchers.IO) {
+                    EpubChapterSplitter.prepareMergeWithPrevious(
+                        epubFile = epubFile,
+                        targetChapterHref = item.href,
+                        targetTitle = item.title,
+                    )
+                }
 
-                // Close current publication before overwriting EPUB
+                // 阶段 2（主线程）：安全关闭旧 Publication 与清理内存页数缓存
+                _uiState.value = ReaderUiState.Loading
                 activePublication?.close()
                 activePublication = null
+                publicationClosed = true
+                actualPagesPerChapter.clear()
 
-                if (!siblingTxt.exists()) {
-                    // 旧版导入（源 .txt 已丢失）：先从生成的 EPUB 反推源文本，再重新识别
-                    importer.reconstructSourceTxt(epubFile)
+                // 阶段 3（IO 写入）：原子写回 EPUB、清旧繁简副本与页数缓存
+                val mergeResult = withContext(Dispatchers.IO) {
+                    val res = EpubChapterSplitter.commitMerge(prepared)
+
+                    val baseName = epubFile.nameWithoutExtension
+                    File(epubFile.parentFile, "$baseName.t2s2.epub").delete()
+                    File(epubFile.parentFile, "$baseName.s2t2.epub").delete()
+
+                    val apiKeyManager = Injector.apiKeyManager()
+                    apiKeyManager.setCachedPositionCounts("poscount_${book.id}", IntArray(0))
+                    cacheKeySnapshot?.let { key ->
+                        apiKeyManager.setCachedPageCounts(key, emptyMap())
+                    }
+
+                    // 若当前正停留在被合并的章节中，将进度平滑切到上一章；否则保留当前位置
+                    val targetClean = item.href.substringBefore('#').trimStart('/')
+                    val activeClean = activeHref?.substringBefore('#')?.trimStart('/')
+                    if (activeClean == null || activeClean == targetClean) {
+                        val rawHref = if (item.href.startsWith("/")) {
+                            "/${res.mergedIntoHref.trimStart('/')}"
+                        } else {
+                            res.mergedIntoHref
+                        }
+                        val mergedUrl = Url.fromDecodedPath(rawHref) ?: Url(rawHref)
+                        if (mergedUrl != null) {
+                            val mergedLocatorJson = Locator(
+                                href = mergedUrl,
+                                mediaType = MediaType.XHTML,
+                                locations = Locator.Locations(progression = 0.0),
+                            ).toJSON().toString()
+                            bookRepository.updateReadingProgress(
+                                book.id,
+                                curPage,
+                                curTotal,
+                                mergedLocatorJson,
+                                System.currentTimeMillis(),
+                            )
+                        }
+                    } else if (currentLocator != null) {
+                        bookRepository.updateReadingProgress(
+                            book.id,
+                            curPage,
+                            curTotal,
+                            locatorToJson(currentLocator!!),
+                            System.currentTimeMillis(),
+                        )
+                    }
+                    res
                 }
 
-                // 依据源文本重新识别章节并合并被隐藏章节。源 .txt 始终保留完整全文，
-                // 因此「刷新目录」清空隐藏章节后即可恢复原来的章节划分。
-                val result = importer.reconvertTxt(book.filePath, apiKeyManager.getEnabledChapterPatterns(), hiddenTitles)
-
-                // Reload the publication
+                // 阶段 4（主线程）：重载阅读器
                 loadedBookId = null
                 loadBook(book.id)
-
-                // 合并成功与否以 reconvertTxt 实际匹配到的隐藏章节为准；未匹配（如首章无上一章、
-                // 标题差异或章节被 detectChapters 过滤）时回滚隐藏标记，避免“成功”但无变化的假象。
-                _tocRefreshMessage.value = if (title in result.mergedHiddenTitles) {
-                    "已合并章节到上一章: $title"
-                } else {
-                    apiKeyManager.removeHiddenChapterTitle(book.id, title)
-                    "合并失败：未匹配到章节「$title」"
-                }
+                _tocRefreshMessage.value = "已合并章节到上一章：${mergeResult.removedTitle}"
             } catch (e: Exception) {
-                Timber.e(e, "Failed to delete chapter")
-                _tocRefreshMessage.value = "删除失败: ${e.message?.take(80)}"
-                // Try to reload anyway
-                loadedBookId = null
-                loadBook(book.id)
+                Timber.e(e, "Failed to merge chapter")
+                _tocRefreshMessage.value = e.message?.take(80) ?: "合并章节失败"
+                if (publicationClosed) {
+                    loadedBookId = null
+                    loadBook(book.id)
+                }
             } finally {
                 _isRefreshingToc.value = false
             }

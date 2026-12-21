@@ -17,20 +17,38 @@ import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
 import kotlin.math.abs
 
-/** 手动拆分章节结果。 */
+/** 手动拆分或重命名章节结果。 */
 data class SplitChapterResult(
-    /** 新章节在 EPUB 包内的解码后相对路径（无前导斜杠，调用 Readium 时请使用 Url.fromDecodedPath）。 */
+    /** 新章节（或重命名后的当前章节）在 EPUB 包内的解码后相对路径（调用 Readium 时请使用 Url.fromDecodedPath）。 */
     val newChapterHref: String,
-    /** 新章节标题。 */
+    /** 章节标题。 */
     val newTitle: String,
+    /** 为 true 表示选中位置位于本章开头，直接更新了当前章节标题而未拆出空章。 */
+    val renamedOnly: Boolean = false,
 )
 
-/** 只读阶段准备好的待写入拆分数据；校验通过后再关闭 Publication 并原子落盘。 */
+/** 手动合并章节结果。 */
+data class MergeChapterResult(
+    /** 合并目标（上一章）在 EPUB 包内的解码后相对路径。 */
+    val mergedIntoHref: String,
+    /** 被合并移除的原章节标题。 */
+    val removedTitle: String,
+)
+
+/** 只读阶段准备好的待写入拆分/重命名数据；校验通过后再关闭 Publication 并原子落盘。 */
 class PreparedChapterSplit internal constructor(
     internal val epubFile: File,
     internal val replacements: Map<String, ByteArray>,
     internal val additions: Map<String, ByteArray>,
     val result: SplitChapterResult,
+)
+
+/** 只读阶段准备好的待写入合并数据；校验通过后再关闭 Publication 并原子落盘。 */
+class PreparedChapterMerge internal constructor(
+    internal val epubFile: File,
+    internal val replacements: Map<String, ByteArray>,
+    internal val removals: Set<String>,
+    val result: MergeChapterResult,
 )
 
 /**
@@ -109,6 +127,7 @@ object EpubChapterSplitter {
         val replacements = linkedMapOf<String, ByteArray>()
         val additions = linkedMapOf<String, ByteArray>()
         val newChapterZipPath: String
+        var renamedOnly = false
 
         ZipFile(epubFile).use { zip ->
             val allEntryNames = zip.entries().asSequence().map { it.name }.toSet()
@@ -119,117 +138,149 @@ object EpubChapterSplitter {
             val opfDir = parentDir(opfPath)
             val opfRaw = readEntryText(zip, opfPath)
             val opfDoc = parseXml(opfRaw)
+            val manifestItems = opfDoc.select("manifest > item")
+            val spine = opfDoc.selectFirst("spine")
+                ?: throw IllegalStateException("OPF 中缺少 spine 节点")
 
             // 2. 定位当前章节 ZIP 条目
             val targetZipPath = resolveChapterEntry(chapterHref, opfDir, allEntryNames)
                 ?: throw IllegalArgumentException("无法定位当前章节文件：$chapterHref")
             val chapterRaw = readEntryText(zip, targetZipPath)
 
-            // 3. 切分章节 XHTML DOM
-            val (beforeHtml, afterHtml) = splitChapterHtml(
+            // 3. 切分章节 XHTML DOM（若拆分点在本章开头，则直接转为重命名当前章节标题）
+            val splitOutcome = splitChapterHtmlOrRename(
                 rawHtml = chapterRaw,
                 selectedCandidates = candidates,
                 newTitle = cleanTitle,
                 progression = progression,
             )
 
-            // 4. 计算新章节路径（放在原章节同目录，保证相对 CSS 与图片路径有效）
-            val chapterDir = parentDir(targetZipPath)
-            val fileNameOnly = targetZipPath.substringAfterLast('/')
-            val dotIdx = fileNameOnly.lastIndexOf('.')
-            val origBaseName = if (dotIdx > 0) fileNameOnly.substring(0, dotIdx) else fileNameOnly
-            val origExt = if (dotIdx > 0 && dotIdx < fileNameOnly.lastIndex) {
-                fileNameOnly.substring(dotIdx + 1)
-            } else "xhtml"
-            val safeBase = origBaseName.replace(Regex("""[^A-Za-z0-9_\-]"""), "_").ifBlank { "ch" }
-            var newName = "${safeBase}_s${uniqueSuffix}.$origExt"
-            var candidatePath = if (chapterDir.isEmpty()) newName else "$chapterDir/$newName"
-            var seq = 1
-            while (candidatePath in allEntryNames) {
-                newName = "${safeBase}_s${uniqueSuffix}_${seq++}.$origExt"
-                candidatePath = if (chapterDir.isEmpty()) newName else "$chapterDir/$newName"
-            }
-            newChapterZipPath = candidatePath
+            if (splitOutcome.renamedOnly) {
+                renamedOnly = true
+                newChapterZipPath = targetZipPath
+                replacements[targetZipPath] = splitOutcome.beforeHtml.toByteArray(Charsets.UTF_8)
 
-            replacements[targetZipPath] = beforeHtml.toByteArray(Charsets.UTF_8)
-            additions[newChapterZipPath] = afterHtml.toByteArray(Charsets.UTF_8)
-
-            // 5. 更新 OPF (manifest + spine)
-            val manifestItems = opfDoc.select("manifest > item")
-            val existingIds = manifestItems.map { it.attr("id") }.toMutableSet()
-            var newItemId = "split_$uniqueSuffix"
-            var idSeq = 1
-            while (newItemId in existingIds) {
-                newItemId = "split_${uniqueSuffix}_${idSeq++}"
-            }
-
-            val origItem = findManifestItemByZipPath(manifestItems, opfDir, targetZipPath)
-                ?: throw IllegalStateException("OPF 清单中未找到当前章节项")
-            val origItemId = origItem.attr("id")
-            val newHrefRelToOpf = percentEncodePath(relativePath(opfDir, newChapterZipPath))
-
-            val newItem = Element(org.jsoup.parser.Tag.valueOf("item"), "").apply {
-                attr("id", newItemId)
-                attr("href", newHrefRelToOpf)
-                attr("media-type", "application/xhtml+xml")
-            }
-            origItem.after(newItem)
-
-            val spine = opfDoc.selectFirst("spine")
-                ?: throw IllegalStateException("OPF 中缺少 spine 节点")
-            val origItemRef = spine.children().firstOrNull {
-                it.tagName().equals("itemref", ignoreCase = true) && it.attr("idref") == origItemId
-            }
-            val newItemRef = Element(org.jsoup.parser.Tag.valueOf("itemref"), "").apply {
-                attr("idref", newItemId)
-            }
-            if (origItemRef != null) {
-                origItemRef.after(newItemRef)
-            } else {
-                spine.appendChild(newItemRef)
-            }
-            replacements[opfPath] = serializeXml(opfDoc, hasXmlDecl = hasXmlDeclaration(opfRaw))
-                .toByteArray(Charsets.UTF_8)
-
-            // 6. 更新 EPUB3 nav.xhtml 目录（若存在）
-            val navItem = manifestItems.firstOrNull { item ->
-                item.attr("properties").split(Regex("""\s+""")).contains("nav")
-            }
-            if (navItem != null) {
-                val navZipPath = resolvePath(opfDir, percentDecode(navItem.attr("href")))
-                if (navZipPath in allEntryNames) {
-                    val navRaw = readEntryText(zip, navZipPath)
-                    val updatedNav = insertIntoEpub3Nav(
-                        navRaw = navRaw,
-                        navDir = parentDir(navZipPath),
-                        origChapterZipPath = targetZipPath,
-                        newChapterZipPath = newChapterZipPath,
-                        newTitle = cleanTitle,
-                    )
-                    if (updatedNav != null) {
-                        replacements[navZipPath] = updatedNav.toByteArray(Charsets.UTF_8)
+                // 更新 EPUB3 nav.xhtml 中当前章节的标题
+                val navItem = manifestItems.firstOrNull { item ->
+                    item.attr("properties").split(Regex("""\s+""")).contains("nav")
+                }
+                if (navItem != null) {
+                    val navZipPath = resolvePath(opfDir, percentDecode(navItem.attr("href")))
+                    if (navZipPath in allEntryNames) {
+                        val navRaw = readEntryText(zip, navZipPath)
+                        val updatedNav = renameInEpub3Nav(navRaw, parentDir(navZipPath), targetZipPath, cleanTitle)
+                        if (updatedNav != null) replacements[navZipPath] = updatedNav.toByteArray(Charsets.UTF_8)
                     }
                 }
-            }
 
-            // 7. 更新 EPUB2 toc.ncx 目录（若存在）
-            val ncxId = spine.attr("toc")
-            val ncxItem = (if (ncxId.isNotBlank()) manifestItems.firstOrNull { it.attr("id") == ncxId } else null)
-                ?: manifestItems.firstOrNull { it.attr("media-type").equals("application/x-dtbncx+xml", ignoreCase = true) }
-            if (ncxItem != null) {
-                val ncxZipPath = resolvePath(opfDir, percentDecode(ncxItem.attr("href")))
-                if (ncxZipPath in allEntryNames) {
-                    val ncxRaw = readEntryText(zip, ncxZipPath)
-                    val updatedNcx = insertIntoEpub2Ncx(
-                        ncxRaw = ncxRaw,
-                        ncxDir = parentDir(ncxZipPath),
-                        origChapterZipPath = targetZipPath,
-                        newChapterZipPath = newChapterZipPath,
-                        newItemId = newItemId,
-                        newTitle = cleanTitle,
-                    )
-                    if (updatedNcx != null) {
-                        replacements[ncxZipPath] = updatedNcx.toByteArray(Charsets.UTF_8)
+                // 更新 EPUB2 toc.ncx 中当前章节的标题
+                val ncxId = spine.attr("toc")
+                val ncxItem = (if (ncxId.isNotBlank()) manifestItems.firstOrNull { it.attr("id") == ncxId } else null)
+                    ?: manifestItems.firstOrNull { it.attr("media-type").equals("application/x-dtbncx+xml", ignoreCase = true) }
+                if (ncxItem != null) {
+                    val ncxZipPath = resolvePath(opfDir, percentDecode(ncxItem.attr("href")))
+                    if (ncxZipPath in allEntryNames) {
+                        val ncxRaw = readEntryText(zip, ncxZipPath)
+                        val updatedNcx = renameInEpub2Ncx(ncxRaw, parentDir(ncxZipPath), targetZipPath, cleanTitle)
+                        if (updatedNcx != null) replacements[ncxZipPath] = updatedNcx.toByteArray(Charsets.UTF_8)
+                    }
+                }
+            } else {
+                // 4. 计算新章节路径（放在原章节同目录，保证相对 CSS 与图片路径有效）
+                val chapterDir = parentDir(targetZipPath)
+                val fileNameOnly = targetZipPath.substringAfterLast('/')
+                val dotIdx = fileNameOnly.lastIndexOf('.')
+                val origBaseName = if (dotIdx > 0) fileNameOnly.substring(0, dotIdx) else fileNameOnly
+                val origExt = if (dotIdx > 0 && dotIdx < fileNameOnly.lastIndex) {
+                    fileNameOnly.substring(dotIdx + 1)
+                } else "xhtml"
+                val safeBase = origBaseName.replace(Regex("""[^A-Za-z0-9_\-]"""), "_").ifBlank { "ch" }
+                var newName = "${safeBase}_s${uniqueSuffix}.$origExt"
+                var candidatePath = if (chapterDir.isEmpty()) newName else "$chapterDir/$newName"
+                var seq = 1
+                while (candidatePath in allEntryNames) {
+                    newName = "${safeBase}_s${uniqueSuffix}_${seq++}.$origExt"
+                    candidatePath = if (chapterDir.isEmpty()) newName else "$chapterDir/$newName"
+                }
+                newChapterZipPath = candidatePath
+
+                replacements[targetZipPath] = splitOutcome.beforeHtml.toByteArray(Charsets.UTF_8)
+                additions[newChapterZipPath] = splitOutcome.afterHtml!!.toByteArray(Charsets.UTF_8)
+
+                // 5. 更新 OPF (manifest + spine)
+                val existingIds = manifestItems.map { it.attr("id") }.toMutableSet()
+                var newItemId = "split_$uniqueSuffix"
+                var idSeq = 1
+                while (newItemId in existingIds) {
+                    newItemId = "split_${uniqueSuffix}_${idSeq++}"
+                }
+
+                val origItem = findManifestItemByZipPath(manifestItems, opfDir, targetZipPath)
+                    ?: throw IllegalStateException("OPF 清单中未找到当前章节项")
+                val origItemId = origItem.attr("id")
+                val newHrefRelToOpf = percentEncodePath(relativePath(opfDir, newChapterZipPath))
+
+                val newItem = Element(org.jsoup.parser.Tag.valueOf("item"), "").apply {
+                    attr("id", newItemId)
+                    attr("href", newHrefRelToOpf)
+                    attr("media-type", "application/xhtml+xml")
+                }
+                origItem.after(newItem)
+
+                val origItemRef = spine.children().firstOrNull {
+                    it.tagName().equals("itemref", ignoreCase = true) && it.attr("idref") == origItemId
+                }
+                val newItemRef = Element(org.jsoup.parser.Tag.valueOf("itemref"), "").apply {
+                    attr("idref", newItemId)
+                }
+                if (origItemRef != null) {
+                    origItemRef.after(newItemRef)
+                } else {
+                    spine.appendChild(newItemRef)
+                }
+                replacements[opfPath] = serializeXml(opfDoc, hasXmlDecl = hasXmlDeclaration(opfRaw))
+                    .toByteArray(Charsets.UTF_8)
+
+                // 6. 更新 EPUB3 nav.xhtml 目录（若存在）
+                val navItem = manifestItems.firstOrNull { item ->
+                    item.attr("properties").split(Regex("""\s+""")).contains("nav")
+                }
+                if (navItem != null) {
+                    val navZipPath = resolvePath(opfDir, percentDecode(navItem.attr("href")))
+                    if (navZipPath in allEntryNames) {
+                        val navRaw = readEntryText(zip, navZipPath)
+                        val updatedNav = insertIntoEpub3Nav(
+                            navRaw = navRaw,
+                            navDir = parentDir(navZipPath),
+                            origChapterZipPath = targetZipPath,
+                            newChapterZipPath = newChapterZipPath,
+                            newTitle = cleanTitle,
+                        )
+                        if (updatedNav != null) {
+                            replacements[navZipPath] = updatedNav.toByteArray(Charsets.UTF_8)
+                        }
+                    }
+                }
+
+                // 7. 更新 EPUB2 toc.ncx 目录（若存在）
+                val ncxId = spine.attr("toc")
+                val ncxItem = (if (ncxId.isNotBlank()) manifestItems.firstOrNull { it.attr("id") == ncxId } else null)
+                    ?: manifestItems.firstOrNull { it.attr("media-type").equals("application/x-dtbncx+xml", ignoreCase = true) }
+                if (ncxItem != null) {
+                    val ncxZipPath = resolvePath(opfDir, percentDecode(ncxItem.attr("href")))
+                    if (ncxZipPath in allEntryNames) {
+                        val ncxRaw = readEntryText(zip, ncxZipPath)
+                        val updatedNcx = insertIntoEpub2Ncx(
+                            ncxRaw = ncxRaw,
+                            ncxDir = parentDir(ncxZipPath),
+                            origChapterZipPath = targetZipPath,
+                            newChapterZipPath = newChapterZipPath,
+                            newItemId = newItemId,
+                            newTitle = cleanTitle,
+                        )
+                        if (updatedNcx != null) {
+                            replacements[ncxZipPath] = updatedNcx.toByteArray(Charsets.UTF_8)
+                        }
                     }
                 }
             }
@@ -239,24 +290,148 @@ object EpubChapterSplitter {
             epubFile = epubFile,
             replacements = replacements,
             additions = additions,
-            result = SplitChapterResult(newChapterHref = newChapterZipPath, newTitle = cleanTitle),
+            result = SplitChapterResult(
+                newChapterHref = newChapterZipPath,
+                newTitle = cleanTitle,
+                renamedOnly = renamedOnly,
+            ),
         )
     }
 
     /** 阶段 2（写入）：将 [prepareSplit] 准备好的结果原子写回磁盘（调用前应先关闭 Publication 句柄）。 */
     fun commitSplit(prepared: PreparedChapterSplit): SplitChapterResult {
-        rewriteEpubAtomically(prepared.epubFile, prepared.replacements, prepared.additions)
+        rewriteEpubAtomically(prepared.epubFile, prepared.replacements, prepared.additions, emptySet())
         return prepared.result
     }
 
-    // ── 核心 DOM 切分算法 ──────────────────────────────────────────────
+    /** 便捷一步合并调用（用于单测或离线批处理）。 */
+    fun mergeChapterWithPrevious(
+        epubFile: File,
+        targetChapterHref: String,
+        targetTitle: String,
+    ): MergeChapterResult {
+        val prepared = prepareMergeWithPrevious(epubFile, targetChapterHref, targetTitle)
+        return commitMerge(prepared)
+    }
 
-    internal fun splitChapterHtml(
+    /**
+     * 阶段 1（只读）：准备将指定章节直接合并到 EPUB 中的上一章末尾，
+     * 不依赖源 `.txt` 重建，因此不会抹掉用户此前手动新建的章节，且适用于所有流式 EPUB。
+     */
+    fun prepareMergeWithPrevious(
+        epubFile: File,
+        targetChapterHref: String,
+        targetTitle: String,
+    ): PreparedChapterMerge {
+        if (!epubFile.exists()) throw IllegalArgumentException("书籍文件不存在")
+
+        val replacements = linkedMapOf<String, ByteArray>()
+        val removals = linkedSetOf<String>()
+        val prevZipPath: String
+
+        ZipFile(epubFile).use { zip ->
+            val allEntryNames = zip.entries().asSequence().map { it.name }.toSet()
+            val opfPath = findOpfPath(zip, allEntryNames)
+                ?: throw IllegalStateException("无法定位 EPUB 的 OPF 清单文件")
+            val opfDir = parentDir(opfPath)
+            val opfRaw = readEntryText(zip, opfPath)
+            val opfDoc = parseXml(opfRaw)
+            val manifestItems = opfDoc.select("manifest > item")
+            val spine = opfDoc.selectFirst("spine")
+                ?: throw IllegalStateException("OPF 中缺少 spine 节点")
+
+            val targetZipPath = resolveChapterEntry(targetChapterHref, opfDir, allEntryNames)
+                ?: throw IllegalArgumentException("无法定位待合并章节：$targetTitle")
+            val targetItem = findManifestItemByZipPath(manifestItems, opfDir, targetZipPath)
+                ?: throw IllegalStateException("OPF 清单中未找到章节：$targetTitle")
+            val targetItemId = targetItem.attr("id")
+
+            val spineRefs = spine.children().filter { it.tagName().equals("itemref", ignoreCase = true) }
+            val targetIdx = spineRefs.indexOfFirst { it.attr("idref") == targetItemId }
+            if (targetIdx <= 0) {
+                throw IllegalArgumentException("第一章无法合并到上一章")
+            }
+
+            val prevItemId = spineRefs[targetIdx - 1].attr("idref")
+            val prevItem = manifestItems.firstOrNull { it.attr("id") == prevItemId }
+                ?: throw IllegalStateException("OPF 清单中未找到上一章")
+            prevZipPath = resolvePath(opfDir, percentDecode(prevItem.attr("href")))
+            if (prevZipPath !in allEntryNames) {
+                throw IllegalStateException("上一章文件缺失")
+            }
+            // 保护封面页：不要把第一章正文并到纯图片封面上
+            if (prevZipPath.substringAfterLast('/').equals("cover.xhtml", ignoreCase = true)) {
+                throw IllegalArgumentException("当前已是第一章，无法合并到封面")
+            }
+
+            // 1. 将目标章 body 子节点无损追加到上一章 body 末尾
+            val prevRaw = readEntryText(zip, prevZipPath)
+            val targetRaw = readEntryText(zip, targetZipPath)
+            val mergedPrevHtml = appendChapterBody(prevRaw, targetRaw)
+            replacements[prevZipPath] = mergedPrevHtml.toByteArray(Charsets.UTF_8)
+
+            // 2. 从 OPF spine 与 manifest 移除目标章
+            spineRefs[targetIdx].remove()
+            targetItem.remove()
+            replacements[opfPath] = serializeXml(opfDoc, hasXmlDecl = hasXmlDeclaration(opfRaw))
+                .toByteArray(Charsets.UTF_8)
+            removals.add(targetZipPath)
+
+            // 3. 从 EPUB3 nav.xhtml 移除目标章目录项（保留其子目录项）
+            val navItem = manifestItems.firstOrNull { item ->
+                item.attr("properties").split(Regex("""\s+""")).contains("nav")
+            }
+            if (navItem != null) {
+                val navZipPath = resolvePath(opfDir, percentDecode(navItem.attr("href")))
+                if (navZipPath in allEntryNames) {
+                    val navRaw = readEntryText(zip, navZipPath)
+                    val updatedNav = removeFromEpub3Nav(navRaw, parentDir(navZipPath), targetZipPath)
+                    if (updatedNav != null) replacements[navZipPath] = updatedNav.toByteArray(Charsets.UTF_8)
+                }
+            }
+
+            // 4. 从 EPUB2 toc.ncx 移除目标章目录项并重排 playOrder
+            val ncxId = spine.attr("toc")
+            val ncxItem = (if (ncxId.isNotBlank()) manifestItems.firstOrNull { it.attr("id") == ncxId } else null)
+                ?: manifestItems.firstOrNull { it.attr("media-type").equals("application/x-dtbncx+xml", ignoreCase = true) }
+            if (ncxItem != null) {
+                val ncxZipPath = resolvePath(opfDir, percentDecode(ncxItem.attr("href")))
+                if (ncxZipPath in allEntryNames) {
+                    val ncxRaw = readEntryText(zip, ncxZipPath)
+                    val updatedNcx = removeFromEpub2Ncx(ncxRaw, parentDir(ncxZipPath), targetZipPath)
+                    if (updatedNcx != null) replacements[ncxZipPath] = updatedNcx.toByteArray(Charsets.UTF_8)
+                }
+            }
+        }
+
+        return PreparedChapterMerge(
+            epubFile = epubFile,
+            replacements = replacements,
+            removals = removals,
+            result = MergeChapterResult(mergedIntoHref = prevZipPath, removedTitle = targetTitle),
+        )
+    }
+
+    /** 阶段 2（写入）：将 [prepareMergeWithPrevious] 准备好的结果原子写回磁盘。 */
+    fun commitMerge(prepared: PreparedChapterMerge): MergeChapterResult {
+        rewriteEpubAtomically(prepared.epubFile, prepared.replacements, emptyMap(), prepared.removals)
+        return prepared.result
+    }
+
+    // ── 核心 DOM 切分与合并算法 ─────────────────────────────────────────
+
+    private data class SplitHtmlOutcome(
+        val beforeHtml: String,
+        val afterHtml: String?,
+        val renamedOnly: Boolean,
+    )
+
+    private fun splitChapterHtmlOrRename(
         rawHtml: String,
         selectedCandidates: List<String>,
         newTitle: String,
         progression: Double?,
-    ): Pair<String, String> {
+    ): SplitHtmlOutcome {
         val hasDecl = hasXmlDeclaration(rawHtml)
         var doc = parseXml(rawHtml)
         if (doc.selectFirst("body") == null) {
@@ -278,37 +453,70 @@ object EpubChapterSplitter {
         }
         val loc = splitLoc ?: throw IllegalArgumentException("未在当前章节正文中定位到选中文字")
 
-        if (loc.segment.docStart + loc.offsetInSegment == 0) {
-            throw IllegalArgumentException("选中文字已在本章开头，无需拆分")
+        val isAtStart = loc.segment.docStart + loc.offsetInSegment == 0
+        if (!isAtStart) {
+            val docBefore = doc.clone()
+            val docAfter = doc.clone()
+            val bodyBefore = docBefore.selectFirst("body")!!
+            val bodyAfter = docAfter.selectFirst("body")!!
+
+            trimAfter(bodyBefore, loc.segment.path, loc.offsetInSegment)
+            trimBefore(bodyAfter, loc.segment.path, loc.offsetInSegment)
+
+            val beforeHasContent = bodyBefore.text().isNotBlank() || bodyBefore.selectFirst("img,svg,image") != null
+            val afterHasContent = bodyAfter.text().isNotBlank() || bodyAfter.selectFirst("img,svg,image") != null
+            if (beforeHasContent && afterHasContent) {
+                setHeadTitle(docAfter, newTitle)
+                return SplitHtmlOutcome(
+                    beforeHtml = serializeXml(docBefore, hasXmlDecl = hasDecl),
+                    afterHtml = serializeXml(docAfter, hasXmlDecl = hasDecl),
+                    renamedOnly = false,
+                )
+            }
+            if (!afterHasContent) {
+                throw IllegalArgumentException("拆分点之后没有剩余内容，无法新建章节")
+            }
         }
 
-        val docBefore = doc.clone()
-        val docAfter = doc.clone()
-        val bodyBefore = docBefore.selectFirst("body")!!
-        val bodyAfter = docAfter.selectFirst("body")!!
+        // 选中位置在本章开头（前面没有正文或图片）：直接更新当前章节标题，不拆出空章
+        setHeadTitle(doc, newTitle)
+        return SplitHtmlOutcome(
+            beforeHtml = serializeXml(doc, hasXmlDecl = hasDecl),
+            afterHtml = null,
+            renamedOnly = true,
+        )
+    }
 
-        trimAfter(bodyBefore, loc.segment.path, loc.offsetInSegment)
-        trimBefore(bodyAfter, loc.segment.path, loc.offsetInSegment)
-
-        val beforeHasContent = bodyBefore.text().isNotBlank() || bodyBefore.selectFirst("img,svg,image") != null
-        val afterHasContent = bodyAfter.text().isNotBlank() || bodyAfter.selectFirst("img,svg,image") != null
-        if (!beforeHasContent) {
-            throw IllegalArgumentException("拆分点之前没有正文内容，无法结束当前章节")
-        }
-        if (!afterHasContent) {
-            throw IllegalArgumentException("拆分点之后没有剩余内容，无法新建章节")
-        }
-
-        val headAfter = docAfter.selectFirst("head")
-        val titleEl = headAfter?.selectFirst("title")
+    private fun setHeadTitle(doc: Document, newTitle: String) {
+        val head = doc.selectFirst("head") ?: return
+        val titleEl = head.selectFirst("title")
         if (titleEl != null) {
             titleEl.text(newTitle)
-        } else if (headAfter != null) {
-            headAfter.appendElement("title").text(newTitle)
+        } else {
+            head.appendElement("title").text(newTitle)
         }
+    }
 
-        return serializeXml(docBefore, hasXmlDecl = hasDecl) to
-            serializeXml(docAfter, hasXmlDecl = hasDecl)
+    private fun appendChapterBody(prevRaw: String, targetRaw: String): String {
+        val hasDecl = hasXmlDeclaration(prevRaw)
+        var prevDoc = parseXml(prevRaw)
+        if (prevDoc.selectFirst("body") == null) prevDoc = Jsoup.parse(prevRaw)
+        var targetDoc = parseXml(targetRaw)
+        if (targetDoc.selectFirst("body") == null) targetDoc = Jsoup.parse(targetRaw)
+
+        val prevBody = prevDoc.selectFirst("body")
+            ?: throw IllegalStateException("上一章 HTML 中缺少 body 节点")
+        val targetBody = targetDoc.selectFirst("body")
+            ?: throw IllegalStateException("待合并章节 HTML 中缺少 body 节点")
+
+        // 若上一章末尾是裸文本节点，补一个换行分隔避免两章文字粘连
+        if (prevBody.childNodeSize() > 0 && prevBody.childNode(prevBody.childNodeSize() - 1) is TextNode) {
+            prevBody.appendChild(TextNode("\n\n"))
+        }
+        for (i in 0 until targetBody.childNodeSize()) {
+            prevBody.appendChild(targetBody.childNode(i).clone())
+        }
+        return serializeXml(prevDoc, hasXmlDecl = hasDecl)
     }
 
     private fun collectTextSegments(
@@ -584,12 +792,123 @@ object EpubChapterSplitter {
         return serializeXml(ncxDoc, hasXmlDecl = hasXmlDeclaration(ncxRaw))
     }
 
+    private fun renameInEpub3Nav(
+        navRaw: String,
+        navDir: String,
+        targetChapterZipPath: String,
+        newTitle: String,
+    ): String? {
+        val navDoc = parseXml(navRaw)
+        val tocNav = navDoc.select("nav").firstOrNull { nav ->
+            nav.attr("epub:type").split(Regex("""\s+""")).contains("toc")
+        } ?: navDoc.selectFirst("nav") ?: return null
+
+        val matchingAnchor = tocNav.select("a[href]").firstOrNull { a ->
+            val cleanHref = percentDecode(a.attr("href").substringBefore('#').substringBefore('?'))
+            resolvePath(navDir, cleanHref) == targetChapterZipPath
+        }
+        if (matchingAnchor != null) {
+            matchingAnchor.text(newTitle)
+        } else {
+            val ol = tocNav.selectFirst("ol") ?: tocNav.appendElement("ol")
+            val relHref = percentEncodePath(relativePath(navDir, targetChapterZipPath))
+            ol.appendElement("li").appendElement("a").attr("href", relHref).text(newTitle)
+        }
+        return serializeXml(navDoc, hasXmlDecl = hasXmlDeclaration(navRaw))
+    }
+
+    private fun renameInEpub2Ncx(
+        ncxRaw: String,
+        ncxDir: String,
+        targetChapterZipPath: String,
+        newTitle: String,
+    ): String? {
+        val ncxDoc = parseXml(ncxRaw)
+        val navMap = ncxDoc.selectFirst("navMap") ?: return null
+
+        val matchingNavPoint = navMap.select("navPoint").firstOrNull { np ->
+            val src = np.children().firstOrNull { it.tagName().equals("content", ignoreCase = true) }?.attr("src")
+                ?: np.selectFirst("content")?.attr("src")
+                ?: ""
+            val cleanSrc = percentDecode(src.substringBefore('#').substringBefore('?'))
+            resolvePath(ncxDir, cleanSrc) == targetChapterZipPath
+        } ?: return null
+
+        val textEl = matchingNavPoint.selectFirst("navLabel > text")
+        if (textEl != null) {
+            textEl.text(newTitle)
+        }
+        return serializeXml(ncxDoc, hasXmlDecl = hasXmlDeclaration(ncxRaw))
+    }
+
+    private fun removeFromEpub3Nav(
+        navRaw: String,
+        navDir: String,
+        targetChapterZipPath: String,
+    ): String? {
+        val navDoc = parseXml(navRaw)
+        val tocNav = navDoc.select("nav").firstOrNull { nav ->
+            nav.attr("epub:type").split(Regex("""\s+""")).contains("toc")
+        } ?: navDoc.selectFirst("nav") ?: return null
+
+        var removed = false
+        val matchingAnchors = tocNav.select("a[href]").filter { a ->
+            val cleanHref = percentDecode(a.attr("href").substringBefore('#').substringBefore('?'))
+            resolvePath(navDir, cleanHref) == targetChapterZipPath
+        }
+        for (a in matchingAnchors) {
+            val li = a.parents().firstOrNull { it.tagName().equals("li", ignoreCase = true) } ?: continue
+            // 若该目录项下还有嵌套子章节，先把子 <li> 提升到同级避免丢失
+            val nestedOl = li.children().firstOrNull { it.tagName().equals("ol", ignoreCase = true) }
+            if (nestedOl != null) {
+                for (childLi in nestedOl.children().filter { it.tagName().equals("li", ignoreCase = true) }) {
+                    li.before(childLi.clone())
+                }
+            }
+            li.remove()
+            removed = true
+        }
+        return if (removed) serializeXml(navDoc, hasXmlDecl = hasXmlDeclaration(navRaw)) else null
+    }
+
+    private fun removeFromEpub2Ncx(
+        ncxRaw: String,
+        ncxDir: String,
+        targetChapterZipPath: String,
+    ): String? {
+        val ncxDoc = parseXml(ncxRaw)
+        val navMap = ncxDoc.selectFirst("navMap") ?: return null
+
+        var removed = false
+        val matching = navMap.select("navPoint").filter { np ->
+            val src = np.children().firstOrNull { it.tagName().equals("content", ignoreCase = true) }?.attr("src")
+                ?: np.selectFirst("content")?.attr("src")
+                ?: ""
+            val cleanSrc = percentDecode(src.substringBefore('#').substringBefore('?'))
+            resolvePath(ncxDir, cleanSrc) == targetChapterZipPath
+        }
+        for (np in matching) {
+            val childPoints = np.children().filter { it.tagName().equals("navPoint", ignoreCase = true) }
+            for (child in childPoints) {
+                np.before(child.clone())
+            }
+            np.remove()
+            removed = true
+        }
+        if (!removed) return null
+        navMap.select("navPoint").forEachIndexed { idx, np ->
+            np.attr("playOrder", (idx + 1).toString())
+        }
+        return serializeXml(ncxDoc, hasXmlDecl = hasXmlDeclaration(ncxRaw))
+    }
+
     // ── ZIP 与路径工具 ─────────────────────────────────────────────────
 
     private fun rewriteEpubAtomically(
         epubFile: File,
         replacements: Map<String, ByteArray>,
         additions: Map<String, ByteArray>,
+        removals: Set<String> = emptySet(),
     ) {
         val tmpFile = File(epubFile.parentFile, "${epubFile.name}.split.tmp")
         val bakFile = File(epubFile.parentFile, "${epubFile.name}.split.bak")
@@ -601,6 +920,7 @@ object EpubChapterSplitter {
                     while (entries.hasMoreElements()) {
                         val entry = entries.nextElement()
                         val name = entry.name
+                        if (name in removals) continue
                         written.add(name)
                         val bytes = replacements[name] ?: srcZip.getInputStream(entry).use { it.readBytes() }
                         if (entry.method == ZipEntry.STORED && !entry.isDirectory) {
@@ -615,7 +935,7 @@ object EpubChapterSplitter {
                         }
                     }
                     for ((name, bytes) in additions) {
-                        if (name !in written) {
+                        if (name !in written && name !in removals) {
                             zos.putNextEntry(ZipEntry(name))
                             zos.write(bytes)
                             zos.closeEntry()

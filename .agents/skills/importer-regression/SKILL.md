@@ -21,10 +21,13 @@ When adding or changing supported extensions/formats:
 - Check `app/src/main/AndroidManifest.xml` `ACTION_VIEW` intent-filters (both standard MIME types and `content://` + `file://` `pathPattern` fallbacks where no standard MIME exists).
 - Confirm `README.md` supported format table stays accurate.
 
-## 3. Mandatory Regression Tests
-1. Add or update JVM unit tests under `app/src/test/java/com/ebookreader/data/importer/` covering both happy paths and malformed-input edge cases.
-2. Run:
+## 3. Mandatory Regression Tests (Including Cross-Feature Sequences)
+1. Review `docs/lessons-learned.md` before changing any EPUB/chapter mutation logic (`EpubChapterSplitter`, `BookImporter`, `ReaderViewModel`).
+2. Add or update JVM unit tests under `app/src/test/java/com/ebookreader/data/importer/` covering:
+   - Happy paths and malformed-input edge cases;
+   - **Cross-feature sequence tests** whenever touching shared `.epub` mutations (e.g. split chapter → merge another chapter → rename chapter at start → verify OPF/nav/ncx and surviving chapters).
+3. Run:
    ```powershell
    .\gradlew.bat :app:testDebugUnitTest :app:compileDebugKotlin --console=plain
    ```
-3. Confirm all parser, chapter-detection, and malformed-payload tests pass with zero regressions.
+4. Confirm all parser, chapter-detection, chapter-split/merge, and malformed-payload tests pass with zero regressions.

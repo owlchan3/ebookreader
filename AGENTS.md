@@ -9,6 +9,7 @@
 
 - 架构、模块边界与巨石文件拆分规则：`docs/architecture.md`
 - **各功能模块详解与提示词/算法文档总索引**：`docs/features/README.md`
+- **踩坑与回归经验库（做新功能/写单测前必查）**：`docs/lessons-learned.md`
 - 魔改 Readium 补丁台账与不变量：`docs/readium-patches.md`
 - Room v22 数据库与备份兼容指南：`docs/database-guide.md`
 - 环境搭建、JDK/词典/签名配置：`docs/dev-setup.md`
@@ -53,6 +54,7 @@
 6. **遏制巨石文件膨胀**：`ReaderViewModel.kt`（3200+ 行）、`SettingsScreen.kt`、`ReaderScreen.kt`、`BookImporter.kt`、`ChatRepositoryImpl.kt` 已过大。新增独立能力时**优先拆出高内聚协作者类/子 Composable**，不要继续往巨石文件堆叠逻辑；重构与新功能分拆提交。
 7. **禁止隐藏控制字符**：源码中表示空字符或控制字符必须使用 Unicode 转义（如 `'\u0000'`），严禁写入原始 `0x00` 字节。
 8. **跨环境构建兼容**：禁止向 `gradle.properties` 新增或修改本机绝对路径；CI 通过 `-Dorg.gradle.java.home` 覆盖 JDK 路径。
+9. **跨功能交互与边界意图验证**：凡改动共享持久化资源（`.epub` / Room / Prefs），必须排查所有读写同一资源的其他功能并补写**多步串联单测**（如「拆章后再合并另一章」）；在写边界报错前先核验是否应转化为合理的相邻用户意图（详见 `docs/lessons-learned.md`）。
 
 ## 5. 完成前必检门禁与高效协作约定
 

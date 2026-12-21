@@ -123,20 +123,20 @@ flowchart TD
 
 ## 五、长按「合并章节」与打开时「自动版本重建」
 
-### 1. 长按目录项「合并章节」（合并进上一章）
-- 将被点击章节标题写入 `SharedPreferences("ai_plugin_prefs")` 的 `"hidden_chapters_${bookId}"`；
-- 调用 `BookImporter.reconvertTxt()` 重建 EPUB 时，遇到处于 `hiddenTitles` 中的章节标题就**跳过该切分边界**——该章正文**不会丢失**，而是自然并入上一章末尾；
-- **保护与回滚**：
-  - 第一章不能被合并（没有上一章）；
-  - 如果重写时未匹配到该标题，自动回滚删除隐藏记录并提示失败；
-  - 因为源 `.txt` 始终完好，日后点击「刷新章节」可一键无损还原。
+### 1. 长按目录项「合并章节」（EPUB 原地合并，保留所有手动新建章节）
+- 调用 `EpubChapterSplitter.prepareMergeWithPrevious()` + `commitMerge()` **直接在当前 `.epub` 内合并**（不再从源 `.txt` 重建，因此不会覆盖之前手动「新建标题」拆出的章节，且原生 EPUB 与 MOBI/AZW3 书也全部支持）：
+  - 将目标章 `<body>` 子节点无损追加到上一章 `<body>` 末尾；
+  - 从 OPF `<spine>` / `<manifest>`、EPUB3 `nav.xhtml` 与 EPUB2 `toc.ncx` 移除目标章（若含子目录项则自动提升不丢失），并原子写回 ZIP；
+  - 第一章及紧接封面页的首章受保护不可合并；清理旧繁简副本与页数缓存后安全重载。
 
-### 2. 选词「新建标题」手动拆分章节（[EpubChapterSplitter.kt](../../app/src/main/java/com/ebookreader/data/importer/EpubChapterSplitter.kt)）
+### 2. 选词「新建标题」手动拆分 / 扩充章节标题（[EpubChapterSplitter.kt](../../app/src/main/java/com/ebookreader/data/importer/EpubChapterSplitter.kt)）
 在任意流式 EPUB 阅读界面长按选中文字后，点击浮动菜单中的**「新建标题」**：
 1. 弹出确认框（默认以选中文字作为标题，支持微调）；
-2. `EpubChapterSplitter.splitChapterAtSelection()` 定位当前章节 XHTML，利用选区进度 `progression` 消除重复词歧义（繁简转换视图下自动尝试反向转换文本匹配），按 DOM 节点路径将正文安全切分为前后两份合法 XHTML 文档（完整保留 CSS、图片引用与 `pre-wrap` 换行）；
-3. 原章节保留拆分点之前的内容并在此结束；拆分点及本章剩余内容新建为同目录新章节文件（`{原名}_s{时间戳}.xhtml`），同步更新 OPF 的 `<manifest>` / `<spine>` 以及 EPUB3 `nav.xhtml` 与 EPUB2 `toc.ncx` 目录；
-4. 原子写回 ZIP（保留 `mimetype` 无压缩 `STORED`，写失败自动回滚），清空旧页数缓存并将进度定位到新章节开头后重载阅读器。
+2. `EpubChapterSplitter.prepareSplit()` 定位当前章节 XHTML，支持精确 / 空白折叠 / 跨 `<p>` 与 `<br/>` 紧凑匹配，并利用当前视口进度消歧重复词（繁简视图自动反查）；
+3. **自动区分两种意图**：
+   - **选中位置在章节中间**：按 DOM 节点路径安全切分为前后两份合法 XHTML，原章保留前文并结束，剩余部分新建为同目录新章文件并更新 OPF + `nav.xhtml` + `toc.ncx`，重载后直跳新章首屏；
+   - **选中位置在本章开头（例如将「第一章」扩充为「第一章 xxxxx」）**：直接更新当前章节 `<title>`、`nav.xhtml` 与 `toc.ncx` 中的目录标题，不产生空章节；
+4. 采用两阶段原子提交（只读校验失败不关书、不丢阅读位置；写盘失败自动 `.bak` 回滚）。
 
 ### 3. 打开书时的自动重建机制（`ReaderViewModel.openPublication()`）
 每次打开书时按顺序检查三件事：

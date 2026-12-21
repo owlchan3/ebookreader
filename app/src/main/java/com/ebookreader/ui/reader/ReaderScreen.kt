@@ -233,7 +233,7 @@ fun ReaderScreen(
 
     // Chapter refresh / delete dialogs
     var showRefreshTocDialog by remember { mutableStateOf(false) }
-    var showDeleteChapterDialog by remember { mutableStateOf<String?>(null) }
+    var showDeleteChapterDialog by remember { mutableStateOf<TocItem?>(null) }
 
     // TTS drag position & minimize state
     var ttsOffsetX by remember { mutableStateOf(0f) }
@@ -330,7 +330,7 @@ fun ReaderScreen(
                                                     scope.launch { drawerState.close() }
                                                 },
                                                 onLongClick = {
-                                                    showDeleteChapterDialog = item.title
+                                                    showDeleteChapterDialog = item
                                                 },
                                             )
                                             .padding(vertical = 10.dp, horizontal = (item.level * 16).dp),
@@ -1454,7 +1454,7 @@ fun ReaderScreen(
         AlertDialog(
             onDismissRequest = { showRefreshTocDialog = false },
             title = { Text("刷新章节") },
-            text = { Text("将使用内置规则和自定义正则表达式重新识别章节标题。\n\n这将会关闭并重新打开书籍，当前阅读位置可能丢失。\n\n确定继续吗？") },
+            text = { Text("将使用内置规则和自定义正则表达式重新识别章节标题（会重置此前手动新建或合并的章节）。\n\n这将会关闭并重新打开书籍，当前阅读位置可能丢失。\n\n确定继续吗？") },
             confirmButton = {
                 TextButton(onClick = {
                     showRefreshTocDialog = false
@@ -1478,7 +1478,7 @@ fun ReaderScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        "将从选中文字处结束当前章节，并将本章剩余内容新建为新章节。",
+                        "将在选中文字处结束本章并新建新章节；若选中位置在本章开头，则直接更新当前章节标题。",
                         fontSize = 13.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -1504,14 +1504,14 @@ fun ReaderScreen(
     }
 
     // Delete chapter confirmation dialog
-    showDeleteChapterDialog?.let { chapterTitle ->
+    showDeleteChapterDialog?.let { chapterItem ->
         AlertDialog(
             onDismissRequest = { showDeleteChapterDialog = null },
             title = { Text("合并章节") },
-            text = { Text("将「${chapterTitle}」的内容合并到上一章，删除该章节标题。\n\n内容不会丢失，刷新目录后可恢复原章节划分。") },
+            text = { Text("将「${chapterItem.title}」的内容合并到上一章并移除该章节标题。\n\n正文内容不会丢失，且不会影响其他手动新建的章节。") },
             confirmButton = {
                 TextButton(onClick = {
-                    viewModel.deleteChapter(chapterTitle)
+                    viewModel.deleteChapter(chapterItem)
                     showDeleteChapterDialog = null
                 }) { Text("合并") }
             },

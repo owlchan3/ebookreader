@@ -225,19 +225,108 @@ class EpubChapterSplitterTest {
     }
 
     @Test
-    fun splitChapterAtSelection_rejectsSplitAtVeryBeginningOfChapter() {
-        val epub = createSyntheticEpub("<p>开头第一句 后面还有更多内容。</p>")
+    fun splitChapterAtSelection_atChapterStart_renamesCurrentChapterTitleInsteadOfSplitting() {
+        val epub = createSyntheticEpub("<p>第一章 命运的转折</p><p>后面还有更多内容。</p>", includeNcx = true)
         try {
-            EpubChapterSplitter.splitChapterAtSelection(
+            val res = EpubChapterSplitter.splitChapterAtSelection(
                 epubFile = epub,
                 chapterHref = "OEBPS/c0.xhtml",
-                selectedText = "开头第一句",
-                newTitle = "开头第一句",
+                selectedText = "第一章 命运的转折",
+                newTitle = "第一章 命运的转折",
                 progression = 0.0,
             )
-            fail("Expected IllegalArgumentException when splitting at chapter start")
-        } catch (e: IllegalArgumentException) {
-            assertTrue(e.message.orEmpty().contains("开头"))
+            assertTrue(res.renamedOnly)
+            assertEquals("OEBPS/c0.xhtml", res.newChapterHref)
+            assertEquals("第一章 命运的转折", res.newTitle)
+
+            ZipFile(epub).use { zip ->
+                val opf = Jsoup.parse(
+                    zip.getInputStream(zip.getEntry("OEBPS/content.opf")).bufferedReader().readText(),
+                    "",
+                    Parser.xmlParser(),
+                )
+                // Chapter count unchanged (no empty chapter created)
+                assertEquals(listOf("c0", "c1"), opf.select("spine > itemref").map { it.attr("idref") })
+
+                val nav = Jsoup.parse(
+                    zip.getInputStream(zip.getEntry("OEBPS/nav.xhtml")).bufferedReader().readText(),
+                    "",
+                    Parser.xmlParser(),
+                )
+                assertEquals(listOf("第一章 命运的转折", "第二章"), nav.select("nav a").map { it.text() })
+
+                val ncx = Jsoup.parse(
+                    zip.getInputStream(zip.getEntry("OEBPS/toc.ncx")).bufferedReader().readText(),
+                    "",
+                    Parser.xmlParser(),
+                )
+                assertEquals(listOf("第一章 命运的转折", "第二章"), ncx.select("navPoint > navLabel > text").map { it.text() })
+            }
+        } finally {
+            epub.delete()
+        }
+    }
+
+    @Test
+    fun splitThenMergeAnotherChapter_preservesManuallySplitChapter() {
+        val body = "<p>第一章前半部分。</p><p>手动新建分章</p><p>手动新建分章正文。</p>"
+        val epub = createSyntheticEpub(body, includeNcx = true)
+        try {
+            // 1. Manually split Chapter 1 -> [c0("第一章"), c0_sm1("手动新建分章"), c1("第二章")]
+            val splitRes = EpubChapterSplitter.splitChapterAtSelection(
+                epubFile = epub,
+                chapterHref = "OEBPS/c0.xhtml",
+                selectedText = "手动新建分章",
+                newTitle = "手动新建分章",
+                progression = 0.5,
+                uniqueSuffix = "m1",
+            )
+
+            // 2. Merge Chapter 2 ("第二章") into the previous chapter ("手动新建分章")
+            val mergeRes = EpubChapterSplitter.mergeChapterWithPrevious(
+                epubFile = epub,
+                targetChapterHref = "OEBPS/c1.xhtml",
+                targetTitle = "第二章",
+            )
+            assertEquals(splitRes.newChapterHref, mergeRes.mergedIntoHref)
+
+            // 3. Verify manually split chapter is STILL intact AND now contains merged Chapter 2 text
+            ZipFile(epub).use { zip ->
+                val opf = Jsoup.parse(
+                    zip.getInputStream(zip.getEntry("OEBPS/content.opf")).bufferedReader().readText(),
+                    "",
+                    Parser.xmlParser(),
+                )
+                assertEquals(listOf("c0", "split_m1"), opf.select("spine > itemref").map { it.attr("idref") })
+                assertEquals(null, zip.getEntry("OEBPS/c1.xhtml"))
+
+                val nav = Jsoup.parse(
+                    zip.getInputStream(zip.getEntry("OEBPS/nav.xhtml")).bufferedReader().readText(),
+                    "",
+                    Parser.xmlParser(),
+                )
+                assertEquals(listOf("第一章", "手动新建分章"), nav.select("nav a").map { it.text() })
+
+                val ncx = Jsoup.parse(
+                    zip.getInputStream(zip.getEntry("OEBPS/toc.ncx")).bufferedReader().readText(),
+                    "",
+                    Parser.xmlParser(),
+                )
+                assertEquals(listOf("第一章", "手动新建分章"), ncx.select("navPoint > navLabel > text").map { it.text() })
+                assertEquals(listOf("1", "2"), ncx.select("navPoint").map { it.attr("playOrder") })
+
+                val mergedHtml = zip.getInputStream(zip.getEntry(splitRes.newChapterHref)).bufferedReader().readText()
+                assertTrue(mergedHtml.contains("手动新建分章正文。"))
+                assertTrue(mergedHtml.contains("第二章原有正文。"))
+            }
+
+            // 4. Attempting to merge the very first chapter is cleanly rejected
+            try {
+                EpubChapterSplitter.mergeChapterWithPrevious(epub, "OEBPS/c0.xhtml", "第一章")
+                fail("Expected IllegalArgumentException when merging first chapter")
+            } catch (e: IllegalArgumentException) {
+                assertTrue(e.message.orEmpty().contains("第一章"))
+            }
         } finally {
             epub.delete()
         }
