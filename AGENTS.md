@@ -21,7 +21,8 @@
 - **构建与验证命令**（在仓库根目录执行；Windows 如遇 `JAVA_HOME` 无效，先设 `$env:JAVA_HOME = 'C:\Program Files\Java\jdk-17'`）：
   - 单元测试：`.\gradlew.bat :app:testDebugUnitTest --console=plain`
   - Debug 编译校验：`.\gradlew.bat :app:compileDebugKotlin --console=plain`
-  - Debug 打包：`.\gradlew.bat :app:assembleDebug --console=plain`
+  - 正式签名包（本机真机覆盖安装默认交付物）：`.\gradlew.bat :app:assembleRelease --console=plain`
+  - Debug 打包（CI 及无签名环境使用）：`.\gradlew.bat :app:assembleDebug --console=plain`
   - 静态检查：`.\gradlew.bat :app:lintDebug --console=plain`
 
 ## 3. 代码地图
@@ -53,10 +54,14 @@
 7. **禁止隐藏控制字符**：源码中表示空字符或控制字符必须使用 Unicode 转义（如 `'\u0000'`），严禁写入原始 `0x00` 字节。
 8. **跨环境构建兼容**：禁止向 `gradle.properties` 新增或修改本机绝对路径；CI 通过 `-Dorg.gradle.java.home` 覆盖 JDK 路径。
 
-## 5. 完成前必检门禁
+## 5. 完成前必检门禁与高效协作约定
 
 每次修改代码后、向用户汇报“完成”前，必须至少完成：
 1. 运行受影响模块的 JVM 单元测试（`.\gradlew.bat :app:testDebugUnitTest --console=plain`）并全部通过；
-2. 运行 `:app:compileDebugKotlin`（涉及资源/Manifest/打包时跑 `:app:assembleDebug`）确认零编译错误；
+2. 涉及功能/Bug 修改且本机存在 `keystore.properties` 时，默认构建正式签名包 `:app:assembleRelease`（产出 `app/build/outputs/apk/release/app-release.apk`），方便用户直接覆盖安装到手机、不丢失已有书库与笔记；
 3. 检查 `git status` 与 `git diff --stat`，确认无误改、无敏感文件、无无关格式化噪声；
 4. 按 Conventional Commits（如 `fix(mobi): ...`、`feat(reader): ...`、`refactor(reader): ...`、`docs(ai): ...`）清晰说明改动与回退方式。
+
+### 成本与速度优化约定
+- **按需查文档**：先读 `docs/features/README.md` 定位目标文件，避免全仓扫描；
+- **子 Agent 轻重分层**：≤3 个文件的小改动由主 Agent 直接完成不派子 Agent；代码检索/盘点类只读子 Agent 默认优先选用轻量模型（如 `flash`）；仅在涉及核心底层（`readium-kit`、`EpubChapterSplitter`、`AppDatabase`、大重构）时启独立强模型交叉审查；日常任务不启用 Swarm。

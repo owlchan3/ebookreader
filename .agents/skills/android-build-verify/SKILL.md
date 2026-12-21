@@ -26,11 +26,16 @@ Run only as high as the change requires, always starting from the bottom:
    ```powershell
    .\gradlew.bat :app:compileDebugKotlin --console=plain
    ```
-3. **Full Debug APK Build** (required after Manifest, resources, Gradle, or `readium-kit` changes):
+3. **Signed Release APK Build** (default local delivery artifact whenever `keystore.properties` exists, because `debug` and `release` share `applicationId = com.ebookreader` and only Release can overwrite-install on the user's phone without losing data):
+   ```powershell
+   .\gradlew.bat :app:assembleRelease --console=plain
+   ```
+   Output: `app\build\outputs\apk\release\app-release.apk`
+4. **Full Debug APK Build** (for CI or when debugging with `BuildConfig.DEBUG` / USB debugger):
    ```powershell
    .\gradlew.bat :app:assembleDebug --console=plain
    ```
-4. **Android Lint** (before merging PRs or releases):
+5. **Android Lint** (before merging PRs or releases):
    ```powershell
    .\gradlew.bat :app:lintDebug --console=plain
    ```
