@@ -10,6 +10,7 @@
 - 架构、模块边界与巨石文件拆分规则：`docs/architecture.md`
 - **各功能模块详解与提示词/算法文档总索引**：`docs/features/README.md`
 - **踩坑与回归经验库（做新功能/写单测前必查）**：`docs/lessons-learned.md`
+- **专项演进规划（做 AI 升级或 UI 改版前必查）**：`docs/plans/ai-evolution-plan.md`、`docs/plans/ui-redesign-plan.md`
 - 魔改 Readium 补丁台账与不变量：`docs/readium-patches.md`
 - Room v22 数据库与备份兼容指南：`docs/database-guide.md`
 - 环境搭建、JDK/词典/签名配置：`docs/dev-setup.md`

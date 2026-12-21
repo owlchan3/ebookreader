@@ -24,8 +24,9 @@
 - 修复 `ChatRepositoryImpl.kt` 中两个原始 NUL 字节导致的文本工具识别异常（替换为 `'\u0000'`）。
 
 ### Engineering / Workflow
-- 新增 `AGENTS.md`、`.agents/skills/`（5 个项目专属技能）与 `docs/` 工程台账（架构、Readium 补丁、数据库、环境配置、路线图）。
-- 接入 JUnit JVM 单元测试与首批核心模块回归用例，开启 Room `exportSchema = true`。
+- 新增 `AGENTS.md`、`.agents/skills/`（5 个项目专属技能，加上外层工作区自动桥接）与 `docs/` 工程台账（架构、Readium 补丁、数据库、环境与日常 AI 协作 SOP、踩坑经验库、路线图）。
+- 新增 `docs/plans/ai-evolution-plan.md`（AI 能力 P0–P3 演进蓝图）与 `docs/plans/ui-redesign-plan.md`（UI 去 AI 感与 `DesignTokens` 微调改版蓝图）。
+- 接入 JUnit JVM 单元测试（37 条核心回归用例）与 Android Lint 0 Error 门禁，开启 Room `exportSchema = true`，约定本机真机验收默认交付正式签名包（`assembleRelease`）。
 - 新增 `.gitattributes` 与 GitHub Actions CI（单测、Lint、Debug 构建）。
 
 ## [1.1.0] - 2026-09-05

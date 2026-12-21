@@ -38,10 +38,13 @@
 
 ---
 
-## 三、配套工程底座文档
+## 三、配套工程底座与演进规划文档
 
 - 整体分层与依赖装配：[../architecture.md](../architecture.md)
+- **踩坑与回归经验库（新功能/写单测必查）**：[../lessons-learned.md](../lessons-learned.md)
+- **AI 能力演进专项规划（P0–P3）**：[../plans/ai-evolution-plan.md](../plans/ai-evolution-plan.md)
+- **UI「去 AI 味」与手动微调改版规划**：[../plans/ui-redesign-plan.md](../plans/ui-redesign-plan.md)
 - Readium 9 个魔改补丁台账：[../readium-patches.md](../readium-patches.md)
 - Room v22 数据库与备份规范：[../database-guide.md](../database-guide.md)
-- 本地环境、JDK/离线词典/签名配置：[../dev-setup.md](../dev-setup.md)
+- 本地环境、正式包交付与 AI 协作 SOP：[../dev-setup.md](../dev-setup.md)
 - 后续演进路线图与变更记录：[../roadmap.md](../roadmap.md)、[../../CHANGELOG.md](../../CHANGELOG.md)
