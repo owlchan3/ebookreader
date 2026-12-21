@@ -67,7 +67,7 @@ flowchart TD
 | 操作 | 对书-标签绑定的影响 | 对命名书架（`TagGroup`）的影响 |
 |---|---|---|
 | **删除一个标签** | Room 外键 `CASCADE` 自动解除所有书的该标签 | 1. `tagIdsJson` 里残留的旧 ID 读取时自动忽略；<br>2. **注意**：`tag_groups.query` 里的标签名文字**不会自动改写**——解析时找不到该标签会映射为 `-1L`（正条件会导致该子句筛不出书；`NO` 条件会忽略该不存在标签）。 |
-| **重命名一个标签** | 不影响（靠 `tagId` 绑定） | **已知注意点**：`SettingsViewModel.updateTag()` 只改 `tags.name`，**不会同步更新 `tag_groups.query` 里的旧名字**。因此含该标签的 `query` 型书架会暂时失配（旧 `tagIdsJson` 书架不受影响）。后续迭代建议在改名时同步重写 `tag_groups.query`。 |
+| **重命名一个标签** | 不影响（靠 `tagId` 绑定） | **已同步重写**：`TagRepositoryImpl.updateTag()` 改名时按 token 边界精确同步重写 `tag_groups.query` 中的旧标签名（不误伤运算符与其他标签子串），命名书架持续生效。 |
 | **删除一个书架** | **完全不影响**标签本体及书的标签 | 仅删 `tag_groups` 记录；若删的是当前激活书架，自动切回「全部书籍」。 |
 | **删除一本书** | Room 外键 `CASCADE` 自动清理该书的标签与关联记录 | 无影响。 |
 
@@ -119,6 +119,6 @@ flowchart TD
   - [TagDao.kt](../../app/src/main/java/com/ebookreader/data/local/dao/TagDao.kt) / [BookDao.kt](../../app/src/main/java/com/ebookreader/data/local/dao/BookDao.kt)
   - [TagRepositoryImpl.kt](../../app/src/main/java/com/ebookreader/data/repository/TagRepositoryImpl.kt) / [BookRepositoryImpl.kt](../../app/src/main/java/com/ebookreader/data/repository/BookRepositoryImpl.kt)
   - [TagManagementScreen.kt](../../app/src/main/java/com/ebookreader/ui/tags/TagManagementScreen.kt)
-- **后续演进注意点**：
-  1. `BookshelfViewModel.parseTagQueryFull` 目前使用 `companion object` 可变字段保存解析游标，单流串行安全但不宜直接并发调用；
-  2. 标签重命名/删除后与 `tag_groups.query` 文本同步，是未来体验优化的高价值小改动点。
+- **已完成的健壮性加固**：
+  1. `BookshelfViewModel.parseTagQueryFull` 已改为无共享可变状态的局部 `TagQueryParser` 实例，多线程并发安全；
+  2. 标签重命名已自动同步重写 `tag_groups.query`。

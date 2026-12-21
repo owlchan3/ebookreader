@@ -222,11 +222,11 @@ flowchart LR
 
 ---
 
-## 五、源码审计发现的现存注意点（供后续修 Bug / 优化参考）
+## 五、源码审计与演进记录
 
-1. **`DeepSeekClient.rerankChunks` 编号偏移 Bug**：构建候选段落时编号从 `0` 开始（`段落 0, 1, ...`），但解析模型返回数字时按 1-based 执行了 `it - 1`，会导致重排结果整体偏移 1 位且 `0` 号段被丢弃。
-2. **拆书模块 `maxTokens = 12000` 透传风险**：`DecomposeEngine.generateModuleContent` 向主模型传 `maxTokens = 12000` 且 `completeWithMeta` 不做上限夹取；对于官方 `deepseek-chat` 等单次上限为 `8192` 的接口，若服务端严格校验上限可能返回 HTTP 400。
-3. **设置项与运行时的两处未接线**：
+1. **已修复：`DeepSeekClient.rerankChunks` 编号对齐**：候选段落编号与解析统一使用 1-based（`段落 1..N` → `0..N-1` 去重边界校验），消除整体错位 1 位及丢弃 0 号段的问题。
+2. **已修复：拆书模块单轮上限安全值**：`DecomposeEngine.generateModuleContent` 已改为 `DeepSeekClient.DEFAULT_MAX_OUTPUT_TOKENS`（`8192`），避免在 8192 上限端点报 HTTP 400，长内容由 8 轮自动续写补齐。
+3. **现存待接线设置项**：
    - `DecomposeEngine.start()` 中 `effectiveTier` 写死为 `"deep"`，未读取设置页保存的 `decompose_tier`；
    - `ApiKeyManager.getDecomposeReduceModel()` 目前未在 `DecomposeEngine` 中使用（Reduce 阶段固定走主模型）。
 4. **未启用大纲提示词**：`DecomposePrompts.outlinePrompt` 已编写但当前未被引擎调用，数据库 `outlineJson` 存空串，展示层直接用逐章梗概平铺成树。

@@ -76,4 +76,4 @@
 
 1. **「自定义补充搜索地址」尚未接入推荐引擎**：设置页可以编辑 `custom_search_urls` 并通过 `WebNovelClient.testUrl()` 测试连通性，但 `WebNovelClient.search()` 当前在全仓库**零调用**，并未接入 `RecommendViewModel` 或 `BookDetailViewModel` 的联网推荐召回。
 2. **两处拆书配置项未接线**：`decompose_tier` 与 `decompose_reduce_model` 仅保留在 `ApiKeyManager` / `SettingsViewModel` 中，UI 与 `DecomposeEngine` 均未读写。
-3. **标签管理区深浅色小瑕疵**：设置页标签管理卡片中内置标签 Chip 的底色硬编码为深色值（`0xFF363029`），未复用 `Theme.kt` 的 `readTagChipColors()`。
+3. **已修复：标签管理区深浅色适配**：设置页内置标签 Chip 已改为复用 `Theme.kt` 的 `readTagChipColors()`，自动适配浅色与深色主题。

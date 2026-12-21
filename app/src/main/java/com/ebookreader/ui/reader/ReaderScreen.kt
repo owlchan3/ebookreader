@@ -182,6 +182,7 @@ fun ReaderScreen(
     val annotations by viewModel.annotations.collectAsState()
     val pendingHighlight by viewModel.pendingHighlight.collectAsState()
     val pendingAnnotation by viewModel.pendingAnnotation.collectAsState()
+    val pendingChapterSplit by viewModel.pendingChapterSplit.collectAsState()
     val lookupState by viewModel.lookupState.collectAsState()
     val pageLabel by viewModel.currentPageLabel.collectAsState()
     val currentPageIndex by viewModel.currentPageIndex.collectAsState()
@@ -532,6 +533,19 @@ fun ReaderScreen(
                                         controller?.clearSelection()
                                         if (!text.isNullOrBlank()) {
                                             viewModel.onLookupRequested(text)
+                                        }
+                                    }
+                                },
+                                onNewChapterTitle = {
+                                    scope.launch {
+                                        val sel = controller?.currentSelection()
+                                        val liveText = sel?.text
+                                        val liveLocator = sel?.location?.toLocator()
+                                        val text = listOfNotNull(liveText, selectedText).firstOrNull { it.isNotBlank() }
+                                        val locator = liveLocator ?: selectedLocator
+                                        controller?.clearSelection()
+                                        if (!text.isNullOrBlank() && locator != null) {
+                                            viewModel.onNewChapterTitleRequested(text, locator)
                                         }
                                     }
                                 },
@@ -1449,6 +1463,42 @@ fun ReaderScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showRefreshTocDialog = false }) { Text("取消") }
+            },
+        )
+    }
+
+    // Manual split chapter dialog (from text selection「新建标题」)
+    pendingChapterSplit?.let { pending ->
+        var titleText by remember(pending) {
+            mutableStateOf(pending.text.trim().replace(Regex("""\s+"""), " ").take(80))
+        }
+        AlertDialog(
+            onDismissRequest = { viewModel.dismissPendingChapterSplit() },
+            title = { Text("新建章节标题") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "将从选中文字处结束当前章节，并将本章剩余内容新建为新章节。",
+                        fontSize = 13.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedTextField(
+                        value = titleText,
+                        onValueChange = { titleText = it },
+                        label = { Text("章节标题") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = titleText.isNotBlank(),
+                    onClick = { viewModel.confirmSplitChapter(titleText) },
+                ) { Text("新建") }
+            },
+            dismissButton = {
+                TextButton(onClick = { viewModel.dismissPendingChapterSplit() }) { Text("取消") }
             },
         )
     }

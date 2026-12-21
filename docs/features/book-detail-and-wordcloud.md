@@ -10,8 +10,7 @@
 
 - **封面放大预览**：点击详情页封面（`120.dp` 宽、宽高比 `0.7`）弹出 `Dialog` 大图预览（无封面时显示占位图标，当前不支持双指缩放），底部提供「保存到相册」与「更换封面」两个按钮。
 - **保存到相册（`saveCoverToGallery()`）**：
-  - 通过 `MediaStore.Images.Media.EXTERNAL_CONTENT_URI` 写入相册（`Pictures/`，文件名 `cover_${book.title}.jpg`）；
-  - *已知兼容性注意点*：当前实现直接写入 `RELATIVE_PATH`，未为 Android 8–9（API 26–28）提供降级分支，在 Android 10+ 正常工作，Android 8–9 会捕获异常提示「保存失败」。
+  - 通过 `MediaStore.Images.Media.EXTERNAL_CONTENT_URI` 写入相册（文件名 `cover_${book.title}.jpg`，Android 10+ 附加 `RELATIVE_PATH = Pictures`，已按 `Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q` 做低版本兼容隔离）。
 - **从相册更换封面（`updateCover()`）**：
   - 调用系统图片选择器（`image/*`），解码后若宽或高大于 `400px`，则按 `minOf(400f / w, 400f / h)` 等比缩放到最长边 `400px`（不裁切、≤400px 不放大），以 JPEG 85% 质量保存至 `filesDir/covers/book_${book.id}_${timestamp}.jpg` 并更新数据库；
   - *注意点*：更换封面时不会自动删除旧封面文件。

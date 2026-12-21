@@ -84,7 +84,7 @@
 - **流式自定义选词浮层**（[CustomSelectionOverlay.kt](../../app/src/main/java/com/ebookreader/ui/reader/CustomSelectionOverlay.kt)）：
   - 逐行绘制半透明选区（`primary` 35% 透明度），起止圆形手柄（`22.dp`，命中半径 `24.dp`）按阅读顺序水平向外偏移 `12.dp` 避免遮挡文字，两手柄交叉后自动换向；
   - 拖动期间隐藏浮动菜单，拖动事件经 `Channel.CONFLATED` 合并节流后串行调用 `controller.extendSelectionStart/End`；
-  - 浮动菜单（`256.dp × 52.dp`）避让手柄优先放下方（溢出则放上方），提供**复制 / 分享 / 划线 / 批注 / 词典** 5 项；6 种预设颜色为黄 `#FFEB3B`、绿 `#4CAF50`、蓝 `#2196F3`、粉 `#E91E63`、橙 `#FF9800`、紫 `#9C27B0`。
+  - 浮动菜单采用 2 行 × 3 列紧凑带文字标签布局（`212.dp × 108.dp`），避让手柄优先放下方（溢出则放上方），提供**复制 / 分享 / 词典 / 划线 / 批注 / 新建标题** 6 项；点击「新建标题」可从选中文字处结束当前章节并将剩余部分新建为新章节（详见 [import-formats-and-toc.md](./import-formats-and-toc.md)）；6 种预设颜色为黄 `#FFEB3B`、绿 `#4CAF50`、蓝 `#2196F3`、粉 `#E91E63`、橙 `#FF9800`、紫 `#9C27B0`。
 - **固定版式选词菜单**（[TextSelectionActionModeCallback.kt](../../app/src/main/java/com/ebookreader/ui/reader/TextSelectionActionModeCallback.kt)）：加载 `menu_text_selection.xml`，当前固定版式仅启用「复制」与「分享」。
 - **书签 / 批注弹窗防误触**：两个 `ModalBottomSheet` 均锁定 `sheetGesturesEnabled = false`、`dragHandle = null`、`shouldDismissOnBackPress = false`（仅点击外部遮罩关闭）；批注/划线两页签与左侧目录抽屉均挂载自定义像素级拖动滚动条 [VerticalScrollbar.kt](../../app/src/main/java/com/ebookreader/ui/common/VerticalScrollbar.kt)。
 

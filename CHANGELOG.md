@@ -4,7 +4,18 @@
 
 ## [Unreleased]
 
+### Added
+- 新增「选词新建标题 / 手动拆分章节」功能：在流式阅读选词浮层新增「新建标题」按钮（浮层升级为 2×3 带文字标签菜单），可在选中文字处结束本章并将本章剩余部分新建为新章节，自动更新 OPF、EPUB3 `nav.xhtml` 与 EPUB2 `toc.ncx` 目录并跳至新章开头。
+- 补齐 `docs/features/` 9 篇全功能源码详解文档与 11 页面覆盖矩阵。
+
 ### Fixed
+- 修复 `DeepSeekClient.rerankChunks` 0/1 下标错位导致重排整体偏移与丢弃 0 号段的 Bug。
+- 修复 `DecomposeEngine` 深度模块 `maxTokens = 12000` 在 8192 上限接口可能触发 HTTP 400 的风险（统一改为 8192 + 8 轮自动续写）。
+- 修复重命名标签时未同步更新命名书架 `tag_groups.query` 表达式导致书架失配的问题。
+- 修复 `BookDetailViewModel.saveCoverToGallery` 在 Android 8–9（API < 29）写入 `RELATIVE_PATH` 报错的兼容问题。
+- 修复 `SettingsScreen` 内置标签 Chip 硬编码深色底色在浅色主题下突兀的问题，统一复用 `readTagChipColors()`。
+- 修复 `BookImporter` 首次导入 TXT 未应用已启用自定义章节正则、以及超 30 章白名单误杀用户自定义正则的问题。
+- 修复 `BookshelfViewModel.parseTagQueryFull` 使用伴生对象共享可变字段的线程安全隐患；`Timber.DebugTree()` 改为仅在 Debug 构建启用。
 - 修复 `MobiBytes.asciiAt` 调用 API 35 专有 `ByteBuffer.get(offset, dst)` 导致 Android 8–14 设备导入 MOBI/AZW3 闪退（`NoSuchMethodError`）的隐患，改用兼容 API 1+ 的 `duplicate().position().get()`。
 - 修复 `AndroidManifest.xml` 中 6 处 `pathPattern` 过滤器缺少 `android:host="*"` 导致匹配失效的问题，以及 `menu_text_selection.xml` 使用 `app:showAsAction` 的命名空间错误。
 - 强化 MOBI/AZW3/KF8 导入器的边界检查、递归深度上限与内存上限（防止畸形文件触发 OOM/StackOverflow 闪退），并在 `finally` 中确保清理临时文件。

@@ -1,0 +1,245 @@
+package com.ebookreader.data.importer
+
+import org.jsoup.Jsoup
+import org.jsoup.parser.Parser
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Test
+import java.io.File
+import java.io.FileOutputStream
+import java.util.zip.CRC32
+import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
+import java.util.zip.ZipOutputStream
+
+class EpubChapterSplitterTest {
+
+    private fun createSyntheticEpub(
+        chapterBody: String,
+        includeNcx: Boolean = false,
+    ): File {
+        val file = File.createTempFile("ebookreader_split_", ".epub")
+        ZipOutputStream(FileOutputStream(file)).use { zos ->
+            // STORED mimetype
+            val mimeBytes = "application/epub+zip".toByteArray(Charsets.US_ASCII)
+            val crc = CRC32().apply { update(mimeBytes) }.value
+            zos.putNextEntry(ZipEntry("mimetype").apply {
+                method = ZipEntry.STORED
+                size = mimeBytes.size.toLong()
+                compressedSize = mimeBytes.size.toLong()
+                this.crc = crc
+            })
+            zos.write(mimeBytes)
+            zos.closeEntry()
+
+            fun addText(name: String, content: String) {
+                zos.putNextEntry(ZipEntry(name))
+                zos.write(content.toByteArray(Charsets.UTF_8))
+                zos.closeEntry()
+            }
+
+            addText(
+                "META-INF/container.xml",
+                """<?xml version="1.0" encoding="UTF-8"?>
+                <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+                  <rootfiles>
+                    <rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>
+                  </rootfiles>
+                </container>""".trimIndent(),
+            )
+
+            val ncxManifest = if (includeNcx) {
+                """<item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>"""
+            } else ""
+            val spineTocAttr = if (includeNcx) """ toc="ncx"""" else ""
+
+            addText(
+                "OEBPS/content.opf",
+                """<?xml version="1.0" encoding="UTF-8"?>
+                <package xmlns="http://www.idpf.org/2007/opf" version="3.0">
+                  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+                    <dc:title>测试书</dc:title>
+                  </metadata>
+                  <manifest>
+                    <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+                    $ncxManifest
+                    <item id="c0" href="c0.xhtml" media-type="application/xhtml+xml"/>
+                    <item id="c1" href="c1.xhtml" media-type="application/xhtml+xml"/>
+                  </manifest>
+                  <spine$spineTocAttr>
+                    <itemref idref="c0"/>
+                    <itemref idref="c1"/>
+                  </spine>
+                </package>""".trimIndent(),
+            )
+
+            addText(
+                "OEBPS/nav.xhtml",
+                """<?xml version="1.0" encoding="UTF-8"?>
+                <html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">
+                <head><title>目录</title></head>
+                <body>
+                  <nav epub:type="toc">
+                    <ol>
+                      <li><a href="c0.xhtml">第一章</a></li>
+                      <li><a href="c1.xhtml">第二章</a></li>
+                    </ol>
+                  </nav>
+                </body>
+                </html>""".trimIndent(),
+            )
+
+            if (includeNcx) {
+                addText(
+                    "OEBPS/toc.ncx",
+                    """<?xml version="1.0" encoding="UTF-8"?>
+                    <ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1">
+                      <navMap>
+                        <navPoint id="np1" playOrder="1"><navLabel><text>第一章</text></navLabel><content src="c0.xhtml"/></navPoint>
+                        <navPoint id="np2" playOrder="2"><navLabel><text>第二章</text></navLabel><content src="c1.xhtml"/></navPoint>
+                      </navMap>
+                    </ncx>""".trimIndent(),
+                )
+            }
+
+            addText(
+                "OEBPS/c0.xhtml",
+                """<?xml version="1.0" encoding="UTF-8"?>
+                <html xmlns="http://www.w3.org/1999/xhtml">
+                <head><title>第一章</title><style>body{white-space:pre-wrap;}</style></head>
+                <body>$chapterBody</body>
+                </html>""".trimIndent(),
+            )
+
+            addText(
+                "OEBPS/c1.xhtml",
+                """<?xml version="1.0" encoding="UTF-8"?>
+                <html xmlns="http://www.w3.org/1999/xhtml">
+                <head><title>第二章</title></head>
+                <body><p>第二章原有正文。</p></body>
+                </html>""".trimIndent(),
+            )
+        }
+        return file
+    }
+
+    @Test
+    fun splitChapterAtSelection_splitsHtmlUpdatesOpfNavAndNcx() {
+        val body = "<p>前半段正文内容。</p><div><p>引子 <b>新的分节标题</b> 后半段正文内容。</p></div><p>章末收尾。</p>"
+        val epub = createSyntheticEpub(body, includeNcx = true)
+        try {
+            val res = EpubChapterSplitter.splitChapterAtSelection(
+                epubFile = epub,
+                chapterHref = "OEBPS/c0.xhtml",
+                selectedText = "新的分节标题",
+                newTitle = "新的分节标题",
+                progression = 0.5,
+                uniqueSuffix = "t1",
+            )
+            assertEquals("OEBPS/c0_st1.xhtml", res.newChapterHref)
+            assertEquals("新的分节标题", res.newTitle)
+
+            ZipFile(epub).use { zip ->
+                // mimetype remains STORED
+                assertEquals(ZipEntry.STORED, zip.getEntry("mimetype").method)
+
+                // Original chapter ends cleanly before selected text
+                val beforeHtml = zip.getInputStream(zip.getEntry("OEBPS/c0.xhtml")).bufferedReader().readText()
+                assertTrue(beforeHtml.contains("前半段正文内容。"))
+                assertTrue(beforeHtml.contains("引子"))
+                assertFalse(beforeHtml.contains("新的分节标题"))
+                assertFalse(beforeHtml.contains("章末收尾。"))
+
+                // New chapter starts from selected text and retains remainder + head style
+                val newEntry = zip.getEntry("OEBPS/c0_st1.xhtml")
+                assertNotNull(newEntry)
+                val afterHtml = zip.getInputStream(newEntry).bufferedReader().readText()
+                assertFalse(afterHtml.contains("前半段正文内容。"))
+                assertTrue(afterHtml.contains("新的分节标题"))
+                assertTrue(afterHtml.contains("后半段正文内容。"))
+                assertTrue(afterHtml.contains("章末收尾。"))
+                assertTrue(afterHtml.contains("white-space:pre-wrap"))
+                assertTrue(afterHtml.contains("<title>新的分节标题</title>"))
+
+                // OPF spine order: c0 -> split_t1 -> c1
+                val opf = Jsoup.parse(
+                    zip.getInputStream(zip.getEntry("OEBPS/content.opf")).bufferedReader().readText(),
+                    "",
+                    Parser.xmlParser(),
+                )
+                val spineIds = opf.select("spine > itemref").map { it.attr("idref") }
+                assertEquals(listOf("c0", "split_t1", "c1"), spineIds)
+
+                // EPUB3 nav.xhtml order: 第一章 -> 新的分节标题 -> 第二章
+                val nav = Jsoup.parse(
+                    zip.getInputStream(zip.getEntry("OEBPS/nav.xhtml")).bufferedReader().readText(),
+                    "",
+                    Parser.xmlParser(),
+                )
+                val navTitles = nav.select("nav a").map { it.text() }
+                assertEquals(listOf("第一章", "新的分节标题", "第二章"), navTitles)
+
+                // EPUB2 toc.ncx order & playOrder renumbered 1..3
+                val ncx = Jsoup.parse(
+                    zip.getInputStream(zip.getEntry("OEBPS/toc.ncx")).bufferedReader().readText(),
+                    "",
+                    Parser.xmlParser(),
+                )
+                val ncxTitles = ncx.select("navPoint > navLabel > text").map { it.text() }
+                val ncxOrders = ncx.select("navPoint").map { it.attr("playOrder") }
+                assertEquals(listOf("第一章", "新的分节标题", "第二章"), ncxTitles)
+                assertEquals(listOf("1", "2", "3"), ncxOrders)
+            }
+        } finally {
+            epub.delete()
+        }
+    }
+
+    @Test
+    fun splitChapterAtSelection_disambiguatesDuplicateHeadingUsingProgression() {
+        val body = "<p>序言提到 特别章节 但这只是预告。${"填充正文。".repeat(30)}特别章节 真正的正文从这里开始。</p>"
+        val epub = createSyntheticEpub(body)
+        try {
+            val res = EpubChapterSplitter.splitChapterAtSelection(
+                epubFile = epub,
+                chapterHref = "OEBPS/c0.xhtml",
+                selectedText = "特别章节",
+                newTitle = "特别章节",
+                progression = 0.85,
+                uniqueSuffix = "t2",
+            )
+            ZipFile(epub).use { zip ->
+                val beforeHtml = zip.getInputStream(zip.getEntry("OEBPS/c0.xhtml")).bufferedReader().readText()
+                val afterHtml = zip.getInputStream(zip.getEntry(res.newChapterHref)).bufferedReader().readText()
+                // First occurrence stays in before; second occurrence starts after
+                assertTrue(beforeHtml.contains("序言提到 特别章节"))
+                assertTrue(afterHtml.contains("特别章节 真正的正文从这里开始。"))
+                assertFalse(afterHtml.contains("预告"))
+            }
+        } finally {
+            epub.delete()
+        }
+    }
+
+    @Test
+    fun splitChapterAtSelection_rejectsSplitAtVeryBeginningOfChapter() {
+        val epub = createSyntheticEpub("<p>开头第一句 后面还有更多内容。</p>")
+        try {
+            EpubChapterSplitter.splitChapterAtSelection(
+                epubFile = epub,
+                chapterHref = "OEBPS/c0.xhtml",
+                selectedText = "开头第一句",
+                newTitle = "开头第一句",
+                progression = 0.0,
+            )
+            fail("Expected IllegalArgumentException when splitting at chapter start")
+        } catch (e: IllegalArgumentException) {
+            assertTrue(e.message.orEmpty().contains("开头"))
+        } finally {
+            epub.delete()
+        }
+    }
+}
