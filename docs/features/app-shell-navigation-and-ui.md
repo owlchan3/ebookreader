@@ -46,7 +46,7 @@
 ## 三、全局视觉主题、纸感材质与动效体系
 
 - **设计令牌（`DesignTokens.kt` & `Theme.kt`）**：业务组件统一通过 `EBookTheme.colors` / `EBookTheme.radius` / `EBookTheme.spacing` / `EBookTheme.typography` 访问：
-  - **1999 馆藏配色（`LightColorTokens` / `DarkColorTokens`）**：浅色圣洛夫羊皮暖纸 `#F6F0E4` + 古铜鎏金强调 `#7A5833`；深色英伦黑胡桃暗夜 `#151412` + 香槟古铜 `#D2B282`；三级对比度文本与 6 套莫兰迪/宣纸无封面书封色板。
+  - **复古馆藏配色（`LightColorTokens` / `DarkColorTokens`）**：浅色复古羊皮暖纸 `#F6F0E4` + 古铜鎏金强调 `#7A5833`；深色英伦黑胡桃暗夜 `#151412` + 香槟古铜 `#D2B282`；三级对比度文本与 6 套莫兰迪/宣纸无封面书封色板。
   - **圆角与留白**：书封 `5.dp`、卡片 `10.dp`、浮层 `14.dp`、抽屉 `18.dp`；留白收敛为 `4 / 8 / 12 / 16 / 24 / 32.dp`。
   - **字体与刊头（`EditorialTopBar`）**：衬线体主标题 + 细竖线 `|` + 花体英文副标，统计与进度数字启用 `tnum` 等宽特性；`ArcaneDivider` 为两侧渐隐古铜细线夹空心菱形 ◇。
 - **程序化细棉纸肌理（`PaperTexture.kt`）**：原生 `1:1`（`192×192`）三角分布哑光纸齿 + 柔和起伏；主界面叠加极淡横向压纹（Laid Paper，`alpha ≤ 9`），阅读内页仅叠加无压纹细纸齿（`alpha ≤ 5`，无 `pointerInput`）。
