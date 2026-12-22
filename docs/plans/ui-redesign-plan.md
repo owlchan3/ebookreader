@@ -1,4 +1,4 @@
-# UI「去 AI 味」与可视化微调改版规划
+﻿# UI「去 AI 味」与可视化微调改版规划
 
 > **文档定位**：本文件总结了 EBookReader 当前界面的视觉诊断、「人机协作 + 手动微调」工作流，以及分 4 阶段低风险去 AI 味的实施路线。
 > **关联现状文档**：[../features/app-shell-navigation-and-ui.md](../features/app-shell-navigation-and-ui.md) · [../features/reader-annotations-tts-dict.md](../features/reader-annotations-tts-dict.md) · [../readium-patches.md](../readium-patches.md)
@@ -55,8 +55,8 @@
 - [x] **书籍详情页重构**：拆出 `BookDetailComponents.kt`，顶部采用全宽封面氛围模糊/同色系渐变头图 + 立体书封 + 并排「继续阅读 / AI 拆书」主次行动栏；下方简介（可折叠）、标签/词云（分段胶囊切换器）、相关/推荐书籍改为无套娃呼吸感分段布局。
 
 ### 第 3 阶段：终结“弹窗地狱”与统一阅读器浮层语言
-- [ ] 封装统一的 `AppBottomSheet` 与轻量确认框组件，将高频的生硬 `AlertDialog`（如目录操作、标签选择、拆书配置、导出选项）逐步升级为圆角底部抽屉；
-- [ ] 统一阅读器内顶栏、底栏、选词菜单（`CustomSelectionOverlay`）、TTS 胶囊及未来 AI 悬浮窗的**微磨砂纸感材质、字号与图标粗细**，把阅读时的干扰降到最低。
+- [x] 封装统一的 `AppBottomSheet` 与轻量确认框组件，将高频的生硬 `AlertDialog`（如目录操作、标签选择、拆书配置、导出选项）逐步升级为圆角底部抽屉；
+- [x] 统一阅读器内顶栏、底栏、选词菜单（`CustomSelectionOverlay`）、TTS 胶囊及未来 AI 悬浮窗的**微磨砂纸感材质、字号与图标粗细**，把阅读时的干扰降到最低。
 
 ### 第 4 阶段：阅读统计、设置中心减负与微交互打磨
 - [ ] 按分组折叠与无框列表重构 `SettingsScreen.kt`（同步配合巨石文件拆分），消除“密集工程表单感”；

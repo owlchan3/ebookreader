@@ -492,4 +492,173 @@ object ArcaneIcons {
             }
         }
     }
+
+    /** 目录名录：左侧三颗微型菱形 + 右侧错落细目线 */
+    val TableOfContents: ImageVector by lazy {
+        arcaneVector("TableOfContents", autoMirror = true) {
+            finePath(strokeWidth = 1.25f, join = StrokeJoin.Miter) {
+                moveTo(5.2f, 5.8f); lineTo(6.4f, 7.0f); lineTo(5.2f, 8.2f); lineTo(4.0f, 7.0f); close()
+                moveTo(5.2f, 10.8f); lineTo(6.4f, 12.0f); lineTo(5.2f, 13.2f); lineTo(4.0f, 12.0f); close()
+                moveTo(5.2f, 15.8f); lineTo(6.4f, 17.0f); lineTo(5.2f, 18.2f); lineTo(4.0f, 17.0f); close()
+            }
+            finePath {
+                moveTo(9.2f, 7.0f); lineTo(19.8f, 7.0f)
+                moveTo(9.2f, 12.0f); lineTo(17.6f, 12.0f)
+                moveTo(9.2f, 17.0f); lineTo(19.2f, 17.0f)
+            }
+        }
+    }
+
+    /** 阅读字阶与排版（Aa）：古典衬线大 A 与小 a 细线组合 */
+    val TypographyAa: ImageVector by lazy {
+        arcaneVector("TypographyAa") {
+            finePath {
+                // 大 A + 底部衬线短脚
+                moveTo(3.8f, 18.5f); lineTo(8.5f, 5.8f); lineTo(13.2f, 18.5f)
+                moveTo(5.4f, 14.2f); lineTo(11.6f, 14.2f)
+                moveTo(2.8f, 18.5f); lineTo(5.0f, 18.5f)
+                moveTo(12.0f, 18.5f); lineTo(14.2f, 18.5f)
+                // 小 a
+                moveTo(16.0f, 11.8f)
+                quadTo(18.2f, 10.4f, 19.8f, 12.0f)
+                lineTo(19.8f, 18.5f)
+                moveTo(19.8f, 14.6f)
+                quadTo(15.2f, 14.4f, 15.4f, 17.0f)
+                quadTo(15.6f, 19.0f, 19.8f, 17.8f)
+            }
+        }
+    }
+
+    /** 上一章：修长左折角线 */
+    val ChevronLeft: ImageVector by lazy {
+        arcaneVector("ArcaneChevronLeft", autoMirror = true) {
+            finePath {
+                moveTo(14.8f, 6.2f); lineTo(9.0f, 12.0f); lineTo(14.8f, 17.8f)
+            }
+        }
+    }
+
+    /** 下一章：修长右折角线 */
+    val ChevronRight: ImageVector by lazy {
+        arcaneVector("ArcaneChevronRight", autoMirror = true) {
+            finePath {
+                moveTo(9.2f, 6.2f); lineTo(15.0f, 12.0f); lineTo(9.2f, 17.8f)
+            }
+        }
+    }
+
+    /** 向下收起折角线 */
+    val ChevronDown: ImageVector by lazy {
+        arcaneVector("ArcaneChevronDown") {
+            finePath {
+                moveTo(6.2f, 9.4f); lineTo(12.0f, 15.0f); lineTo(17.8f, 9.4f)
+            }
+        }
+    }
+
+    /** 复制：错层双页文献框 */
+    val CopySheets: ImageVector by lazy {
+        arcaneVector("CopySheets") {
+            finePath(join = StrokeJoin.Miter) {
+                moveTo(8.5f, 7.5f); lineTo(18.8f, 7.5f); lineTo(18.8f, 19.8f); lineTo(8.5f, 19.8f); close()
+                moveTo(5.2f, 16.2f); lineTo(5.2f, 4.2f); lineTo(15.5f, 4.2f)
+                moveTo(11.2f, 11.5f); lineTo(16.0f, 11.5f)
+                moveTo(11.2f, 14.8f); lineTo(16.0f, 14.8f)
+            }
+        }
+    }
+
+    /** 分享：三点星轨连线 */
+    val ShareConstellation: ImageVector by lazy {
+        arcaneVector("ShareConstellation") {
+            finePath {
+                moveTo(15.2f, 7.2f); lineTo(8.8f, 11.0f)
+                moveTo(8.8f, 13.0f); lineTo(15.2f, 16.8f)
+                // 右上星环
+                moveTo(19.2f, 6.2f)
+                arcTo(2.1f, 2.1f, 0f, isMoreThanHalf = true, isPositiveArc = true, 15.0f, 6.2f)
+                arcTo(2.1f, 2.1f, 0f, isMoreThanHalf = true, isPositiveArc = true, 19.2f, 6.2f)
+                // 左中星环
+                moveTo(9.0f, 12.0f)
+                arcTo(2.1f, 2.1f, 0f, isMoreThanHalf = true, isPositiveArc = true, 4.8f, 12.0f)
+                arcTo(2.1f, 2.1f, 0f, isMoreThanHalf = true, isPositiveArc = true, 9.0f, 12.0f)
+                // 右下星环
+                moveTo(19.2f, 17.8f)
+                arcTo(2.1f, 2.1f, 0f, isMoreThanHalf = true, isPositiveArc = true, 15.0f, 17.8f)
+                arcTo(2.1f, 2.1f, 0f, isMoreThanHalf = true, isPositiveArc = true, 19.2f, 17.8f)
+            }
+        }
+    }
+
+    /** 划线标记：斜切平头荧光笔尖与底部标线 */
+    val HighlightMarker: ImageVector by lazy {
+        arcaneVector("HighlightMarker") {
+            finePath(join = StrokeJoin.Miter) {
+                moveTo(15.8f, 4.5f); lineTo(19.5f, 8.2f); lineTo(10.2f, 17.5f); lineTo(6.5f, 17.5f); lineTo(6.5f, 13.8f); close()
+                moveTo(13.2f, 7.1f); lineTo(16.9f, 10.8f)
+                moveTo(4.2f, 20.0f); lineTo(19.8f, 20.0f)
+            }
+        }
+    }
+
+    /** 新建章节标题：古典双衬线 T 字章首印记 + 微星点 */
+    val ChapterHeading: ImageVector by lazy {
+        arcaneVector("ChapterHeading") {
+            finePath {
+                moveTo(5.0f, 5.5f); lineTo(19.0f, 5.5f)
+                moveTo(5.0f, 5.5f); lineTo(5.0f, 7.8f)
+                moveTo(19.0f, 5.5f); lineTo(19.0f, 7.8f)
+                moveTo(12.0f, 5.5f); lineTo(12.0f, 19.2f)
+                moveTo(9.2f, 19.2f); lineTo(14.8f, 19.2f)
+            }
+        }
+    }
+
+    /** TTS 播放：细线几何右向三角 */
+    val PlayOutline: ImageVector by lazy {
+        arcaneVector("PlayOutline") {
+            finePath(join = StrokeJoin.Round) {
+                moveTo(7.5f, 5.2f); lineTo(18.5f, 12.0f); lineTo(7.5f, 18.8f); close()
+            }
+        }
+    }
+
+    /** TTS 暂停：双细框竖柱 */
+    val PauseBars: ImageVector by lazy {
+        arcaneVector("PauseBars") {
+            finePath {
+                moveTo(8.5f, 5.5f); lineTo(8.5f, 18.5f)
+                moveTo(15.5f, 5.5f); lineTo(15.5f, 18.5f)
+            }
+        }
+    }
+
+    /** TTS 停止：细线空心方印 */
+    val StopSquare: ImageVector by lazy {
+        arcaneVector("StopSquare") {
+            finePath(join = StrokeJoin.Miter) {
+                moveTo(6.8f, 6.8f); lineTo(17.2f, 6.8f); lineTo(17.2f, 17.2f); lineTo(6.8f, 17.2f); close()
+            }
+        }
+    }
+
+    /** TTS 上一句 */
+    val SkipPrev: ImageVector by lazy {
+        arcaneVector("SkipPrev") {
+            finePath(join = StrokeJoin.Round) {
+                moveTo(6.2f, 6.2f); lineTo(6.2f, 17.8f)
+                moveTo(17.8f, 6.2f); lineTo(9.5f, 12.0f); lineTo(17.8f, 17.8f); close()
+            }
+        }
+    }
+
+    /** TTS 下一句 */
+    val SkipNext: ImageVector by lazy {
+        arcaneVector("SkipNext") {
+            finePath(join = StrokeJoin.Round) {
+                moveTo(17.8f, 6.2f); lineTo(17.8f, 17.8f)
+                moveTo(6.2f, 6.2f); lineTo(14.5f, 12.0f); lineTo(6.2f, 17.8f); close()
+            }
+        }
+    }
 }

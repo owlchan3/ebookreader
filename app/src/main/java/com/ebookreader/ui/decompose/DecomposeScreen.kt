@@ -6,6 +6,7 @@ import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -147,16 +148,15 @@ fun DecomposeScreen(
                         Spacer(Modifier.height(8.dp))
                         Text("进度 ${s.done + 1}/${s.total} · 当前章节：${shortTitle(s.chapterTitle)}", color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
                     }
-                    AlertDialog(
-                        onDismissRequest = { /* 必须明确选择，禁止点击外部关闭 */ },
-                        title = { Text("章节生成失败") },
-                        text = { Text("「${shortTitle(s.chapterTitle)}」已自动重试 3 次仍失败。是否重试？") },
-                        confirmButton = {
-                            TextButton(onClick = { viewModel.answerRetry(true) }) { Text("重试") }
-                        },
-                        dismissButton = {
-                            TextButton(onClick = { viewModel.answerRetry(false) }) { Text("标记失败并继续") }
-                        },
+                    com.ebookreader.ui.common.AppConfirmDialog(
+                        title = "章节生成失败",
+                        message = "「${shortTitle(s.chapterTitle)}」已自动重试 3 次仍失败。是否重试？",
+                        confirmText = "重试",
+                        onConfirm = { viewModel.answerRetry(true) },
+                        onDismiss = { viewModel.answerRetry(false) },
+                        dismissText = "标记失败并继续",
+                        archiveCode = "RETRY",
+                        dismissOnOutside = false,
                     )
                 }
                 is DecomposeState.Done -> {
@@ -175,28 +175,21 @@ fun DecomposeScreen(
 
     if (showDeleteDialog) {
         val isDone = state is DecomposeState.Done
-        AlertDialog(
-            onDismissRequest = { showDeleteDialog = false },
-            title = { Text(if (isDone) "删除拆书内容" else "删除拆书进度") },
-            text = {
-                Text(
-                    if (isDone) "确定删除这本书的拆书结果吗？删除后再次点击「AI 拆书」将重新开始。"
-                    else "确定删除当前的拆书进度并重新开始吗？"
-                )
+        com.ebookreader.ui.common.AppConfirmDialog(
+            title = if (isDone) "删除拆书内容" else "删除拆书进度",
+            message = if (isDone) "确定删除这本书的拆书结果吗？删除后再次点击「AI 拆书」将重新开始。"
+                else "确定删除当前的拆书进度并重新开始吗？",
+            confirmText = "删除",
+            isDanger = true,
+            onConfirm = {
+                showDeleteDialog = false
+                if (isDone) {
+                    viewModel.delete(bookId) { onBack() }
+                } else {
+                    viewModel.deleteProgressAndRestart(bookId, bookType)
+                }
             },
-            confirmButton = {
-                TextButton(onClick = {
-                    showDeleteDialog = false
-                    if (isDone) {
-                        viewModel.delete(bookId) { onBack() }
-                    } else {
-                        viewModel.deleteProgressAndRestart(bookId, bookType)
-                    }
-                }) { Text("删除", color = MaterialTheme.colorScheme.error) }
-            },
-            dismissButton = {
-                TextButton(onClick = { showDeleteDialog = false }) { Text("取消") }
-            },
+            onDismiss = { showDeleteDialog = false },
         )
     }
 }
@@ -289,18 +282,23 @@ private fun DecomposeResult(decomposition: BookDecomposition, typeLabel: String)
         Box(Modifier.align(Alignment.BottomEnd).padding(16.dp)) {
             androidx.compose.material3.FloatingActionButton(
                 onClick = { showToc = true },
-                containerColor = MaterialTheme.colorScheme.primary,
+                containerColor = com.ebookreader.ui.theme.EBookTheme.colors.surfacePrimary.copy(alpha = 0.95f),
+                contentColor = MaterialTheme.colorScheme.primary,
+                elevation = androidx.compose.material3.FloatingActionButtonDefaults.elevation(0.dp, 0.dp, 0.dp, 0.dp),
+                modifier = Modifier.border(0.75.dp, com.ebookreader.ui.theme.EBookTheme.colors.divider, RoundedCornerShape(16.dp)),
             ) {
-                Icon(Icons.AutoMirrored.Filled.List, "目录")
+                Icon(ArcaneIcons.TableOfContents, "目录", Modifier.size(22.dp))
             }
         }
     }
 
     if (showToc) {
-        AlertDialog(
+        com.ebookreader.ui.common.AppBottomSheet(
+            title = "拆书目录",
+            archiveCode = "INDEX",
+            lockGestures = true,
             onDismissRequest = { showToc = false },
-            title = { Text("目录") },
-            text = {
+            content = {
                 Box(Modifier.fillMaxWidth().height(400.dp)) {
                     LazyColumn(state = tocListState, modifier = Modifier.fillMaxSize()) {
                         itemsIndexed(visibleRows, key = { _, r -> "toc_${r.key()}" }) { index, row ->
@@ -347,7 +345,6 @@ private fun DecomposeResult(decomposition: BookDecomposition, typeLabel: String)
                     )
                 }
             },
-            confirmButton = { TextButton(onClick = { showToc = false }) { Text("关闭") } },
         )
     }
 }

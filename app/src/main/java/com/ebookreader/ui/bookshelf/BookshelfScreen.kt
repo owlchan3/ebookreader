@@ -104,6 +104,8 @@ import com.ebookreader.di.Injector
 import com.ebookreader.domain.model.Book
 import com.ebookreader.domain.model.Tag
 import com.ebookreader.domain.model.TagGroup
+import com.ebookreader.ui.common.AppBottomSheet
+import com.ebookreader.ui.common.AppConfirmDialog
 import com.ebookreader.ui.common.ArcaneDivider
 import com.ebookreader.ui.common.ArcaneIcons
 import com.ebookreader.ui.common.BookCover
@@ -574,132 +576,166 @@ fun BookshelfScreen(
 
     // Delete confirmation
     if (showDeleteDialog) {
-        AlertDialog(
-            onDismissRequest = { showDeleteDialog = false },
-            title = { Text("确认删除") },
-            text = { Text("确定要删除选中的 ${selectedIds.size} 本书吗？\n此操作不可撤销。") },
-            confirmButton = {
-                TextButton(onClick = { viewModel.deleteSelected(); showDeleteDialog = false }) {
-                    Text("删除", color = MaterialTheme.colorScheme.error)
-                }
-            },
-            dismissButton = { TextButton(onClick = { showDeleteDialog = false }) { Text("取消") } },
+        AppConfirmDialog(
+            title = "确认删除",
+            message = "确定要删除选中的 ${selectedIds.size} 本书吗？\n书籍物理文件不会被删除，仅从书架名录移除。",
+            confirmText = "删除",
+            isDanger = true,
+            onConfirm = { viewModel.deleteSelected(); showDeleteDialog = false },
+            onDismiss = { showDeleteDialog = false },
         )
     }
 
-    // Batch tag management dialog
+    // Batch tag management bottom sheet
     if (showBatchTagDialog) {
         var showNewTagInput by remember { mutableStateOf(false) }
         var newTagName by remember { mutableStateOf("") }
-        AlertDialog(
+        AppBottomSheet(
+            title = "批量管理标签",
+            archiveCode = "TAGS",
             onDismissRequest = { showBatchTagDialog = false },
-            title = { Text("批量管理标签") },
-            text = {
-                Column {
-                    Text("为选中的 ${selectedIds.size} 本书管理标签", fontSize = 14.sp,
-                        color = EBookTheme.colors.textSecondary)
-                    Spacer(Modifier.height(12.dp))
-                    // Existing tags - tap to add
-                    Text("点击标签添加:", fontWeight = FontWeight.Medium, fontSize = 13.sp)
-                    Spacer(Modifier.height(6.dp))
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        allTags.forEach { tag ->
-                            AssistChip(
-                                onClick = { viewModel.batchAddTag(tag.id) },
-                                label = { Text(tag.name, fontSize = 12.sp) },
-                                colors = if (tag.isReadTag || tag.isPinTag) {
-                                    AssistChipDefaults.assistChipColors(
-                                        containerColor = readTagColors.container,
-                                        labelColor = readTagColors.label,
-                                    )
-                                } else AssistChipDefaults.assistChipColors(),
-                                modifier = Modifier.height(32.dp),
+        ) {
+            Text(
+                "为选中的 ${selectedIds.size} 本书管理标签（点击即刻生效）",
+                fontSize = 13.sp,
+                color = EBookTheme.colors.textSecondary,
+            )
+            Spacer(Modifier.height(EBookTheme.spacing.md))
+            Text("点击添加标签", fontWeight = FontWeight.Medium, fontSize = 13.sp, color = EBookTheme.colors.textPrimary)
+            Spacer(Modifier.height(6.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                allTags.forEach { tag ->
+                    AssistChip(
+                        onClick = { viewModel.batchAddTag(tag.id) },
+                        shape = RoundedCornerShape(EBookTheme.radius.pill),
+                        border = null,
+                        label = { Text(tag.name, fontSize = 12.sp) },
+                        colors = if (tag.isReadTag || tag.isPinTag) {
+                            AssistChipDefaults.assistChipColors(
+                                containerColor = readTagColors.container,
+                                labelColor = readTagColors.label,
                             )
-                        }
-                    }
-                    Spacer(Modifier.height(12.dp))
-                    // Remove tags
-                    Text("点击移除标签:", fontWeight = FontWeight.Medium, fontSize = 13.sp,
-                        color = EBookTheme.colors.danger)
-                    Spacer(Modifier.height(6.dp))
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        allTags.forEach { tag ->
-                            InputChip(
-                                selected = false,
-                                onClick = { viewModel.batchRemoveTag(tag.id) },
-                                label = { Text(tag.name, fontSize = 12.sp) },
-                                colors = if (tag.isReadTag || tag.isPinTag) {
-                                    InputChipDefaults.inputChipColors(
-                                        containerColor = readTagColors.container,
-                                        labelColor = readTagColors.label,
-                                    )
-                                } else InputChipDefaults.inputChipColors(),
-                                trailingIcon = {
-                                    Icon(Icons.Default.Close, "移除", Modifier.size(14.dp))
-                                },
-                                modifier = Modifier.height(32.dp),
-                            )
-                        }
-                    }
-                    Spacer(Modifier.height(12.dp))
-                    Button(
-                        onClick = { showNewTagInput = !showNewTagInput },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                        } else AssistChipDefaults.assistChipColors(
+                            containerColor = EBookTheme.colors.surfaceElevated,
+                            labelColor = EBookTheme.colors.textPrimary,
                         ),
-                    ) { Text("新建标签") }
-                    if (showNewTagInput) {
-                        Spacer(Modifier.height(8.dp))
-                        OutlinedTextField(newTagName, { newTagName = it }, label = { Text("标签名") },
-                            modifier = Modifier.fillMaxWidth(), singleLine = true)
-                    }
+                        modifier = Modifier.height(32.dp),
+                    )
                 }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    if (showNewTagInput && newTagName.isNotBlank()) {
-                        viewModel.createAndBatchAddTag(newTagName.trim())
-                    }
-                    showBatchTagDialog = false
-                }) { Text("完成") }
-            },
-            dismissButton = { TextButton(onClick = { showBatchTagDialog = false }) { Text("取消") } },
-        )
+            }
+            Spacer(Modifier.height(EBookTheme.spacing.md))
+            Text("点击移除标签", fontWeight = FontWeight.Medium, fontSize = 13.sp, color = EBookTheme.colors.danger)
+            Spacer(Modifier.height(6.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                allTags.forEach { tag ->
+                    InputChip(
+                        selected = false,
+                        onClick = { viewModel.batchRemoveTag(tag.id) },
+                        shape = RoundedCornerShape(EBookTheme.radius.pill),
+                        border = null,
+                        label = { Text(tag.name, fontSize = 12.sp) },
+                        colors = if (tag.isReadTag || tag.isPinTag) {
+                            InputChipDefaults.inputChipColors(
+                                containerColor = readTagColors.container,
+                                labelColor = readTagColors.label,
+                            )
+                        } else InputChipDefaults.inputChipColors(
+                            containerColor = EBookTheme.colors.surfaceElevated,
+                            labelColor = EBookTheme.colors.textSecondary,
+                        ),
+                        trailingIcon = {
+                            Icon(ArcaneIcons.CloseCross, "移除", Modifier.size(13.dp))
+                        },
+                        modifier = Modifier.height(32.dp),
+                    )
+                }
+            }
+            Spacer(Modifier.height(EBookTheme.spacing.md))
+            if (showNewTagInput) {
+                OutlinedTextField(
+                    value = newTagName,
+                    onValueChange = { newTagName = it },
+                    label = { Text("新标签名") },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                )
+                Spacer(Modifier.height(EBookTheme.spacing.sm))
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TextButton(onClick = { showNewTagInput = !showNewTagInput }) {
+                    Icon(ArcaneIcons.CrossPlus, null, Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(if (showNewTagInput) "收起新建" else "新建标签")
+                }
+                Button(
+                    onClick = {
+                        if (showNewTagInput && newTagName.isNotBlank()) {
+                            viewModel.createAndBatchAddTag(newTagName.trim())
+                        }
+                        showBatchTagDialog = false
+                    },
+                    shape = RoundedCornerShape(EBookTheme.radius.pill),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = EBookTheme.colors.accent,
+                        contentColor = EBookTheme.colors.onAccent,
+                    ),
+                ) {
+                    Text("完成")
+                }
+            }
+        }
     }
 
-    // Save filter as tag group dialog
+    // Save filter as tag group bottom sheet
     if (showSaveGroupDialog) {
-        AlertDialog(
+        AppBottomSheet(
+            title = "保存为书架",
+            archiveCode = "SHELF",
             onDismissRequest = { showSaveGroupDialog = false },
-            title = { Text("保存为书架") },
-            text = {
-                Column {
-                    Text("保存当前标签筛选为命名书架",
-                        fontSize = 14.sp,
-                        color = EBookTheme.colors.textSecondary)
-                    Spacer(Modifier.height(8.dp))
-                    OutlinedTextField(newGroupName, { newGroupName = it },
-                        label = { Text("书架名称") },
-                        modifier = Modifier.fillMaxWidth(), singleLine = true)
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    if (newGroupName.isNotBlank()) {
-                        viewModel.saveCurrentFilterAsGroup(newGroupName.trim())
-                    }
-                    showSaveGroupDialog = false
-                }) { Text("保存") }
-            },
-            dismissButton = { TextButton(onClick = { showSaveGroupDialog = false }) { Text("取消") } },
-        )
+        ) {
+            Text(
+                "将当前标签检索表达式保存为顶部快捷书架",
+                fontSize = 13.sp,
+                color = EBookTheme.colors.textSecondary,
+            )
+            Spacer(Modifier.height(EBookTheme.spacing.sm))
+            OutlinedTextField(
+                value = newGroupName,
+                onValueChange = { newGroupName = it },
+                label = { Text("书架名称") },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+            )
+            Spacer(Modifier.height(EBookTheme.spacing.md))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                TextButton(onClick = { showSaveGroupDialog = false }) { Text("取消") }
+                Spacer(Modifier.width(EBookTheme.spacing.sm))
+                Button(
+                    onClick = {
+                        if (newGroupName.isNotBlank()) {
+                            viewModel.saveCurrentFilterAsGroup(newGroupName.trim())
+                        }
+                        showSaveGroupDialog = false
+                    },
+                    enabled = newGroupName.isNotBlank(),
+                    shape = RoundedCornerShape(EBookTheme.radius.pill),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = EBookTheme.colors.accent,
+                        contentColor = EBookTheme.colors.onAccent,
+                    ),
+                ) { Text("保存") }
+            }
+        }
     }
 
 }

@@ -54,6 +54,7 @@ import com.ebookreader.domain.model.TagGroup
 import com.ebookreader.domain.model.TagToken
 import com.ebookreader.domain.model.TokenType
 import com.ebookreader.ui.bookshelf.TagTokenChip
+import com.ebookreader.ui.common.AppConfirmDialog
 import com.ebookreader.ui.common.ArcaneIcons
 import com.ebookreader.ui.common.EditorialTopBar
 import com.ebookreader.ui.theme.EBookTheme
@@ -109,17 +110,16 @@ fun TagManagementScreen(viewModel: TagManagementViewModel = viewModel()) {
 
     // Delete shelf confirmation
     showDeleteShelfDialog?.let { group ->
-        AlertDialog(
-            onDismissRequest = { showDeleteShelfDialog = null },
-            title = { Text("删除书架") },
-            text = { Text("确定要删除书架「${group.name}」吗？\n书架包含 ${group.tags.size} 个标签，删除书架不会删除标签本身。") },
-            confirmButton = {
-                TextButton(onClick = {
-                    viewModel.deleteTagGroup(group)
-                    showDeleteShelfDialog = null
-                }) { Text("删除", color = MaterialTheme.colorScheme.error) }
+        AppConfirmDialog(
+            title = "删除书架",
+            message = "确定要删除书架「${group.name}」吗？\n书架包含 ${group.tags.size} 个标签，删除书架不会删除标签本身。",
+            confirmText = "删除",
+            isDanger = true,
+            onConfirm = {
+                viewModel.deleteTagGroup(group)
+                showDeleteShelfDialog = null
             },
-            dismissButton = { TextButton(onClick = { showDeleteShelfDialog = null }) { Text("取消") } },
+            onDismiss = { showDeleteShelfDialog = null },
         )
     }
 }

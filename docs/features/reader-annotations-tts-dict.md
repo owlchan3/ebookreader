@@ -125,3 +125,9 @@ flowchart TD
   - **含中文 → `MoedictParser`**：懒加载 `assets/dictionaries/moedict.jsonl`（《重编国语辞典修订本》），在内存中建立约 17 万词条的「简体/繁体词头 → 原始 JSON 行」索引，命中时再解析单行 JSON（拼音、词性、释义、例句/典故）；
   - **不含中文 → `EcdictParser`**：懒加载 `assets/dictionaries/ecdict.jsonl`（ECDICT 英汉词典），建立约 7 万词条的小写词头索引，命中后解析音标与多行中文释义。
 - 词典文件因体积约 49MB 未入 Git 仓库，配置方式见 [../dev-setup.md](../dev-setup.md)。
+
+## 第 3 阶段 UI 统一（浮层语言）
+
+- 阅读器顶/底栏、TTS 胶囊、目录抽屉拆至 `ReaderOverlays.kt`；各类 Sheet 拆至 `ReaderSheets.kt`，`ReaderScreen.kt` 仅负责装配。
+- 通用抽屉/确认框：`ui/common/AppModalComponents.kt`（`AppBottomSheet` / `AppConfirmDialog`）；含 `VerticalScrollbar` 的抽屉必须 `lockGestures = true`。
+- 浮层材质：`surfacePrimary` 0.94~0.96 透明度 + 0.6~0.75dp `divider` 细线 + `ArcaneIcons` 线性图标。

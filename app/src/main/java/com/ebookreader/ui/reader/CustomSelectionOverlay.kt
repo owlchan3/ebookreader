@@ -1,5 +1,6 @@
 package com.ebookreader.ui.reader
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -48,6 +49,7 @@ import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.DpRect
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.ebookreader.ui.common.ArcaneIcons
 import com.ebookreader.ui.theme.EBookTheme
 
 private enum class Handle { NONE, START, END }
@@ -200,7 +202,10 @@ internal fun SelectionFloatingMenu(
     Card(
         modifier = modifier,
         shape = RoundedCornerShape(EBookTheme.radius.floating),
-        colors = CardDefaults.cardColors(containerColor = EBookTheme.colors.surfacePrimary),
+        border = BorderStroke(0.75.dp, EBookTheme.colors.divider),
+        colors = CardDefaults.cardColors(
+            containerColor = EBookTheme.colors.surfacePrimary.copy(alpha = 0.96f),
+        ),
         elevation = CardDefaults.cardElevation(defaultElevation = 6.dp),
     ) {
         Column(
@@ -208,14 +213,14 @@ internal fun SelectionFloatingMenu(
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                SelectionActionItem(Icons.Default.ContentCopy, "复制", onCopy)
-                SelectionActionItem(Icons.Default.Share, "分享", onShare)
-                SelectionActionItem(Icons.AutoMirrored.Filled.MenuBook, "词典", onDictionary)
+                SelectionActionItem(ArcaneIcons.CopySheets, "复制", onCopy)
+                SelectionActionItem(ArcaneIcons.ShareConstellation, "分享", onShare)
+                SelectionActionItem(ArcaneIcons.OpenTome, "词典", onDictionary)
             }
             Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                SelectionActionItem(Icons.Default.Create, "划线", onHighlight)
-                SelectionActionItem(Icons.AutoMirrored.Filled.Message, "批注", onAnnotate)
-                SelectionActionItem(Icons.Default.Title, "新建标题", onNewChapterTitle)
+                SelectionActionItem(ArcaneIcons.HighlightMarker, "划线", onHighlight)
+                SelectionActionItem(ArcaneIcons.DialogueScroll, "批注", onAnnotate)
+                SelectionActionItem(ArcaneIcons.ChapterHeading, "新建标题", onNewChapterTitle)
             }
         }
     }
@@ -234,13 +239,13 @@ private fun SelectionActionItem(
             .clickable(onClick = onClick)
             .padding(vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(2.dp),
+        verticalArrangement = Arrangement.spacedBy(3.dp),
     ) {
         Icon(
             imageVector = icon,
             contentDescription = label,
-            tint = EBookTheme.colors.textPrimary,
-            modifier = Modifier.size(20.dp),
+            tint = EBookTheme.colors.accent,
+            modifier = Modifier.size(18.dp),
         )
         Text(
             text = label,

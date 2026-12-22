@@ -510,3 +510,34 @@ fun ChatAndSettingsPreview() {
         }
     }
 }
+
+/** Phase 3：统一底部抽屉与归档风确认卡预览 */
+@LightDarkPreview
+@Composable
+fun UnifiedModalsPreview() {
+    EBookReaderTheme {
+        Surface(modifier = Modifier.fillMaxWidth(), color = EBookTheme.colors.background) {
+            Column(
+                Modifier.padding(EBookTheme.spacing.md),
+                verticalArrangement = Arrangement.spacedBy(EBookTheme.spacing.md),
+            ) {
+                com.ebookreader.ui.common.AppConfirmDialogCard(
+                    title = "删除书籍",
+                    message = "确定删除这本书及其笔记吗？此操作不可撤销。",
+                    confirmText = "删除",
+                    onConfirm = {},
+                    onDismiss = {},
+                    isDanger = true,
+                )
+                com.ebookreader.ui.common.AppBottomSheetSurfaceContent(
+                    title = "目录",
+                    archiveCode = "INDEX",
+                    showCloseButton = true,
+                ) {
+                    Text("第一章 序幕", Modifier.padding(vertical = 8.dp))
+                    Text("第二章 远行", Modifier.padding(vertical = 8.dp))
+                }
+            }
+        }
+    }
+}

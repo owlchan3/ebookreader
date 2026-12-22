@@ -36,6 +36,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -79,6 +80,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.ebookreader.ui.common.AppBottomSheet
+import com.ebookreader.ui.common.AppConfirmDialog
 import com.ebookreader.ui.common.ArcaneDivider
 import com.ebookreader.ui.common.ArcaneIcons
 import com.ebookreader.ui.common.BookCover
@@ -469,42 +472,53 @@ fun BookDetailScreen(
     }
 
     if (showDeleteDialog) {
-        AlertDialog(
-            onDismissRequest = { showDeleteDialog = false },
-            title = { Text("确认删除") },
-            text = { Text("确定要删除《${book?.title}》吗？\n书籍文件不会被删除，仅从书架移除。") },
-            confirmButton = {
-                TextButton(onClick = { viewModel.deleteBook(); showDeleteDialog = false }) {
-                    Text("删除", color = MaterialTheme.colorScheme.error)
-                }
-            },
-            dismissButton = { TextButton(onClick = { showDeleteDialog = false }) { Text("取消") } },
+        AppConfirmDialog(
+            title = "确认删除",
+            message = "确定要删除《${book?.title}》吗？\n书籍文件不会被删除，仅从书架移除。",
+            confirmText = "删除",
+            isDanger = true,
+            onConfirm = { viewModel.deleteBook(); showDeleteDialog = false },
+            onDismiss = { showDeleteDialog = false },
         )
     }
 
     if (showNewTagDialog) {
         var newName by remember { mutableStateOf("") }
-        AlertDialog(
+        AppBottomSheet(
+            title = "新建标签",
+            archiveCode = "NEW TAG",
             onDismissRequest = { showNewTagDialog = false },
-            title = { Text("新建标签") },
-            text = {
-                Column {
-                    OutlinedTextField(newName, { newName = it }, label = { Text("标签名称") }, modifier = Modifier.fillMaxWidth())
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    if (newName.isNotBlank()) {
-                        viewModel.createAndAddTag(newName.trim())
-                        showNewTagDialog = false
-                    }
-                }) { Text("创建") }
-            },
-            dismissButton = { TextButton(onClick = { showNewTagDialog = false }) { Text("取消") } },
-        )
+        ) {
+            OutlinedTextField(
+                value = newName,
+                onValueChange = { newName = it },
+                label = { Text("标签名称") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(EBookTheme.spacing.md))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                TextButton(onClick = { showNewTagDialog = false }) { Text("取消") }
+                Spacer(Modifier.width(EBookTheme.spacing.sm))
+                Button(
+                    onClick = {
+                        if (newName.isNotBlank()) {
+                            viewModel.createAndAddTag(newName.trim())
+                            showNewTagDialog = false
+                        }
+                    },
+                    enabled = newName.isNotBlank(),
+                    shape = RoundedCornerShape(EBookTheme.radius.pill),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = EBookTheme.colors.accent,
+                        contentColor = EBookTheme.colors.onAccent,
+                    ),
+                ) { Text("创建") }
+            }
+        }
     }
 
-    // Add related book dialog
+    // Add related book sheet
     if (showAddRelatedDialog) {
         val relatedIds = relatedBooks.map { it.id }
         AddRelatedBookDialog(
@@ -519,78 +533,89 @@ fun BookDetailScreen(
         )
     }
 
-    // Edit metadata dialog
+    // Edit metadata bottom sheet
     if (showEditDialog && book != null) {
         val b = book!!
         var editTitle by remember { mutableStateOf(TextFieldValue(b.title)) }
         var editAuthor by remember { mutableStateOf(TextFieldValue(b.author)) }
         var editDesc by remember { mutableStateOf(b.description) }
-        AlertDialog(
+        AppBottomSheet(
+            title = "编辑书籍信息",
+            archiveCode = "METADATA",
             onDismissRequest = { showEditDialog = false },
-            title = { Text("编辑书籍信息") },
-            text = {
-                Column {
-                    OutlinedTextField(
-                        value = editTitle,
-                        onValueChange = { editTitle = it },
-                        minLines = 1,
-                        maxLines = 3,
-                        label = { Text("书名") },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    Spacer(Modifier.height(12.dp))
-                    OutlinedTextField(
-                        value = editAuthor,
-                        onValueChange = { editAuthor = it },
-                        minLines = 1,
-                        maxLines = 3,
-                        label = { Text("作者") },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    Spacer(Modifier.height(12.dp))
-                    OutlinedTextField(
-                        editDesc, { editDesc = it },
-                        label = { Text("简介") },
-                        modifier = Modifier.fillMaxWidth(),
-                        minLines = 3,
-                    )
-                    if (viewModel.isAiEnabled()) {
-                        Spacer(Modifier.height(8.dp))
-                        val isGenerating by viewModel.isGeneratingDesc.collectAsState()
-                        Button(
-                            onClick = {
-                                viewModel.generateDescription { generated ->
-                                    editDesc = generated
-                                }
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                            enabled = !isGenerating,
-                        ) {
-                            if (isGenerating) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(16.dp),
-                                    strokeWidth = 2.dp,
-                                    color = MaterialTheme.colorScheme.onPrimary,
-                                )
-                                Spacer(Modifier.width(8.dp))
-                                Text("AI 正在生成…")
-                            } else {
-                                Icon(ArcaneIcons.ArcaneStar, null, Modifier.size(18.dp))
-                                Spacer(Modifier.width(8.dp))
-                                Text("AI 生成简介")
+        ) {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                OutlinedTextField(
+                    value = editTitle,
+                    onValueChange = { editTitle = it },
+                    minLines = 1,
+                    maxLines = 3,
+                    label = { Text("书名") },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(EBookTheme.spacing.md))
+                OutlinedTextField(
+                    value = editAuthor,
+                    onValueChange = { editAuthor = it },
+                    minLines = 1,
+                    maxLines = 3,
+                    label = { Text("作者") },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(EBookTheme.spacing.md))
+                OutlinedTextField(
+                    value = editDesc,
+                    onValueChange = { editDesc = it },
+                    label = { Text("简介") },
+                    modifier = Modifier.fillMaxWidth(),
+                    minLines = 4,
+                    maxLines = 8,
+                )
+                if (viewModel.isAiEnabled()) {
+                    Spacer(Modifier.height(EBookTheme.spacing.sm))
+                    val isGenerating by viewModel.isGeneratingDesc.collectAsState()
+                    OutlinedButton(
+                        onClick = {
+                            viewModel.generateDescription { generated ->
+                                editDesc = generated
                             }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        enabled = !isGenerating,
+                        shape = RoundedCornerShape(EBookTheme.radius.pill),
+                    ) {
+                        if (isGenerating) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text("AI 正在生成…")
+                        } else {
+                            Icon(ArcaneIcons.ArcaneStar, null, Modifier.size(17.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("AI 生成简介")
                         }
                     }
                 }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    viewModel.updateBookInfo(editTitle.text.trim(), editAuthor.text.trim(), editDesc.trim())
-                    showEditDialog = false
-                }) { Text("保存") }
-            },
-            dismissButton = { TextButton(onClick = { showEditDialog = false }) { Text("取消") } },
-        )
+                Spacer(Modifier.height(EBookTheme.spacing.md))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    TextButton(onClick = { showEditDialog = false }) { Text("取消") }
+                    Spacer(Modifier.width(EBookTheme.spacing.sm))
+                    Button(
+                        onClick = {
+                            viewModel.updateBookInfo(editTitle.text.trim(), editAuthor.text.trim(), editDesc.trim())
+                            showEditDialog = false
+                        },
+                        shape = RoundedCornerShape(EBookTheme.radius.pill),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = EBookTheme.colors.accent,
+                            contentColor = EBookTheme.colors.onAccent,
+                        ),
+                    ) { Text("保存") }
+                }
+            }
+        }
     }
 
     // Enlarge cover dialog
@@ -643,25 +668,18 @@ fun BookDetailScreen(
         }
     }
 
-    // AI 拆书二次确认 dialog
+    // AI 拆书二次确认框
     if (showDecomposeDialog) {
-        AlertDialog(
-            onDismissRequest = { showDecomposeDialog = false },
-            title = { Text("AI 拆书") },
-            text = {
-                Text(
-                    "将用 AI 拆解本书（逐章摘要 + 全书总结），会消耗当前 AI 模型的 token，费用与书籍字数成正比，可能需要较长时间。\n\n书籍类型将自动识别。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = EBookTheme.colors.textSecondary,
-                )
+        AppConfirmDialog(
+            title = "AI 拆书",
+            archiveCode = "ANALYSIS",
+            message = "将用 AI 拆解本书（逐章摘要 + 全书总结），会消耗当前 AI 模型的 token，费用与书籍字数成正比，可能需要较长时间。\n\n书籍类型将自动识别。",
+            confirmText = "开始拆书",
+            onConfirm = {
+                showDecomposeDialog = false
+                onDecomposeClick("auto")
             },
-            confirmButton = {
-                TextButton(onClick = {
-                    showDecomposeDialog = false
-                    onDecomposeClick("auto")
-                }) { Text("开始拆书") }
-            },
-            dismissButton = { TextButton(onClick = { showDecomposeDialog = false }) { Text("取消") } },
+            onDismiss = { showDecomposeDialog = false },
         )
     }
 }

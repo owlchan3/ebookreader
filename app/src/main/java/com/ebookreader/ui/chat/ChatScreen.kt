@@ -38,7 +38,8 @@ import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.Share
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
@@ -76,6 +77,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.ebookreader.domain.model.Book
+import com.ebookreader.ui.common.AppBottomSheet
 import com.ebookreader.ui.common.ArcaneIcons
 import com.ebookreader.ui.common.EditorialTopBar
 import com.ebookreader.ui.theme.EBookTheme
@@ -497,87 +499,96 @@ fun ChatScreen(
                                 }
                             }
 
-                            // Chapter selection dialog
+                            // Chapter selection bottom sheet
                             if (showChapterDialog) {
                                 var searchText by remember { mutableStateOf("") }
                                 val filtered = if (searchText.isBlank()) flatChapters
                                 else flatChapters.filter { it.contains(searchText) }
-                                AlertDialog(
+                                AppBottomSheet(
+                                    title = "选择章节",
+                                    archiveCode = "CHAPTERS",
                                     onDismissRequest = { showChapterDialog = false },
-                                    title = {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Text("选择章节", fontWeight = FontWeight.Bold)
-                                            Spacer(Modifier.weight(1f))
-                                            Text(
-                                                "${chapterFilter.size}/${flatChapters.size}",
-                                                style = EBookTheme.typography.numericCaption.copy(fontSize = 13.sp),
-                                                color = EBookTheme.colors.textSecondary,
-                                            )
-                                        }
+                                    headerAction = {
+                                        Text(
+                                            "${chapterFilter.size}/${flatChapters.size}",
+                                            style = EBookTheme.typography.numericCaption.copy(fontSize = 13.sp),
+                                            color = EBookTheme.colors.textSecondary,
+                                        )
                                     },
-                                    text = {
-                                        Column {
-                                            OutlinedTextField(
-                                                value = searchText,
-                                                onValueChange = { searchText = it },
-                                                modifier = Modifier.fillMaxWidth(),
-                                                placeholder = { Text("搜索章节…") },
-                                                singleLine = true,
-                                                shape = RoundedCornerShape(12.dp),
-                                            )
-                                            Spacer(Modifier.height(8.dp))
-                                            LazyColumn(Modifier.height(400.dp)) {
-                                                items(filtered) { chapter ->
-                                                    val selected = chapter in chapterFilter
-                                                    Row(
-                                                        Modifier
-                                                            .fillMaxWidth()
-                                                            .clickable { viewModel.toggleChapterFilter(chapter) }
-                                                            .padding(vertical = 6.dp, horizontal = 4.dp),
-                                                        verticalAlignment = Alignment.CenterVertically,
-                                                    ) {
-                                                        Checkbox(
-                                                            checked = selected,
-                                                            onCheckedChange = { viewModel.toggleChapterFilter(chapter) },
-                                                        )
-                                                        Spacer(Modifier.width(8.dp))
-                                                        Text(
-                                                            chapter,
-                                                            fontSize = 14.sp,
-                                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                                                            color = if (selected)
-                                                                MaterialTheme.colorScheme.primary
-                                                            else
-                                                                MaterialTheme.colorScheme.onSurface,
-                                                        )
-                                                    }
-                                                }
-                                                if (filtered.isEmpty()) {
-                                                    item {
-                                                        Text(
-                                                            "无匹配章节",
-                                                            color = EBookTheme.colors.textTertiary,
-                                                            modifier = Modifier.padding(EBookTheme.spacing.lg),
-                                                        )
-                                                    }
-                                                }
+                                ) {
+                                    OutlinedTextField(
+                                        value = searchText,
+                                        onValueChange = { searchText = it },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        placeholder = { Text("搜索章节…") },
+                                        singleLine = true,
+                                        shape = RoundedCornerShape(EBookTheme.radius.card),
+                                        leadingIcon = {
+                                            Icon(ArcaneIcons.SearchLens, null, Modifier.size(18.dp))
+                                        },
+                                    )
+                                    Spacer(Modifier.height(EBookTheme.spacing.sm))
+                                    LazyColumn(Modifier.heightIn(max = 360.dp)) {
+                                        items(filtered) { chapter ->
+                                            val selected = chapter in chapterFilter
+                                            Row(
+                                                Modifier
+                                                    .fillMaxWidth()
+                                                    .clip(RoundedCornerShape(EBookTheme.radius.small))
+                                                    .clickable { viewModel.toggleChapterFilter(chapter) }
+                                                    .padding(vertical = 6.dp, horizontal = 4.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                Checkbox(
+                                                    checked = selected,
+                                                    onCheckedChange = { viewModel.toggleChapterFilter(chapter) },
+                                                )
+                                                Spacer(Modifier.width(8.dp))
+                                                Text(
+                                                    chapter,
+                                                    fontSize = 14.sp,
+                                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                                                    color = if (selected)
+                                                        EBookTheme.colors.accent
+                                                    else
+                                                        EBookTheme.colors.textPrimary,
+                                                )
                                             }
                                         }
-                                    },
-                                    confirmButton = {
-                                        TextButton(onClick = { showChapterDialog = false }) {
-                                            Text("完成")
+                                        if (filtered.isEmpty()) {
+                                            item {
+                                                Text(
+                                                    "无匹配章节",
+                                                    color = EBookTheme.colors.textTertiary,
+                                                    modifier = Modifier.padding(EBookTheme.spacing.lg),
+                                                )
+                                            }
                                         }
-                                    },
-                                    dismissButton = {
+                                    }
+                                    Spacer(Modifier.height(EBookTheme.spacing.sm))
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
                                         TextButton(onClick = {
                                             viewModel.clearChapterFilter()
                                             showChapterDialog = false
                                         }) {
-                                            Text("清空全部")
+                                            Text("清空全部", color = EBookTheme.colors.danger)
                                         }
-                                    },
-                                )
+                                        Button(
+                                            onClick = { showChapterDialog = false },
+                                            shape = RoundedCornerShape(EBookTheme.radius.pill),
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = EBookTheme.colors.accent,
+                                                contentColor = EBookTheme.colors.onAccent,
+                                            ),
+                                        ) {
+                                            Text("完成")
+                                        }
+                                    }
+                                }
                             }
                         }
 
@@ -653,7 +664,7 @@ fun ChatScreen(
         }
     }
 
-    // Import book dialog
+    // Import book bottom sheet
     if (showImportDialog) {
         var searchQuery by remember { mutableStateOf("") }
         val filteredBooks = allBooks.filter { b ->
@@ -664,69 +675,88 @@ fun ChatScreen(
             compareByDescending<Book> { it.id in decomposedBookIds }
                 .thenByDescending { it.addedTimestamp }
         )
-        AlertDialog(
+        AppBottomSheet(
+            title = "导入参考书籍",
+            archiveCode = "REFERENCES",
             onDismissRequest = { viewModel.dismissImportDialog() },
-            title = { Text("导入书籍作为参考资料") },
-            text = {
-                Column {
-                    Text("选择要加入对话上下文的书籍，AI 将会参考这些书籍的内容回答问题。",
-                        fontSize = 12.sp,
-                        color = EBookTheme.colors.textSecondary)
-                    Spacer(Modifier.height(EBookTheme.spacing.sm))
-                    OutlinedTextField(
-                        value = searchQuery,
-                        onValueChange = { searchQuery = it },
-                        label = { Text("搜索书籍") },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true,
-                    )
-                    Spacer(Modifier.height(EBookTheme.spacing.sm))
-                    if (filteredBooks.isEmpty()) {
-                        Text(if (searchQuery.isEmpty()) "没有更多可导入的书籍" else "未找到匹配的书籍",
-                            color = EBookTheme.colors.textTertiary,
-                            fontSize = 13.sp)
-                    } else {
-                        LazyColumn(Modifier.height(300.dp)) {
-                            items(filteredBooks.take(30)) { b ->
-                                Row(Modifier.fillMaxWidth().clickable { viewModel.importBook(b.id) }
-                                    .padding(vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically) {
-                                    Column(Modifier.weight(1f)) {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Text(b.title, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                                            if (b.id in decomposedBookIds) {
-                                                Spacer(Modifier.width(6.dp))
-                                                Text("已拆书", fontSize = 10.sp,
-                                                    color = EBookTheme.colors.accent,
-                                                    fontWeight = FontWeight.Bold,
-                                                    modifier = Modifier
-                                                        .background(
-                                                            EBookTheme.colors.accentContainer,
-                                                            RoundedCornerShape(EBookTheme.spacing.xs),
-                                                        )
-                                                        .padding(horizontal = 4.dp, vertical = 1.dp))
-                                            }
-                                        }
-                                        if (b.author.isNotEmpty())
-                                            Text(b.author, fontSize = 12.sp,
-                                                color = EBookTheme.colors.textSecondary)
-                                    }
-                                    IconButton(
-                                        onClick = { viewModel.importBook(b.id) },
-                                        modifier = Modifier.size(32.dp),
-                                    ) {
-                                        Icon(Icons.Default.Add, "导入", Modifier.size(18.dp))
+        ) {
+            Text(
+                "选择加入对话上下文的书籍，AI 将交叉参考所选书籍内容回答提问。",
+                fontSize = 12.sp,
+                color = EBookTheme.colors.textSecondary,
+            )
+            Spacer(Modifier.height(EBookTheme.spacing.sm))
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = { searchQuery = it },
+                label = { Text("搜索书籍") },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                leadingIcon = { Icon(ArcaneIcons.SearchLens, null, Modifier.size(18.dp)) },
+            )
+            Spacer(Modifier.height(EBookTheme.spacing.sm))
+            if (filteredBooks.isEmpty()) {
+                Text(
+                    if (searchQuery.isEmpty()) "没有更多可导入的书籍" else "未找到匹配的书籍",
+                    color = EBookTheme.colors.textTertiary,
+                    fontSize = 13.sp,
+                )
+            } else {
+                LazyColumn(Modifier.heightIn(max = 320.dp)) {
+                    items(filteredBooks.take(30)) { b ->
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(EBookTheme.radius.small))
+                                .clickable { viewModel.importBook(b.id) }
+                                .padding(vertical = 8.dp, horizontal = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(b.title, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                                    if (b.id in decomposedBookIds) {
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(
+                                            "已拆书",
+                                            fontSize = 10.sp,
+                                            color = EBookTheme.colors.accent,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier
+                                                .background(
+                                                    EBookTheme.colors.accentContainer,
+                                                    RoundedCornerShape(EBookTheme.spacing.xs),
+                                                )
+                                                .padding(horizontal = 5.dp, vertical = 1.dp),
+                                        )
                                     }
                                 }
+                                if (b.author.isNotEmpty()) {
+                                    Text(b.author, fontSize = 12.sp, color = EBookTheme.colors.textSecondary)
+                                }
+                            }
+                            IconButton(
+                                onClick = { viewModel.importBook(b.id) },
+                                modifier = Modifier.size(32.dp),
+                            ) {
+                                Icon(ArcaneIcons.CrossPlus, "导入", Modifier.size(18.dp), tint = EBookTheme.colors.accent)
                             }
                         }
                     }
                 }
-            },
-            confirmButton = {
-                TextButton(onClick = { viewModel.dismissImportDialog() }) { Text("完成") }
-            },
-        )
+            }
+            Spacer(Modifier.height(EBookTheme.spacing.sm))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                Button(
+                    onClick = { viewModel.dismissImportDialog() },
+                    shape = RoundedCornerShape(EBookTheme.radius.pill),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = EBookTheme.colors.accent,
+                        contentColor = EBookTheme.colors.onAccent,
+                    ),
+                ) { Text("完成") }
+            }
+        }
     }
 }
 
