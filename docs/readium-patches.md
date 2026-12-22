@@ -1,7 +1,7 @@
 # Readium Toolkit 定制补丁台账
 
 本项目通过 `settings.gradle.kts` 中的 `includeBuild("readium-kit")` 以源码复合构建方式引入 Readium Kotlin Toolkit `3.3.0`。
-自初始导入提交 `deff27a` 以来，共在 5 次提交（`05fc592`、`047a1e5`、`ab5dfc7`、`4d49de7`、`9d2c3ed`）中修改了 **9 个文件**。
+自初始导入提交 `deff27a` 以来，共修改了 **10 个文件**。
 
 > **重要**：修改 `readium-kit/` 中任何文件前必须先核对本文档，修改后必须同步更新本台账，并在真机上同时验证**左右翻页**与**上下滚动**两种模式。
 
@@ -18,6 +18,7 @@
 7. `readium-kit/readium/navigators/web/reflowable/src/main/kotlin/org/readium/navigator/web/reflowable/ReflowableWebRenditionState.kt`
 8. `readium-kit/readium/navigators/web/reflowable/src/main/kotlin/org/readium/navigator/web/reflowable/css/ReadiumCssInjector.kt`
 9. `readium-kit/readium/navigators/web/reflowable/src/main/kotlin/org/readium/navigator/web/reflowable/resource/ReflowableResource.kt`
+10. `readium-kit/readium/navigators/web/internals/src/main/kotlin/org/readium/navigator/web/internals/webview/WebViewScrollController.kt`
 
 ---
 
@@ -64,6 +65,16 @@
 - **文件**：`WebViewServer.kt`（`serveResource()`）。
 - **核心机制**：仅对 `mediaType?.isHtml == true` 写入 `Cache-Control: no-store`，防止更新应用或注入脚本变更后 WebView 命中旧 HTML 缓存。
 - **不可破坏不变量**：只对 HTML 禁缓存，不要对图片/字体加 `no-store`，且保持 `Accept-Ranges: bytes` 分片响应逻辑。
+
+### 模块 E：流式点按与跨章平滑翻页动画
+- **文件**：`WebViewScrollController.kt`、`ReflowableWebRenditionState.kt`。
+- **改动原因**：点按左右边缘翻页与跨章翻页原直接调用同步 `scrollBy` / `scrollToPage`，存在 `0ms` 生硬瞬跳感。
+- **核心机制**：
+  - `WebViewScrollController` 的 `moveLeft`/`moveRight`/`moveTop`/`moveBottom` 改用可随时中断的 `ValueAnimator`（`230ms`、`DecelerateInterpolator(1.6f)`），并维护 `animatedTargetX/Y` 作为 `canMove*` 与连点目标的计算基准。
+  - `ReflowableNavigationDelegate.moveForward/Backward` 跨章时改为 `pagerState.animateScrollToPage(..., tween(260, FastOutSlowInEasing))`。
+- **不可破坏不变量**：
+  1. `scrollBy`、`scrollToMin`、`scrollToMax`、`moveToProgression` 及 `go()`（含 5s 超时）**必须保持同步逻辑不变**，以免破坏模块 B 首屏落位与手指拖拽跟手性。
+  2. 连点翻页必须基于 `currentEffectiveScrollX/Y()` 累加页码，防止动画未结束时连点卡在同一页。
 
 ---
 

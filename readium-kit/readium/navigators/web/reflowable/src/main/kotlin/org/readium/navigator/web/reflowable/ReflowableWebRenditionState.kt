@@ -9,6 +9,8 @@
 package org.readium.navigator.web.reflowable
 
 import android.app.Application
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.MutatePriority
 import androidx.compose.foundation.MutatorMutex
 import androidx.compose.foundation.gestures.Orientation
@@ -539,7 +541,10 @@ internal class ReflowableNavigationDelegate(
                 } else if (pagerState.currentPage < publication.readingOrder.items.size - 1) {
                     // scrollController 为空（当前章节资源尚未就绪）时仍允许跳到下一章，
                     // 避免跳转后翻页被永久禁用。
-                    pagerState.scrollToPage(pagerState.currentPage + 1)
+                    pagerState.animateScrollToPage(
+                        page = pagerState.currentPage + 1,
+                        animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
+                    )
                 }
             }
         }
@@ -555,7 +560,10 @@ internal class ReflowableNavigationDelegate(
                 } else if (pagerState.currentPage > 0) {
                     // scrollController 为空（当前章节资源尚未就绪）时仍允许跳到上一章，
                     // 避免跳转后翻页被永久禁用。
-                    pagerState.scrollToPage(pagerState.currentPage - 1)
+                    pagerState.animateScrollToPage(
+                        page = pagerState.currentPage - 1,
+                        animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
+                    )
                 }
             }
         }

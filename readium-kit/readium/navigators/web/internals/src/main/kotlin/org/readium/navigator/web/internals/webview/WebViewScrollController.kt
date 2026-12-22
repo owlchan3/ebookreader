@@ -6,6 +6,8 @@
 
 package org.readium.navigator.web.internals.webview
 
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
 import android.view.animation.DecelerateInterpolator
 import androidx.compose.foundation.gestures.Orientation
@@ -37,32 +39,58 @@ public class WebViewScrollController(
     public val maxScrollY: Int
         get() = webView.maxScrollY
 
+    private var activeAnimator: ValueAnimator? = null
+    private var animatedTargetX: Int = 0
+    private var animatedTargetY: Int = 0
+
+    private fun currentEffectiveScrollX(): Int =
+        if (activeAnimator?.isRunning == true) animatedTargetX else webView.scrollX
+
+    private fun currentEffectiveScrollY(): Int =
+        if (activeAnimator?.isRunning == true) animatedTargetY else webView.scrollY
+
     public val canMoveLeft: Boolean
-        get() = webView.scrollX > webView.width / 2
+        get() = currentEffectiveScrollX() > webView.width / 2
 
     public val canMoveRight: Boolean
-        get() = webView.maxScrollX - webView.scrollX > webView.width / 2
+        get() = webView.maxScrollX - currentEffectiveScrollX() > webView.width / 2
 
     public val canMoveTop: Boolean
-        get() = webView.scrollY > webView.height / 2
+        get() = currentEffectiveScrollY() > webView.height / 2
 
     public val canMoveBottom: Boolean
-        get() = webView.maxScrollY - webView.scrollY > webView.height / 2
+        get() = webView.maxScrollY - currentEffectiveScrollY() > webView.height / 2
 
     public fun moveLeft() {
-        webView.scrollBy(-webView.width, 0)
+        val pageWidth = webView.width
+        if (pageWidth <= 0) return
+        val snapped = ((currentEffectiveScrollX() + pageWidth / 2) / pageWidth) * pageWidth
+        val targetX = (snapped - pageWidth).coerceIn(0, webView.maxScrollX.coerceAtLeast(0))
+        animateScrollTo(targetX, webView.scrollY, durationMs = 230L)
     }
 
     public fun moveRight() {
-        webView.scrollBy(webView.width, 0)
+        val pageWidth = webView.width
+        if (pageWidth <= 0) return
+        val snapped = ((currentEffectiveScrollX() + pageWidth / 2) / pageWidth) * pageWidth
+        val targetX = (snapped + pageWidth).coerceIn(0, webView.maxScrollX.coerceAtLeast(0))
+        animateScrollTo(targetX, webView.scrollY, durationMs = 230L)
     }
 
     public fun moveTop() {
-        webView.scrollBy(0, -webView.height)
+        val pageHeight = webView.height
+        if (pageHeight <= 0) return
+        val snapped = ((currentEffectiveScrollY() + pageHeight / 2) / pageHeight) * pageHeight
+        val targetY = (snapped - pageHeight).coerceIn(0, webView.maxScrollY.coerceAtLeast(0))
+        animateScrollTo(webView.scrollX, targetY, durationMs = 230L)
     }
 
     public fun moveBottom() {
-        webView.scrollBy(0, webView.height)
+        val pageHeight = webView.height
+        if (pageHeight <= 0) return
+        val snapped = ((currentEffectiveScrollY() + pageHeight / 2) / pageHeight) * pageHeight
+        val targetY = (snapped + pageHeight).coerceIn(0, webView.maxScrollY.coerceAtLeast(0))
+        animateScrollTo(webView.scrollX, targetY, durationMs = 230L)
     }
 
     public fun scrollBy(delta: Offset): Offset {
@@ -200,28 +228,44 @@ public class WebViewScrollController(
             }
         }
 
-        animateScrollTo(targetX, targetY)
+        animateScrollTo(targetX, targetY, durationMs = 400L)
     }
 
-    private fun animateScrollTo(targetX: Int, targetY: Int) {
+    private fun animateScrollTo(targetX: Int, targetY: Int, durationMs: Long = 230L) {
+        activeAnimator?.cancel()
         val startX = webView.scrollX
         val startY = webView.scrollY
         val dx = targetX - startX
         val dy = targetY - startY
-        if (dx == 0 && dy == 0) return
+        if (dx == 0 && dy == 0) {
+            activeAnimator = null
+            return
+        }
 
-        ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = 400L
-            interpolator = DecelerateInterpolator()
-            addUpdateListener { animator ->
-                val f = animator.animatedValue as Float
+        animatedTargetX = targetX
+        animatedTargetY = targetY
+        val animator = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = durationMs
+            interpolator = DecelerateInterpolator(1.6f)
+            addUpdateListener { va ->
+                val f = va.animatedValue as Float
                 webView.scrollTo(
                     startX + (dx * f).fastRoundToInt(),
-                    startY + (dy * f).fastRoundToInt()
+                    startY + (dy * f).fastRoundToInt(),
                 )
             }
-            start()
+            addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: Animator) {
+                    if (activeAnimator === animation) activeAnimator = null
+                }
+
+                override fun onAnimationCancel(animation: Animator) {
+                    if (activeAnimator === animation) activeAnimator = null
+                }
+            })
         }
+        activeAnimator = animator
+        animator.start()
     }
 
     public fun snap(orientation: Orientation) {

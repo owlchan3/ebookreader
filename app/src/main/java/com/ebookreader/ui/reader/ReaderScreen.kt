@@ -480,7 +480,9 @@ fun ReaderScreen(
                                     pdfView
                                 },
                                 update = { pdfView ->
-                                    pdfView.jumpTo(pdfPage, false)
+                                    if (pdfView.currentPage != pdfPage) {
+                                        pdfView.jumpTo(pdfPage, true)
+                                    }
                                     pdfView.setBackgroundColor(pdfBackground)
                                 },
                                 modifier = Modifier.fillMaxSize(),
