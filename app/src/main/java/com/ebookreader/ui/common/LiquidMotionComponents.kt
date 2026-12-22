@@ -190,15 +190,15 @@ private data class DropletSpec(
 )
 
 private val segmentedDroplets = listOf(
-    DropletSpec(delay = 0.02f, duration = 0.44f, yRatio = 0.50f, radiusDp = 4.6f, arcAmpDp = -2.2f),
-    DropletSpec(delay = 0.06f, duration = 0.40f, yRatio = 0.34f, radiusDp = 2.8f, arcAmpDp = -4.2f),
-    DropletSpec(delay = 0.09f, duration = 0.42f, yRatio = 0.68f, radiusDp = 3.1f, arcAmpDp = 3.8f),
-    DropletSpec(delay = 0.14f, duration = 0.44f, yRatio = 0.48f, radiusDp = 4.0f, arcAmpDp = 1.6f),
-    DropletSpec(delay = 0.18f, duration = 0.38f, yRatio = 0.28f, radiusDp = 2.3f, arcAmpDp = -3.4f),
-    DropletSpec(delay = 0.22f, duration = 0.42f, yRatio = 0.72f, radiusDp = 2.5f, arcAmpDp = 2.9f),
-    DropletSpec(delay = 0.25f, duration = 0.42f, yRatio = 0.52f, radiusDp = 3.6f, arcAmpDp = -1.4f),
-    DropletSpec(delay = 0.30f, duration = 0.38f, yRatio = 0.40f, radiusDp = 2.1f, arcAmpDp = 2.4f),
-    DropletSpec(delay = 0.34f, duration = 0.38f, yRatio = 0.62f, radiusDp = 2.7f, arcAmpDp = -2.8f),
+    DropletSpec(delay = 0.02f, duration = 0.50f, yRatio = 0.50f, radiusDp = 4.6f, arcAmpDp = -2.2f),
+    DropletSpec(delay = 0.07f, duration = 0.46f, yRatio = 0.34f, radiusDp = 2.8f, arcAmpDp = -4.2f),
+    DropletSpec(delay = 0.11f, duration = 0.48f, yRatio = 0.68f, radiusDp = 3.1f, arcAmpDp = 3.8f),
+    DropletSpec(delay = 0.16f, duration = 0.52f, yRatio = 0.48f, radiusDp = 4.0f, arcAmpDp = 1.6f),
+    DropletSpec(delay = 0.21f, duration = 0.44f, yRatio = 0.28f, radiusDp = 2.3f, arcAmpDp = -3.4f),
+    DropletSpec(delay = 0.26f, duration = 0.48f, yRatio = 0.72f, radiusDp = 2.5f, arcAmpDp = 2.9f),
+    DropletSpec(delay = 0.30f, duration = 0.48f, yRatio = 0.52f, radiusDp = 3.6f, arcAmpDp = -1.4f),
+    DropletSpec(delay = 0.34f, duration = 0.46f, yRatio = 0.40f, radiusDp = 2.1f, arcAmpDp = 2.4f),
+    DropletSpec(delay = 0.38f, duration = 0.44f, yRatio = 0.62f, radiusDp = 2.7f, arcAmpDp = -2.8f),
 )
 
 /**
@@ -226,7 +226,7 @@ fun LiquidDropletSegmentedPill(
             flowProgress.snapTo(0f)
             flowProgress.animateTo(
                 targetValue = 1f,
-                animationSpec = tween(durationMillis = 520, easing = FastOutSlowInEasing),
+                animationSpec = tween(durationMillis = 820, easing = FastOutSlowInEasing),
             )
         }
     }
@@ -238,12 +238,12 @@ fun LiquidDropletSegmentedPill(
 
     val firstTextColor by animateColorAsState(
         targetValue = if (!isSecondSelected) EBookTheme.colors.textPrimary else EBookTheme.colors.textSecondary,
-        animationSpec = tween(220),
+        animationSpec = tween(320),
         label = "liquid_pill_first_text",
     )
     val secondTextColor by animateColorAsState(
         targetValue = if (isSecondSelected) EBookTheme.colors.textPrimary else EBookTheme.colors.textSecondary,
-        animationSpec = tween(220),
+        animationSpec = tween(320),
         label = "liquid_pill_second_text",
     )
 

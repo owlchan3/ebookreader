@@ -1,6 +1,7 @@
 package com.ebookreader.ui.detail
 
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.tween
 import android.content.Intent
 import android.net.Uri
@@ -261,7 +262,7 @@ fun BookDetailScreen(
                 Spacer(Modifier.height(EBookTheme.spacing.md))
                 Crossfade(
                     targetState = showKeywords,
-                    animationSpec = tween(180),
+                    animationSpec = tween(320),
                     label = "detail_tags_crossfade",
                 ) { showingKeywords ->
                 if (showingKeywords) {
@@ -307,18 +308,23 @@ fun BookDetailScreen(
                     }
                 } else {
                     val tagHaptic = androidx.compose.ui.platform.LocalHapticFeedback.current
-                    // 仅在首次加载时按选中态排序，避免点击切换标签时胶囊立刻跳位打断液面升降动画
-                    var initialSelectedTagIds by remember(bookId) { mutableStateOf<Set<Long>?>(null) }
+                    // 先让液面升降动画（480ms）在原地完整播放，再延时自动将已选标签排到前列 / 未选标签归回原位
+                    var displaySelectedIds by remember(bookId) { mutableStateOf<Set<Long>?>(null) }
                     LaunchedEffect(tags, allTags) {
-                        if (initialSelectedTagIds == null && (tags.isNotEmpty() || allTags.isNotEmpty())) {
-                            initialSelectedTagIds = tags.map { it.id }.toSet()
+                        val currentIds = tags.map { it.id }.toSet()
+                        if (displaySelectedIds == null && (tags.isNotEmpty() || allTags.isNotEmpty())) {
+                            displaySelectedIds = currentIds
+                        } else if (displaySelectedIds != null && displaySelectedIds != currentIds) {
+                            kotlinx.coroutines.delay(500L)
+                            displaySelectedIds = currentIds
                         }
                     }
                     FlowRow(
+                        modifier = Modifier.animateContentSize(animationSpec = tween(260)),
                         horizontalArrangement = Arrangement.spacedBy(EBookTheme.spacing.sm),
                         verticalArrangement = Arrangement.spacedBy(EBookTheme.spacing.sm),
                     ) {
-                        val orderSet = initialSelectedTagIds ?: tags.map { it.id }.toSet()
+                        val orderSet = displaySelectedIds ?: tags.map { it.id }.toSet()
                         val sortedTags = allTags.sortedByDescending { it.id in orderSet }
                         sortedTags.forEach { tag ->
                             key(tag.id) {
@@ -383,7 +389,7 @@ fun BookDetailScreen(
                 Spacer(Modifier.height(EBookTheme.spacing.md))
                 Crossfade(
                     targetState = showRecommend,
-                    animationSpec = tween(180),
+                    animationSpec = tween(320),
                     label = "detail_related_crossfade",
                 ) { showingRec ->
                 if (showingRec) {

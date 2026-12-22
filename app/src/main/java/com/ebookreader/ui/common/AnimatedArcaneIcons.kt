@@ -8,12 +8,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathMeasure
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import com.ebookreader.ui.navigation.Screen
@@ -120,7 +122,16 @@ fun AnimatedArcaneNavIcon(
     val measure = remember { PathMeasure() }
 
     val clamped = progress.coerceIn(0f, 1f)
-    Canvas(modifier = modifier) {
+    // 使用 Offscreen 离屏合成层 + 内部不透明描边，彻底消除半透明线条交叉处亮度叠加发亮的问题
+    val opaqueColor = color.copy(alpha = 1f)
+    val layerAlpha = color.alpha
+
+    Canvas(
+        modifier = modifier.graphicsLayer(
+            compositingStrategy = CompositingStrategy.Offscreen,
+            alpha = layerAlpha,
+        ),
+    ) {
         val scale = size.minDimension / 24f
         val (lengths, totalLength) = measuredData
         if (totalLength <= 0f || clamped <= 0f) return@Canvas
@@ -139,13 +150,13 @@ fun AnimatedArcaneNavIcon(
                     join = stroke.join,
                 )
                 if (remaining >= len) {
-                    drawPath(path = stroke.path, color = color, style = style)
+                    drawPath(path = stroke.path, color = opaqueColor, style = style)
                     remaining -= len
                 } else {
                     measure.setPath(stroke.path, false)
                     partialPath.reset()
                     measure.getSegment(0f, remaining, partialPath, startWithMoveTo = true)
-                    drawPath(path = partialPath, color = color, style = style)
+                    drawPath(path = partialPath, color = opaqueColor, style = style)
                     penTip = measure.getPosition(remaining)
                     remaining = 0f
                 }
@@ -155,12 +166,12 @@ fun AnimatedArcaneNavIcon(
             if (clamped in 0.02f..0.98f && penTip != Offset.Unspecified) {
                 val fadeOut = (1f - ((clamped - 0.8f).coerceAtLeast(0f) / 0.2f)).coerceIn(0f, 1f)
                 drawCircle(
-                    color = color.copy(alpha = 0.28f * fadeOut),
+                    color = opaqueColor.copy(alpha = 0.28f * fadeOut),
                     radius = 2.6f,
                     center = penTip,
                 )
                 drawCircle(
-                    color = color.copy(alpha = 0.9f * fadeOut),
+                    color = opaqueColor.copy(alpha = 0.9f * fadeOut),
                     radius = 1.1f,
                     center = penTip,
                 )
