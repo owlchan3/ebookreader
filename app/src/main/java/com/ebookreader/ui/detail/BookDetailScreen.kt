@@ -1,5 +1,7 @@
 package com.ebookreader.ui.detail
 
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -212,6 +214,7 @@ fun BookDetailScreen(
                         }
                     },
                     topBarClearance = true,
+                    scrollOffsetPx = scrollState.value,
                 )
 
                 // 2. 下方无套娃呼吸感分段区（采用 Art Deco 细丝菱形分割线）
@@ -255,7 +258,12 @@ fun BookDetailScreen(
                         }
                     }
                 Spacer(Modifier.height(EBookTheme.spacing.md))
-                if (showKeywords) {
+                Crossfade(
+                    targetState = showKeywords,
+                    animationSpec = tween(180),
+                    label = "detail_tags_crossfade",
+                ) { showingKeywords ->
+                if (showingKeywords) {
                     when {
                         isGeneratingKeywords -> {
                             Row(
@@ -340,6 +348,7 @@ fun BookDetailScreen(
                         Text("点击 + 新建标签", color = EBookTheme.colors.textTertiary)
                     }
                 }
+                }
 
                 // ── 相关书籍 / 推荐书籍 ──
                 Spacer(Modifier.height(EBookTheme.spacing.lg))
@@ -374,7 +383,12 @@ fun BookDetailScreen(
                     }
                 }
                 Spacer(Modifier.height(EBookTheme.spacing.md))
-                if (showRecommend) {
+                Crossfade(
+                    targetState = showRecommend,
+                    animationSpec = tween(180),
+                    label = "detail_related_crossfade",
+                ) { showingRec ->
+                if (showingRec) {
                     when {
                         isGeneratingRecommendations -> {
                             Row(
@@ -433,19 +447,18 @@ fun BookDetailScreen(
                         }
                     }
                 }
+                }
                 Spacer(Modifier.height(EBookTheme.spacing.xxl))
             }
             }
 
-            // 悬浮沉浸式顶栏：首屏完全透明叠于氛围头图之上，向下滚动后平滑浮现底色与书名
+            // 悬浮沉浸式顶栏：随滚动平滑过渡底色透明度与底部细线
+            val collapseFraction = (scrollState.value / 180f).coerceIn(0f, 1f)
+            val showTopTitle = collapseFraction > 0.55f
             EditorialTopBar(
-                title = if (showCollapsedTitle) currentBook.title else "",
-                containerColor = if (showCollapsedTitle) {
-                    EBookTheme.colors.background.copy(alpha = 0.96f)
-                } else {
-                    Color.Transparent
-                },
-                showBottomRule = showCollapsedTitle,
+                title = if (showTopTitle) currentBook.title else "",
+                containerColor = EBookTheme.colors.background.copy(alpha = 0.96f * collapseFraction),
+                showBottomRule = collapseFraction > 0.85f,
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(ArcaneIcons.ArrowBack, contentDescription = "返回", Modifier.size(21.dp))

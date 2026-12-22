@@ -1,8 +1,16 @@
 package com.ebookreader.ui.detail
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -42,8 +50,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -70,6 +80,7 @@ internal fun BookDetailHeaderSection(
     onReadClick: () -> Unit,
     onDecomposeAction: () -> Unit,
     topBarClearance: Boolean = false,
+    scrollOffsetPx: Int = 0,
 ) {
     val bg = EBookTheme.colors.background
     val swatch = rememberPaperCoverSwatch(book.title)
@@ -81,9 +92,13 @@ internal fun BookDetailHeaderSection(
         (displayPage.toFloat() / book.totalPages.toFloat()).coerceIn(0f, 1f)
     } else 0f
 
-    Box(modifier = Modifier.fillMaxWidth()) {
-        // 氛围渐变头图底衬（全宽无缝融入页面底色）
-        Box(modifier = Modifier.matchParentSize()) {
+    Box(modifier = Modifier.fillMaxWidth().clipToBounds()) {
+        // 氛围渐变头图底衬（随页面上滑 0.4x 视差上移）
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .graphicsLayer { translationY = scrollOffsetPx * 0.4f },
+        ) {
             if (book.coverPath != null) {
                 AsyncImage(
                     model = book.coverPath,
@@ -139,6 +154,16 @@ internal fun BookDetailHeaderSection(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.Top,
             ) {
+                val coverInteraction = remember { MutableInteractionSource() }
+                val coverPressed by coverInteraction.collectIsPressedAsState()
+                val coverScale by animateFloatAsState(
+                    targetValue = if (coverPressed) 0.965f else 1f,
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioMediumBouncy,
+                        stiffness = Spring.StiffnessMedium,
+                    ),
+                    label = "detail_cover_press",
+                )
                 BookCover(
                     title = book.title,
                     author = book.author,
@@ -148,7 +173,15 @@ internal fun BookDetailHeaderSection(
                     modifier = Modifier
                         .width(114.dp)
                         .aspectRatio(0.71f)
-                        .clickable { onEnlargeCover() },
+                        .graphicsLayer {
+                            scaleX = coverScale
+                            scaleY = coverScale
+                        }
+                        .clickable(
+                            interactionSource = coverInteraction,
+                            indication = null,
+                            onClick = onEnlargeCover,
+                        ),
                 )
                 Spacer(Modifier.width(EBookTheme.spacing.lg))
                 Column(modifier = Modifier.weight(1f)) {
@@ -392,10 +425,20 @@ private fun SegmentItem(
     selected: Boolean,
     onClick: () -> Unit,
 ) {
+    val bgColor by animateColorAsState(
+        targetValue = if (selected) EBookTheme.colors.surfacePrimary else Color.Transparent,
+        animationSpec = tween(200),
+        label = "segment_bg",
+    )
+    val textColor by animateColorAsState(
+        targetValue = if (selected) EBookTheme.colors.textPrimary else EBookTheme.colors.textSecondary,
+        animationSpec = tween(180),
+        label = "segment_text",
+    )
     Box(
         modifier = Modifier
             .clip(RoundedCornerShape(EBookTheme.radius.pill))
-            .background(if (selected) EBookTheme.colors.surfacePrimary else Color.Transparent)
+            .background(bgColor)
             .clickable(onClick = onClick)
             .padding(horizontal = 11.dp, vertical = 4.dp),
     ) {
@@ -403,7 +446,7 @@ private fun SegmentItem(
             text = label,
             fontSize = 12.sp,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-            color = if (selected) EBookTheme.colors.textPrimary else EBookTheme.colors.textSecondary,
+            color = textColor,
         )
     }
 }
@@ -414,12 +457,30 @@ internal fun RelatedBookCard(
     onClick: () -> Unit,
     onRemove: () -> Unit,
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val pressScale by animateFloatAsState(
+        targetValue = if (isPressed) 0.965f else 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMedium,
+        ),
+        label = "related_cover_press",
+    )
     Box(modifier = Modifier.width(96.dp)) {
         Column(
             modifier = Modifier
                 .width(96.dp)
+                .graphicsLayer {
+                    scaleX = pressScale
+                    scaleY = pressScale
+                }
                 .clip(RoundedCornerShape(EBookTheme.radius.small))
-                .clickable { onClick() },
+                .clickable(
+                    interactionSource = interactionSource,
+                    indication = LocalIndication.current,
+                    onClick = onClick,
+                ),
         ) {
             BookCover(
                 title = book.title,

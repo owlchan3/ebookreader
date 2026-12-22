@@ -1,7 +1,18 @@
 package com.ebookreader.ui.reader
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -41,6 +52,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -268,7 +280,36 @@ internal fun ReaderTtsFloatingOverlay(
     onPrev: () -> Unit,
     onDrag: (Float, Float) -> Unit,
 ) {
-    if (minimized) {
+    val isPlaying = state is TtsPlaybackState.Playing
+    val pulseTransition = rememberInfiniteTransition(label = "tts_pulse")
+    val pulseAlpha by pulseTransition.animateFloat(
+        initialValue = if (isPlaying) 0.58f else 1f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(900, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "tts_pulse_alpha",
+    )
+    val pulseScale by pulseTransition.animateFloat(
+        initialValue = if (isPlaying) 0.94f else 1f,
+        targetValue = if (isPlaying) 1.07f else 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(900, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "tts_pulse_scale",
+    )
+
+    AnimatedContent(
+        targetState = minimized,
+        transitionSpec = {
+            (fadeIn(tween(180)) + scaleIn(initialScale = 0.92f, animationSpec = tween(200)))
+                .togetherWith(fadeOut(tween(140)) + scaleOut(targetScale = 0.92f, animationSpec = tween(160)))
+        },
+        label = "tts_morph",
+    ) { isMini ->
+    if (isMini) {
         Surface(
             modifier = Modifier
                 .clip(RoundedCornerShape(EBookTheme.radius.pill))
@@ -289,14 +330,20 @@ internal fun ReaderTtsFloatingOverlay(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(
-                    imageVector = if (state is TtsPlaybackState.Playing) ArcaneIcons.PauseBars else ArcaneIcons.PlayOutline,
+                    imageVector = ArcaneIcons.ResonanceWave,
                     contentDescription = "播放/暂停",
-                    modifier = Modifier.size(15.dp),
+                    modifier = Modifier
+                        .size(16.dp)
+                        .graphicsLayer {
+                            alpha = pulseAlpha
+                            scaleX = pulseScale
+                            scaleY = pulseScale
+                        },
                     tint = EBookTheme.colors.accent,
                 )
                 Spacer(Modifier.width(6.dp))
                 Text(
-                    text = "朗读中",
+                    text = if (isPlaying) "朗读中" else "已暂停",
                     style = EBookTheme.typography.caption.copy(fontWeight = FontWeight.SemiBold),
                     color = EBookTheme.colors.textPrimary,
                 )
@@ -417,6 +464,7 @@ internal fun ReaderTtsFloatingOverlay(
                 }
             }
         }
+    }
     }
 }
 

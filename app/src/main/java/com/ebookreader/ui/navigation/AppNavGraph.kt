@@ -1,5 +1,15 @@
 package com.ebookreader.ui.navigation
 
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -33,15 +43,57 @@ fun AppNavGraph(navController: NavHostController, modifier: Modifier = Modifier)
         navController = navController,
         startDestination = Screen.Bookshelf.route,
         modifier = modifier,
+        enterTransition = {
+            slideInHorizontally(tween(240, easing = FastOutSlowInEasing)) { it / 5 } +
+                fadeIn(tween(220))
+        },
+        exitTransition = {
+            slideOutHorizontally(tween(220, easing = FastOutSlowInEasing)) { -it / 10 } +
+                fadeOut(tween(180))
+        },
+        popEnterTransition = {
+            slideInHorizontally(tween(240, easing = FastOutSlowInEasing)) { -it / 10 } +
+                fadeIn(tween(220))
+        },
+        popExitTransition = {
+            slideOutHorizontally(tween(220, easing = FastOutSlowInEasing)) { it / 5 } +
+                fadeOut(tween(180))
+        },
     ) {
-        composable(Screen.Recommend.route) {
+        val rootTabRoutes = setOf(
+            Screen.Recommend.route,
+            Screen.Bookshelf.route,
+            Screen.Tags.route,
+            Screen.Settings.route,
+        )
+        composable(
+            route = Screen.Recommend.route,
+            enterTransition = {
+                if (initialState.destination.route in rootTabRoutes) fadeIn(tween(180))
+                else slideInHorizontally(tween(240, easing = FastOutSlowInEasing)) { -it / 10 } + fadeIn(tween(220))
+            },
+            exitTransition = {
+                if (targetState.destination.route in rootTabRoutes) fadeOut(tween(140))
+                else slideOutHorizontally(tween(220, easing = FastOutSlowInEasing)) { -it / 10 } + fadeOut(tween(180))
+            },
+        ) {
             RecommendScreen(
                 onBookClick = { bookId ->
                     navController.navigate(Screen.BookDetail.createRoute(bookId))
                 },
             )
         }
-        composable(Screen.Bookshelf.route) {
+        composable(
+            route = Screen.Bookshelf.route,
+            enterTransition = {
+                if (initialState.destination.route in rootTabRoutes) fadeIn(tween(180))
+                else slideInHorizontally(tween(240, easing = FastOutSlowInEasing)) { -it / 10 } + fadeIn(tween(220))
+            },
+            exitTransition = {
+                if (targetState.destination.route in rootTabRoutes) fadeOut(tween(140))
+                else slideOutHorizontally(tween(220, easing = FastOutSlowInEasing)) { -it / 10 } + fadeOut(tween(180))
+            },
+        ) {
             BookshelfScreen(
                 onBookClick = { bookId ->
                     navController.navigate(Screen.BookDetail.createRoute(bookId))
@@ -54,6 +106,16 @@ fun AppNavGraph(navController: NavHostController, modifier: Modifier = Modifier)
         composable(
             route = Screen.BookDetail.route,
             arguments = listOf(navArgument("bookId") { type = NavType.LongType }),
+            enterTransition = {
+                fadeIn(tween(240)) +
+                    scaleIn(initialScale = 0.94f, animationSpec = tween(260, easing = FastOutSlowInEasing)) +
+                    slideInVertically(tween(260, easing = FastOutSlowInEasing)) { it / 18 }
+            },
+            popExitTransition = {
+                fadeOut(tween(200)) +
+                    scaleOut(targetScale = 0.95f, animationSpec = tween(220)) +
+                    slideOutVertically(tween(220)) { it / 20 }
+            },
         ) { backStackEntry ->
             val bookId = backStackEntry.arguments?.getLong("bookId") ?: return@composable
             BookDetailScreen(
@@ -71,6 +133,16 @@ fun AppNavGraph(navController: NavHostController, modifier: Modifier = Modifier)
         composable(
             route = Screen.Reader.route,
             arguments = listOf(navArgument("bookId") { type = NavType.LongType }),
+            enterTransition = {
+                fadeIn(tween(260)) +
+                    scaleIn(initialScale = 0.96f, animationSpec = tween(280, easing = FastOutSlowInEasing)) +
+                    slideInHorizontally(tween(280, easing = FastOutSlowInEasing)) { it / 5 }
+            },
+            popExitTransition = {
+                fadeOut(tween(220)) +
+                    scaleOut(targetScale = 0.96f, animationSpec = tween(240)) +
+                    slideOutHorizontally(tween(240)) { it / 6 }
+            },
         ) { backStackEntry ->
             val bookId = backStackEntry.arguments?.getLong("bookId") ?: return@composable
             ReaderScreen(
@@ -115,10 +187,30 @@ fun AppNavGraph(navController: NavHostController, modifier: Modifier = Modifier)
                 onBack = { navController.popBackStack() },
             )
         }
-        composable(Screen.Tags.route) {
+        composable(
+            route = Screen.Tags.route,
+            enterTransition = {
+                if (initialState.destination.route in rootTabRoutes) fadeIn(tween(180))
+                else slideInHorizontally(tween(240, easing = FastOutSlowInEasing)) { -it / 10 } + fadeIn(tween(220))
+            },
+            exitTransition = {
+                if (targetState.destination.route in rootTabRoutes) fadeOut(tween(140))
+                else slideOutHorizontally(tween(220, easing = FastOutSlowInEasing)) { -it / 10 } + fadeOut(tween(180))
+            },
+        ) {
             TagManagementScreen()
         }
-        composable(Screen.Settings.route) {
+        composable(
+            route = Screen.Settings.route,
+            enterTransition = {
+                if (initialState.destination.route in rootTabRoutes) fadeIn(tween(180))
+                else slideInHorizontally(tween(240, easing = FastOutSlowInEasing)) { -it / 10 } + fadeIn(tween(220))
+            },
+            exitTransition = {
+                if (targetState.destination.route in rootTabRoutes) fadeOut(tween(140))
+                else slideOutHorizontally(tween(220, easing = FastOutSlowInEasing)) { -it / 10 } + fadeOut(tween(180))
+            },
+        ) {
             SettingsScreen(
                 onNavigateToAi = { navController.navigate(Screen.SettingsAi.route) },
                 onNavigateToTts = { navController.navigate(Screen.SettingsTts.route) },
