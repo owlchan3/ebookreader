@@ -53,6 +53,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.ebookreader.data.local.entity.DailyReadingSessionEntity
 import com.ebookreader.domain.model.Book
 import com.ebookreader.ui.common.ArcaneIcons
+import com.ebookreader.ui.common.archivalPaperBackground
 import com.ebookreader.ui.common.EditorialTopBar
 import com.ebookreader.ui.theme.EBookTheme
 import java.text.SimpleDateFormat
@@ -77,8 +78,9 @@ fun StatsScreen(
     val readBookIds by viewModel.readBookIds.collectAsState()
 
     Scaffold(
+        modifier = Modifier.archivalPaperBackground(EBookTheme.colors.background),
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        containerColor = EBookTheme.colors.background,
+        containerColor = androidx.compose.ui.graphics.Color.Transparent,
         topBar = {
             EditorialTopBar(
                 title = "书籍统计",

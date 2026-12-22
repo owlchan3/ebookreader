@@ -346,7 +346,7 @@ internal fun ReaderTtsFloatingOverlay(
                         is ActiveTts -> {
                             Column(Modifier.weight(1f)) {
                                 Text(
-                                    "✦ 第 ${state.sentenceIndex + 1} / ${state.totalSentences} 句",
+                                    "第 ${state.sentenceIndex + 1} / ${state.totalSentences} 句",
                                     style = EBookTheme.typography.numericCaption,
                                     color = EBookTheme.colors.accent,
                                 )
@@ -441,7 +441,7 @@ internal fun ReaderTocDrawerContent(
                     )
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        "✦ CONTENTS",
+                        "CONTENTS",
                         fontSize = 9.sp,
                         fontWeight = FontWeight.Medium,
                         letterSpacing = 1.6.sp,

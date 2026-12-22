@@ -53,6 +53,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.ebookreader.ui.common.ArcaneIcons
 import com.ebookreader.ui.common.BookCover
 import com.ebookreader.ui.common.EditorialTopBar
+import com.ebookreader.ui.common.archivalPaperBackground
 import com.ebookreader.ui.theme.EBookTheme
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -66,8 +67,9 @@ fun RecommendScreen(
     val context = LocalContext.current
 
     Scaffold(
+        modifier = Modifier.archivalPaperBackground(EBookTheme.colors.background),
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        containerColor = EBookTheme.colors.background,
+        containerColor = androidx.compose.ui.graphics.Color.Transparent,
         topBar = {
             EditorialTopBar(
                 title = "推荐",

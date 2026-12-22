@@ -56,6 +56,7 @@ import com.ebookreader.domain.model.TokenType
 import com.ebookreader.ui.bookshelf.TagTokenChip
 import com.ebookreader.ui.common.AppConfirmDialog
 import com.ebookreader.ui.common.ArcaneIcons
+import com.ebookreader.ui.common.archivalPaperBackground
 import com.ebookreader.ui.common.EditorialTopBar
 import com.ebookreader.ui.theme.EBookTheme
 
@@ -69,8 +70,9 @@ fun TagManagementScreen(viewModel: TagManagementViewModel = viewModel()) {
     var showDeleteShelfDialog by remember { mutableStateOf<TagGroup?>(null) }
 
     Scaffold(
+        modifier = Modifier.archivalPaperBackground(EBookTheme.colors.background),
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        containerColor = EBookTheme.colors.background,
+        containerColor = androidx.compose.ui.graphics.Color.Transparent,
         topBar = {
             EditorialTopBar(
                 title = "书架管理",

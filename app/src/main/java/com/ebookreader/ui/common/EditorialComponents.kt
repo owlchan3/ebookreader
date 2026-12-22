@@ -29,6 +29,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -72,7 +73,7 @@ fun EditorialTopBar(
             }
             Row(
                 modifier = Modifier.weight(1f),
-                verticalAlignment = Alignment.Bottom,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
                     text = title,
@@ -85,16 +86,22 @@ fun EditorialTopBar(
                     overflow = TextOverflow.Ellipsis,
                 )
                 if (!archiveCode.isNullOrBlank()) {
-                    Spacer(Modifier.width(8.dp))
+                    Box(
+                        modifier = Modifier
+                            .padding(horizontal = 9.dp)
+                            .width(0.8.dp)
+                            .height(14.dp)
+                            .background(EBookTheme.colors.accent.copy(alpha = 0.45f)),
+                    )
                     Text(
-                        text = "✦ $archiveCode",
-                        fontFamily = EBookTheme.typography.uiFontFamily,
-                        fontSize = 9.sp,
-                        fontWeight = FontWeight.Medium,
-                        letterSpacing = 1.8.sp,
-                        color = EBookTheme.colors.accent.copy(alpha = 0.78f),
+                        text = archiveCode.lowercase().replaceFirstChar { it.uppercase() },
+                        fontFamily = FontFamily.Cursive,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Normal,
+                        letterSpacing = 0.5.sp,
+                        color = EBookTheme.colors.accent.copy(alpha = 0.82f),
                         maxLines = 1,
-                        modifier = Modifier.padding(bottom = 2.dp),
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }

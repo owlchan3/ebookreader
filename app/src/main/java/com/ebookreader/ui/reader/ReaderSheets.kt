@@ -861,17 +861,20 @@ internal fun ReaderTypographySettingsSheet(
             ArcaneDivider()
             Spacer(Modifier.height(EBookTheme.spacing.sm))
 
-            // 三套纸张主题圆章
+            // 四套纸张主题圆章（直接叠加细纸纹理）
             Text("纸张底色", fontWeight = FontWeight.Medium, fontSize = 14.sp)
             Spacer(Modifier.height(8.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                PaperThemeMedallion("默认", Color(0xFFFFFFFF), Color(0xFF121212), selected = themeKey == "default") {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                PaperThemeMedallion("宣纸", Color(0xFFFAF6EE), Color(0xFF241D17), selected = themeKey == "default") {
                     onApplyTheme("default")
                 }
-                PaperThemeMedallion("棕褐", Color(0xFFF0E2C4), Color(0xFF3A2D1F), selected = themeKey == "sepia") {
+                PaperThemeMedallion("棕褐", Color(0xFFEFE3CC), Color(0xFF33261A), selected = themeKey == "sepia") {
                     onApplyTheme("sepia")
                 }
-                PaperThemeMedallion("暗黑", Color(0xFF000000), Color(0xFFFFEFD5), selected = themeKey == "dark") {
+                PaperThemeMedallion("松烟青", Color(0xFFE4ECE6), Color(0xFF1F2E24), selected = themeKey == "sage") {
+                    onApplyTheme("sage")
+                }
+                PaperThemeMedallion("暗夜", Color(0xFF181614), Color(0xFFE3D9C6), selected = themeKey == "dark") {
                     onApplyTheme("dark")
                 }
             }

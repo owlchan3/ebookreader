@@ -55,6 +55,7 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.ebookreader.di.Injector
 import com.ebookreader.ui.common.AppConfirmDialog
+import com.ebookreader.ui.common.readerPaperTextureOverlay
 import com.ebookreader.ui.theme.EBookTheme
 import java.io.File
 import kotlin.math.roundToInt
@@ -313,6 +314,13 @@ fun ReaderScreen(
                             },
                         )
 
+                        // 无交互细纸纹与页边暗角叠加层（直接开启，不挂载 pointerInput）
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .readerPaperTextureOverlay(themeKey),
+                        )
+
                         customSelectionRect?.let { rect ->
                             CustomSelectionOverlay(
                                 rect = rect,
@@ -409,65 +417,80 @@ fun ReaderScreen(
                     val selectionActionMode = remember(controller) {
                         controller?.let { TextSelectionActionModeCallback(context, it, scope) }
                     }
-                    FixedWebRendition(
-                        modifier = Modifier.fillMaxSize(),
-                        state = state.fixedState,
-                        inputListener = defaultInputListener(
-                            controller = state.fixedState.controller,
-                            tapEdges = setOf(Orientation.Horizontal),
-                            minimumHorizontalEdgeSize = 120.dp,
-                            horizontalEdgeThresholdPercent = null,
-                            fallbackListener = centerTapListener,
-                        ),
-                        textSelectionActionModeCallback = selectionActionMode,
-                    )
+                    Box(Modifier.fillMaxSize()) {
+                        FixedWebRendition(
+                            modifier = Modifier.fillMaxSize(),
+                            state = state.fixedState,
+                            inputListener = defaultInputListener(
+                                controller = state.fixedState.controller,
+                                tapEdges = setOf(Orientation.Horizontal),
+                                minimumHorizontalEdgeSize = 120.dp,
+                                horizontalEdgeThresholdPercent = null,
+                                fallbackListener = centerTapListener,
+                            ),
+                            textSelectionActionModeCallback = selectionActionMode,
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .readerPaperTextureOverlay(themeKey),
+                        )
+                    }
                 }
                 is ReaderUiState.PdfReady -> {
                     val pdfPage by viewModel.pdfPage.collectAsState()
                     val pdfBackground = when (themeKey) {
-                        "sepia" -> android.graphics.Color.parseColor("#faf4e8")
-                        "dark" -> android.graphics.Color.parseColor("#000000")
-                        else -> android.graphics.Color.WHITE
+                        "sepia" -> android.graphics.Color.parseColor("#EFE3CC")
+                        "sage" -> android.graphics.Color.parseColor("#E4ECE6")
+                        "dark" -> android.graphics.Color.parseColor("#181614")
+                        else -> android.graphics.Color.parseColor("#FAF6EE")
                     }
                     key(scrollMode) {
-                        AndroidView(
-                            factory = { ctx ->
-                                val initialPage = book?.currentPage ?: 0
-                                val pdfView = com.github.barteksc.pdfviewer.PDFView(ctx, null)
-                                pdfView.setBackgroundColor(pdfBackground)
-                                pdfView.fromFile(File(state.filePath))
-                                    .defaultPage(initialPage)
-                                    .onLoad { _ -> pdfView.jumpTo(initialPage, false) }
-                                    .onPageChange { page, count ->
-                                        viewModel.onPdfPageChanged(page, count)
-                                    }
-                                    .onTap { e ->
-                                        if (drawerState.isOpen) {
-                                            scope.launch { drawerState.close() }
-                                        } else {
-                                            val density = pdfView.resources.displayMetrics.density
-                                            val xDp = e.x / density
-                                            when {
-                                                xDp < 120f -> viewModel.goToPdfPage(pdfPage - 1)
-                                                xDp > pdfView.width / density - 120f -> viewModel.goToPdfPage(pdfPage + 1)
-                                                else -> isUiVisible = !isUiVisible
-                                            }
+                        Box(Modifier.fillMaxSize()) {
+                            AndroidView(
+                                factory = { ctx ->
+                                    val initialPage = book?.currentPage ?: 0
+                                    val pdfView = com.github.barteksc.pdfviewer.PDFView(ctx, null)
+                                    pdfView.setBackgroundColor(pdfBackground)
+                                    pdfView.fromFile(File(state.filePath))
+                                        .defaultPage(initialPage)
+                                        .onLoad { _ -> pdfView.jumpTo(initialPage, false) }
+                                        .onPageChange { page, count ->
+                                            viewModel.onPdfPageChanged(page, count)
                                         }
-                                        true
-                                    }
-                                    .pageFitPolicy(com.github.barteksc.pdfviewer.util.FitPolicy.BOTH)
-                                    .swipeHorizontal(!scrollMode)
-                                    .enableSwipe(true)
-                                    .spacing(0)
-                                    .load()
-                                pdfView
-                            },
-                            update = { pdfView ->
-                                pdfView.jumpTo(pdfPage, false)
-                                pdfView.setBackgroundColor(pdfBackground)
-                            },
-                            modifier = Modifier.fillMaxSize(),
-                        )
+                                        .onTap { e ->
+                                            if (drawerState.isOpen) {
+                                                scope.launch { drawerState.close() }
+                                            } else {
+                                                val density = pdfView.resources.displayMetrics.density
+                                                val xDp = e.x / density
+                                                when {
+                                                    xDp < 120f -> viewModel.goToPdfPage(pdfPage - 1)
+                                                    xDp > pdfView.width / density - 120f -> viewModel.goToPdfPage(pdfPage + 1)
+                                                    else -> isUiVisible = !isUiVisible
+                                                }
+                                            }
+                                            true
+                                        }
+                                        .pageFitPolicy(com.github.barteksc.pdfviewer.util.FitPolicy.BOTH)
+                                        .swipeHorizontal(!scrollMode)
+                                        .enableSwipe(true)
+                                        .spacing(0)
+                                        .load()
+                                    pdfView
+                                },
+                                update = { pdfView ->
+                                    pdfView.jumpTo(pdfPage, false)
+                                    pdfView.setBackgroundColor(pdfBackground)
+                                },
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .readerPaperTextureOverlay(themeKey),
+                            )
+                        }
                     }
                 }
             }

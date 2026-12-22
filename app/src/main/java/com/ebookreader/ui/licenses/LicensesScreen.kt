@@ -22,6 +22,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ebookreader.ui.common.ArcaneIcons
+import com.ebookreader.ui.common.archivalPaperBackground
 import com.ebookreader.ui.common.EditorialTopBar
 import com.ebookreader.ui.theme.EBookTheme
 
@@ -112,8 +113,9 @@ private val licensePlainText = licenseListing + "\n\n" + licenseAppendix
 @Composable
 fun LicensesScreen(onBack: () -> Unit) {
     Scaffold(
+        modifier = Modifier.archivalPaperBackground(EBookTheme.colors.background),
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        containerColor = EBookTheme.colors.background,
+        containerColor = androidx.compose.ui.graphics.Color.Transparent,
         topBar = {
             EditorialTopBar(
                 title = "开源许可",

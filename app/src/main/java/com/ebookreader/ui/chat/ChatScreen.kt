@@ -79,6 +79,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.ebookreader.domain.model.Book
 import com.ebookreader.ui.common.AppBottomSheet
 import com.ebookreader.ui.common.ArcaneIcons
+import com.ebookreader.ui.common.archivalPaperBackground
 import com.ebookreader.ui.common.EditorialTopBar
 import com.ebookreader.ui.theme.EBookTheme
 import java.text.SimpleDateFormat
@@ -149,8 +150,9 @@ fun ChatScreen(
     }
 
     Scaffold(
+        modifier = Modifier.archivalPaperBackground(EBookTheme.colors.background),
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        containerColor = EBookTheme.colors.background,
+        containerColor = androidx.compose.ui.graphics.Color.Transparent,
         topBar = {
             EditorialTopBar(
                 title = book?.title ?: "AI 对话",
@@ -356,7 +358,7 @@ fun ChatScreen(
                                     Box(Modifier.fillParentMaxSize(), contentAlignment = Alignment.Center) {
                                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                             Text(
-                                                "进行ai拆书以获得更好的对话效果",
+                                                "进行 AI 分析以获得更好的对话效果",
                                                 fontSize = 13.sp,
                                                 color = EBookTheme.colors.textTertiary,
                                             )
@@ -718,7 +720,7 @@ fun ChatScreen(
                                     if (b.id in decomposedBookIds) {
                                         Spacer(Modifier.width(6.dp))
                                         Text(
-                                            "已拆书",
+                                            "已分析",
                                             fontSize = 10.sp,
                                             color = EBookTheme.colors.accent,
                                             fontWeight = FontWeight.Bold,

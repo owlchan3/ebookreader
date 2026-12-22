@@ -253,12 +253,6 @@ private fun PaperGeneratedCoverContent(
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(
-                        text = "✦",
-                        fontSize = if (isLarge) 9.sp else 7.sp,
-                        color = swatch.inkSecondary.copy(alpha = 0.65f),
-                    )
-                    Spacer(Modifier.height(if (isLarge) 8.dp else 4.dp))
-                    Text(
                         text = displayTitle,
                         fontFamily = EBookTheme.typography.bookTitleFamily,
                         fontSize = titleSize,

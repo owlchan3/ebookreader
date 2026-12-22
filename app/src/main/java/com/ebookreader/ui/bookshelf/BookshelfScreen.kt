@@ -111,6 +111,7 @@ import com.ebookreader.ui.common.ArcaneIcons
 import com.ebookreader.ui.common.BookCover
 import com.ebookreader.ui.common.EditorialTopBar
 import com.ebookreader.ui.common.VerticalScrollbar
+import com.ebookreader.ui.common.archivalPaperBackground
 import com.ebookreader.ui.common.computeCoverProgressFraction
 import com.ebookreader.ui.common.computeScrollFraction
 import com.ebookreader.ui.common.fractionToScrollPosition
@@ -215,8 +216,9 @@ fun BookshelfScreen(
     }
 
     Scaffold(
+        modifier = Modifier.archivalPaperBackground(EBookTheme.colors.background),
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        containerColor = EBookTheme.colors.background,
+        containerColor = Color.Transparent,
         topBar = {
             when {
                 isSelectionMode -> {
@@ -250,10 +252,8 @@ fun BookshelfScreen(
                     Column(
                         Modifier
                             .fillMaxWidth()
-                            .background(EBookTheme.colors.background)
-                            .padding(top = EBookTheme.spacing.sm),
+                            .padding(top = 6.dp, bottom = 2.dp),
                     ) {
-                        // Token-based editor (TAG mode) or text input (TEXT mode)
                         TokenEditor(
                             tokens = tokens,
                             cursorPos = cursorPos,
@@ -263,66 +263,17 @@ fun BookshelfScreen(
                             query = searchQuery,
                             onQueryChange = { viewModel.setSearchQuery(it) },
                             isTagMode = searchMode == SearchMode.TAG,
-                            modifier = Modifier.padding(horizontal = EBookTheme.spacing.md),
+                            onToggleSearchMode = { viewModel.toggleSearchMode() },
+                            modifier = Modifier.padding(horizontal = EBookTheme.spacing.lg),
                         )
-                        // Search mode toggle row with delete/clear buttons
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = EBookTheme.spacing.lg, vertical = EBookTheme.spacing.xs),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(EBookTheme.spacing.sm),
-                        ) {
-                            FilterChip(
-                                selected = searchMode == SearchMode.TEXT,
-                                onClick = { viewModel.toggleSearchMode() },
-                                label = { Text("文本", fontSize = 11.sp) },
-                                shape = RoundedCornerShape(EBookTheme.radius.pill),
-                                border = null,
-                                colors = FilterChipDefaults.filterChipColors(
-                                    containerColor = EBookTheme.colors.surfaceElevated,
-                                    labelColor = EBookTheme.colors.textSecondary,
-                                    selectedContainerColor = EBookTheme.colors.accentContainer,
-                                    selectedLabelColor = EBookTheme.colors.onAccentContainer,
-                                ),
-                                modifier = Modifier.height(28.dp),
-                            )
-                            FilterChip(
-                                selected = searchMode == SearchMode.TAG,
-                                onClick = { viewModel.toggleSearchMode() },
-                                label = { Text("标签", fontSize = 11.sp) },
-                                shape = RoundedCornerShape(EBookTheme.radius.pill),
-                                border = null,
-                                colors = FilterChipDefaults.filterChipColors(
-                                    containerColor = EBookTheme.colors.surfaceElevated,
-                                    labelColor = EBookTheme.colors.textSecondary,
-                                    selectedContainerColor = EBookTheme.colors.accentContainer,
-                                    selectedLabelColor = EBookTheme.colors.onAccentContainer,
-                                ),
-                                modifier = Modifier.height(28.dp),
-                            )
-                            Spacer(Modifier.weight(1f))
-                            if (searchMode == SearchMode.TAG) {
-                                TextButton(onClick = { viewModel.deleteAtCursor() }) {
-                                    Icon(Icons.AutoMirrored.Filled.Backspace, null, Modifier.size(16.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("删除", fontSize = 12.sp)
-                                }
-                                TextButton(onClick = { viewModel.clearTokens() }) {
-                                    Icon(ArcaneIcons.TrashCanister, null, Modifier.size(15.dp),
-                                        tint = MaterialTheme.colorScheme.error)
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("清空", fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
-                                }
-                            }
-                        }
-                        // TAG mode: operator buttons + tag chips
-                        if (searchMode == SearchMode.TAG && allTags.isNotEmpty()) {
-                            // Operator buttons: AND, OR, (, )
+                        // TAG 模式：运算符与快捷操作（退格 / 清空 / 保存）合为紧凑单行
+                        if (searchMode == SearchMode.TAG) {
                             Row(
                                 Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = EBookTheme.spacing.lg, vertical = 2.dp),
+                                    .horizontalScroll(rememberScrollState())
+                                    .padding(horizontal = EBookTheme.spacing.lg, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
                                 SuggestionChip(
@@ -350,7 +301,32 @@ fun BookshelfScreen(
                                     label = { Text(")", fontSize = 12.sp, fontWeight = FontWeight.Bold) },
                                     modifier = Modifier.height(28.dp),
                                 )
-                                Spacer(Modifier.weight(1f))
+                                Box(
+                                    Modifier
+                                        .padding(horizontal = 2.dp)
+                                        .width(0.8.dp)
+                                        .height(16.dp)
+                                        .background(EBookTheme.colors.divider),
+                                )
+                                TextButton(
+                                    onClick = { viewModel.deleteAtCursor() },
+                                    modifier = Modifier.height(28.dp),
+                                    contentPadding = PaddingValues(horizontal = 6.dp),
+                                ) {
+                                    Icon(Icons.AutoMirrored.Filled.Backspace, null, Modifier.size(14.dp))
+                                    Spacer(Modifier.width(3.dp))
+                                    Text("退格", fontSize = 11.sp)
+                                }
+                                TextButton(
+                                    onClick = { viewModel.clearTokens() },
+                                    modifier = Modifier.height(28.dp),
+                                    contentPadding = PaddingValues(horizontal = 6.dp),
+                                ) {
+                                    Icon(ArcaneIcons.TrashCanister, null, Modifier.size(14.dp),
+                                        tint = EBookTheme.colors.danger)
+                                    Spacer(Modifier.width(3.dp))
+                                    Text("清空", fontSize = 11.sp, color = EBookTheme.colors.danger)
+                                }
                                 TextButton(
                                     onClick = {
                                         showSaveGroupDialog = true
@@ -360,52 +336,55 @@ fun BookshelfScreen(
                                     modifier = Modifier.height(28.dp),
                                     contentPadding = PaddingValues(horizontal = 6.dp),
                                 ) {
-                                    Icon(ArcaneIcons.BookmarkCatalogue, null, Modifier.size(15.dp))
-                                    Spacer(Modifier.width(2.dp))
+                                    Icon(ArcaneIcons.BookmarkCatalogue, null, Modifier.size(14.dp))
+                                    Spacer(Modifier.width(3.dp))
                                     Text("保存", fontSize = 11.sp)
                                 }
                             }
                             // Tag chips to insert
-                            Column(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = EBookTheme.spacing.lg, vertical = EBookTheme.spacing.xs)
-                                    .height(80.dp)
-                                    .verticalScroll(rememberScrollState())
-                            ) {
-                                FlowRow(
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                            if (allTags.isNotEmpty()) {
+                                Column(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = EBookTheme.spacing.lg, vertical = EBookTheme.spacing.xs)
+                                        .height(80.dp)
+                                        .verticalScroll(rememberScrollState()),
                                 ) {
-                                    allTags.forEach { tag ->
-                                        val isSelected = tag.id in selectedTagIds
-                                        key(tag.id) {
-                                            FilterChip(
-                                                selected = isSelected,
-                                                onClick = { viewModel.insertTagName(tag.name) },
-                                                label = { Text(tag.name, fontSize = 12.sp) },
-                                                shape = RoundedCornerShape(EBookTheme.radius.pill),
-                                                border = null,
-                                                colors = if (tag.isReadTag || tag.isPinTag) {
-                                                    FilterChipDefaults.filterChipColors(
-                                                        containerColor = readTagColors.container,
-                                                        labelColor = readTagColors.label,
-                                                        selectedContainerColor = readTagColors.selectedContainer,
-                                                        selectedLabelColor = readTagColors.selectedLabel,
-                                                    )
-                                                } else FilterChipDefaults.filterChipColors(
-                                                    containerColor = EBookTheme.colors.surfaceElevated,
-                                                    labelColor = EBookTheme.colors.textSecondary,
-                                                    selectedContainerColor = EBookTheme.colors.accentContainer,
-                                                    selectedLabelColor = EBookTheme.colors.onAccentContainer,
-                                                ),
-                                                modifier = Modifier.height(30.dp),
-                                            )
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        allTags.forEach { tag ->
+                                            val isSelected = tag.id in selectedTagIds
+                                            key(tag.id) {
+                                                FilterChip(
+                                                    selected = isSelected,
+                                                    onClick = { viewModel.insertTagName(tag.name) },
+                                                    label = { Text(tag.name, fontSize = 12.sp) },
+                                                    shape = RoundedCornerShape(EBookTheme.radius.pill),
+                                                    border = null,
+                                                    colors = if (tag.isReadTag || tag.isPinTag) {
+                                                        FilterChipDefaults.filterChipColors(
+                                                            containerColor = readTagColors.container,
+                                                            labelColor = readTagColors.label,
+                                                            selectedContainerColor = readTagColors.selectedContainer,
+                                                            selectedLabelColor = readTagColors.selectedLabel,
+                                                        )
+                                                    } else FilterChipDefaults.filterChipColors(
+                                                        containerColor = EBookTheme.colors.surfaceElevated,
+                                                        labelColor = EBookTheme.colors.textSecondary,
+                                                        selectedContainerColor = EBookTheme.colors.accentContainer,
+                                                        selectedLabelColor = EBookTheme.colors.onAccentContainer,
+                                                    ),
+                                                    modifier = Modifier.height(30.dp),
+                                                )
+                                            }
                                         }
                                     }
                                 }
                             }
                         }
+                        Spacer(Modifier.height(4.dp))
                         ArcaneDivider(Modifier.padding(horizontal = EBookTheme.spacing.lg))
                     }
                 }
@@ -504,6 +483,41 @@ fun BookshelfScreen(
                 Spacer(Modifier.height(EBookTheme.spacing.xs))
             }
 
+
+            // 轻量化馆藏计数细栏（衔接顶栏与书封网格）
+            if (books.isNotEmpty() && !isSelectionMode && !showSearch) {
+                val sortLabel = when (sortMode) {
+                    SortMode.RECENT -> "最近阅读"
+                    SortMode.TITLE -> "按书名"
+                    SortMode.AUTHOR -> "按作者"
+                    SortMode.DATE_ADDED -> "按添加时间"
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = EBookTheme.spacing.lg, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "共 ${books.size} 册",
+                        style = EBookTheme.typography.numericCaption,
+                        color = EBookTheme.colors.textSecondary,
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(0.5.dp)
+                            .background(EBookTheme.colors.divider),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = sortLabel,
+                        style = EBookTheme.typography.caption,
+                        color = EBookTheme.colors.textTertiary,
+                    )
+                }
+            }
 
             // Book grid
             if (books.isEmpty() && !isImporting) {

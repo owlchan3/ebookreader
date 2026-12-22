@@ -24,11 +24,13 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ebookreader.ui.common.ArcaneIcons
 import com.ebookreader.ui.common.EditorialTopBar
+import com.ebookreader.ui.common.archivalPaperBackground
 import com.ebookreader.ui.theme.EBookTheme
 
 data class HelpItem(val title: String, val description: String)
@@ -53,7 +55,7 @@ val helpSections = listOf(
     HelpSection("语音朗读", listOf(
         HelpItem("开始朗读", "在阅读器底部点击「听书」，朗读当前章节（按设置选择的合成方案）。"),
         HelpItem("播放控制", "朗读中可暂停/继续，并切换上一句/下一句。"),
-        HelpItem("配置", "在「设置 → 语音朗读」中选择合成方案（系统引擎 / OpenAI 兼容）与语速。"),
+        HelpItem("配置", "在「设置 → 拓展功能 → 语音朗读」中选择合成方案（系统引擎 / OpenAI 兼容）与语速。"),
     )),
     HelpSection("AI 智能助手", listOf(
         HelpItem("对话问答", "对当前书籍提问，基于正文内容回答。"),
@@ -61,26 +63,26 @@ val helpSections = listOf(
         HelpItem("章节过滤", "可选择特定章节，只基于这些章节回答。"),
         HelpItem("导出对话", "可将当前对话导出为文本。"),
         HelpItem("智能简介", "自动生成书籍简介。"),
-        HelpItem("配置", "在「设置 → AI 智能助手」中启用并填写 API Key、API 地址与模型。"),
+        HelpItem("配置", "在「设置 → 拓展功能 → AI 智能助手」中启用并填写 API Key、API 地址与模型。"),
     )),
-    HelpSection("AI 拆书", listOf(
-        HelpItem("逐章总结", "逐章生成摘要并合并为全书总结，适合快速了解一本书；拆书结果会作为 AI 对话的优先参考。"),
+    HelpSection("AI 分析", listOf(
+        HelpItem("逐章总结", "逐章生成摘要并合并为全书总结，适合快速了解一本书；分析结果会作为 AI 对话的优先参考。"),
     )),
     HelpSection("智能推荐", listOf(
         HelpItem("个性化推荐", "根据你的阅读喜好推荐书籍（本地书库 + 联网书源）。"),
-        HelpItem("偏好题材", "在「设置 → 智能推荐 → 偏好题材」中添加题材关键词，提高推荐相关度。"),
-        HelpItem("开关", "在「设置 → 智能推荐」启用后，底部出现「推荐」标签、书籍详情出现「推荐书籍」；关闭后两者都隐藏。"),
+        HelpItem("偏好题材", "在「设置 → 拓展功能 → 智能推荐 → 偏好题材」中添加题材关键词，提高推荐相关度。"),
+        HelpItem("开关", "在「设置 → 拓展功能 → 智能推荐」启用后，底部出现「推荐」标签、书籍详情出现「推荐书籍」；关闭后两者都隐藏。"),
     )),
     HelpSection("标签管理", listOf(
-        HelpItem("管理标签", "在「设置 → 标签管理」新建、编辑、删除标签；支持「已阅」「置顶」等系统标签。"),
+        HelpItem("管理标签", "在「设置 → 阅读与书库 → 标签管理」新建、编辑、删除标签；支持「已阅」「置顶」等系统标签。"),
     )),
     HelpSection("章节识别", listOf(
-        HelpItem("识别规则", "在「设置 → 章节识别」添加和管理章节识别规则，用于识别部分书籍的目录结构。"),
+        HelpItem("识别规则", "在「设置 → 阅读与书库 → 章节识别规则」添加和管理章节识别规则，用于识别部分书籍的目录结构。"),
     )),
     HelpSection("数据与统计", listOf(
         HelpItem("书籍统计", "查看阅读时长、进度等统计信息。"),
-        HelpItem("存储与索引", "在「设置 → 数据管理」查看存储占用、删除某本书的索引、清空全部索引。"),
-        HelpItem("备份与恢复", "在「设置 → 数据管理」备份与恢复应用数据。"),
+        HelpItem("存储与检索索引", "在「设置 → 数据与归档 → 存储与检索索引」查看存储占用、清理重复文件或管理检索索引。"),
+        HelpItem("备份与恢复", "在「设置 → 数据与归档」导出或导入应用备份。"),
     )),
     HelpSection("开源许可", listOf(
         HelpItem("查看许可", "在「设置 → 开源许可」查看 EBookReader 使用的开源组件与数据资源及其许可协议。"),
@@ -91,8 +93,9 @@ val helpSections = listOf(
 @Composable
 fun HelpScreen(onBack: () -> Unit) {
     Scaffold(
+        modifier = Modifier.archivalPaperBackground(EBookTheme.colors.background),
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        containerColor = EBookTheme.colors.background,
+        containerColor = Color.Transparent,
         topBar = {
             EditorialTopBar(
                 title = "使用帮助",

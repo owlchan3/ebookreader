@@ -78,6 +78,7 @@ import com.ebookreader.domain.model.BookDecomposition
 import com.ebookreader.domain.model.DecomposedChapter
 import com.ebookreader.domain.model.OutlineNode
 import com.ebookreader.ui.common.ArcaneIcons
+import com.ebookreader.ui.common.archivalPaperBackground
 import com.ebookreader.ui.common.EditorialTopBar
 import com.ebookreader.ui.common.VerticalScrollbar
 import com.ebookreader.ui.common.computeScrollFraction
@@ -100,11 +101,12 @@ fun DecomposeScreen(
     }
 
     Scaffold(
+        modifier = Modifier.archivalPaperBackground(com.ebookreader.ui.theme.EBookTheme.colors.background),
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        containerColor = com.ebookreader.ui.theme.EBookTheme.colors.background,
+        containerColor = Color.Transparent,
         topBar = {
             EditorialTopBar(
-                title = "AI 拆书",
+                title = "AI 分析",
                 archiveCode = "ANALYSIS",
                 navigationIcon = {
                     IconButton(onClick = onBack) {
@@ -164,7 +166,7 @@ fun DecomposeScreen(
                 }
                 is DecomposeState.Error -> {
                     Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("拆书失败：${s.message}", color = MaterialTheme.colorScheme.error)
+                        Text("分析失败：${s.message}", color = MaterialTheme.colorScheme.error)
                         Spacer(Modifier.height(8.dp))
                         TextButton(onClick = { viewModel.start(bookId, bookType) }) { Text("重试") }
                     }
@@ -176,9 +178,9 @@ fun DecomposeScreen(
     if (showDeleteDialog) {
         val isDone = state is DecomposeState.Done
         com.ebookreader.ui.common.AppConfirmDialog(
-            title = if (isDone) "删除拆书内容" else "删除拆书进度",
-            message = if (isDone) "确定删除这本书的拆书结果吗？删除后再次点击「AI 拆书」将重新开始。"
-                else "确定删除当前的拆书进度并重新开始吗？",
+            title = if (isDone) "删除分析结果" else "删除分析进度",
+            message = if (isDone) "确定删除这本书的 AI 分析结果吗？删除后再次点击「AI 分析」将重新开始。"
+                else "确定删除当前的分析进度并重新开始吗？",
             confirmText = "删除",
             isDanger = true,
             onConfirm = {
@@ -294,7 +296,7 @@ private fun DecomposeResult(decomposition: BookDecomposition, typeLabel: String)
 
     if (showToc) {
         com.ebookreader.ui.common.AppBottomSheet(
-            title = "拆书目录",
+            title = "分析目录",
             archiveCode = "INDEX",
             lockGestures = true,
             onDismissRequest = { showToc = false },

@@ -14,26 +14,20 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.InputChip
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -41,6 +35,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -51,8 +46,10 @@ import com.ebookreader.ui.common.ArcaneIcons
 import com.ebookreader.ui.theme.EBookTheme
 import kotlinx.coroutines.delay
 
-/** Renders tag tokens as chips with cursor navigation between them.
- *  Parens get darker backgrounds the deeper they nest. */
+/**
+ * 统一单行搜索框：文本模式与标签布尔检索模式共用同一纸面圆角外框（10.dp + 0.8.dp 细边）。
+ * 左侧内嵌紧凑模式切换胶囊，右侧放置关闭按钮；文本模式下仅占一行。
+ */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TokenEditor(
@@ -64,96 +61,122 @@ fun TokenEditor(
     query: String,
     onQueryChange: (String) -> Unit,
     isTagMode: Boolean,
+    onToggleSearchMode: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
-    Column(modifier = modifier) {
-        if (isTagMode && tokens.isEmpty()) {
-            // Empty state placeholder with close button
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = EBookTheme.spacing.xs)
-                    .border(
-                        1.dp, EBookTheme.colors.divider,
-                        RoundedCornerShape(EBookTheme.radius.card)
-                    )
-                    .padding(horizontal = EBookTheme.spacing.md, vertical = 14.dp),
-            ) {
-                Text(
-                    "选择标签筛选",
-                    color = EBookTheme.colors.textTertiary,
-                    fontSize = 14.sp,
-                    modifier = Modifier.align(Alignment.CenterStart),
-                )
-                IconButton(
-                    onClick = onClearAll,
-                    modifier = Modifier.align(Alignment.CenterEnd),
-                ) {
-                    Icon(ArcaneIcons.CloseCross, "关闭", Modifier.size(20.dp),
-                        tint = EBookTheme.colors.textSecondary)
-                }
-            }
+    val fieldShape = RoundedCornerShape(EBookTheme.radius.card)
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = 44.dp)
+            .clip(fieldShape)
+            .background(EBookTheme.colors.surfacePrimary)
+            .border(0.8.dp, EBookTheme.colors.divider, fieldShape)
+            .padding(start = 6.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        // 左侧内嵌模式切换胶囊
+        Row(
+            modifier = Modifier
+                .clip(RoundedCornerShape(7.dp))
+                .background(EBookTheme.colors.accentContainer.copy(alpha = 0.78f))
+                .clickable(onClick = onToggleSearchMode)
+                .padding(horizontal = 8.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = if (isTagMode) "标签 ⇄" else "文本 ⇄",
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = EBookTheme.colors.onAccentContainer,
+                maxLines = 1,
+            )
         }
 
-        if (isTagMode && tokens.isNotEmpty()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = EBookTheme.spacing.xs)
-                    .border(
-                        1.dp, EBookTheme.colors.divider,
-                        RoundedCornerShape(EBookTheme.radius.card)
+        // 细竖线分隔
+        Box(
+            modifier = Modifier
+                .padding(horizontal = 8.dp)
+                .width(0.8.dp)
+                .height(16.dp)
+                .background(EBookTheme.colors.divider),
+        )
+
+        // 中部：文本输入 / 标签 Token 流
+        Box(
+            modifier = Modifier.weight(1f),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            if (isTagMode) {
+                if (tokens.isEmpty()) {
+                    Text(
+                        text = "点选下方标签筛选",
+                        color = EBookTheme.colors.textTertiary,
+                        fontSize = 13.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
-                    .padding(start = EBookTheme.spacing.sm, end = EBookTheme.spacing.xs, top = EBookTheme.spacing.sm, bottom = EBookTheme.spacing.sm),
-            ) {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
-                    verticalArrangement = Arrangement.spacedBy(EBookTheme.spacing.xs),
-                    modifier = Modifier.fillMaxWidth().padding(end = 40.dp),
-                ) {
-                    tokens.forEachIndexed { i, token ->
+                } else {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        tokens.forEachIndexed { i, token ->
+                            CursorSlot(
+                                isActive = cursorPos == i,
+                                onClick = { onCursorClick(i) },
+                            )
+                            TagTokenChip(token = token)
+                        }
                         CursorSlot(
-                            isActive = cursorPos == i,
-                            onClick = { onCursorClick(i) },
+                            isActive = cursorPos == tokens.size,
+                            onClick = { onCursorClick(tokens.size) },
                         )
-                        TagTokenChip(token = token)
                     }
-                    CursorSlot(
-                        isActive = cursorPos == tokens.size,
-                        onClick = { onCursorClick(tokens.size) },
-                    )
                 }
-                IconButton(
-                    onClick = onClearAll,
-                    modifier = Modifier.align(Alignment.CenterEnd),
-                ) {
-                    Icon(ArcaneIcons.CloseCross, "关闭", Modifier.size(20.dp),
-                        tint = EBookTheme.colors.textSecondary)
-                }
+            } else {
+                BasicTextField(
+                    value = query,
+                    onValueChange = onQueryChange,
+                    modifier = Modifier.fillMaxWidth(),
+                    textStyle = EBookTheme.typography.bodySecondary.copy(
+                        color = EBookTheme.colors.textPrimary,
+                        fontSize = 13.sp,
+                    ),
+                    cursorBrush = SolidColor(EBookTheme.colors.accent),
+                    maxLines = 3,
+                    decorationBox = { innerTextField ->
+                        Box(
+                            modifier = Modifier.fillMaxWidth(),
+                            contentAlignment = Alignment.CenterStart,
+                        ) {
+                            if (query.isEmpty()) {
+                                Text(
+                                    text = "搜索书名 / 作者 / 格式",
+                                    color = EBookTheme.colors.textTertiary,
+                                    fontSize = 13.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            innerTextField()
+                        }
+                    },
+                )
             }
         }
 
-        if (!isTagMode) {
-            // TEXT mode: normal text input
-            OutlinedTextField(
-                value = query,
-                onValueChange = onQueryChange,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 4.dp)
-                    .heightIn(min = 56.dp, max = 160.dp),
-                singleLine = false,
-                minLines = 1,
-                maxLines = 4,
-                placeholder = { Text("搜索书名 / 作者 / 格式（空格多词）") },
-                leadingIcon = {
-                    Icon(ArcaneIcons.SearchLens, "搜索", Modifier.size(20.dp))
-                },
-                trailingIcon = {
-                    IconButton(onClick = onClearAll) {
-                        Icon(ArcaneIcons.CloseCross, "关闭", Modifier.size(20.dp))
-                    }
-                },
+        // 右侧关闭按钮
+        IconButton(
+            onClick = onClearAll,
+            modifier = Modifier.size(34.dp),
+        ) {
+            Icon(
+                imageVector = ArcaneIcons.CloseCross,
+                contentDescription = "关闭",
+                modifier = Modifier.size(18.dp),
+                tint = EBookTheme.colors.textSecondary,
             )
         }
     }

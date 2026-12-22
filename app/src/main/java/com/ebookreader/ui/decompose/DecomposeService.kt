@@ -18,7 +18,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
-/** 前台服务：在通知栏展示 AI 拆书进度，允许切屏/退到后台时继续拆书。 */
+/** 前台服务：在通知栏展示 AI 分析进度，允许切屏/退到后台时继续分析。 */
 class DecomposeService : Service() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -34,11 +34,11 @@ class DecomposeService : Service() {
         createChannel()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             startForeground(
-                NOTIFICATION_ID, buildNotification(0, 0, "准备拆书…"),
+                NOTIFICATION_ID, buildNotification(0, 0, "准备分析…"),
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE,
             )
         } else {
-            startForeground(NOTIFICATION_ID, buildNotification(0, 0, "准备拆书…"))
+            startForeground(NOTIFICATION_ID, buildNotification(0, 0, "准备分析…"))
         }
 
         collectJob?.cancel()
@@ -54,12 +54,12 @@ class DecomposeService : Service() {
                         nm().notify(NOTIFICATION_ID, n)
                     }
                     is DecomposeState.Done -> {
-                        nm().notify(NOTIFICATION_ID, buildFinishNotification("拆书完成"))
+                        nm().notify(NOTIFICATION_ID, buildFinishNotification("分析完成"))
                         stopForeground(STOP_FOREGROUND_REMOVE)
                         stopSelf()
                     }
                     is DecomposeState.Error -> {
-                        nm().notify(NOTIFICATION_ID, buildFinishNotification("拆书失败：${state.message.take(20)}"))
+                        nm().notify(NOTIFICATION_ID, buildFinishNotification("分析失败：${state.message.take(20)}"))
                         stopForeground(STOP_FOREGROUND_REMOVE)
                         stopSelf()
                     }
@@ -84,9 +84,9 @@ class DecomposeService : Service() {
     private fun createChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
-                CHANNEL_ID, "拆书进度", NotificationManager.IMPORTANCE_DEFAULT,
+                CHANNEL_ID, "AI 分析进度", NotificationManager.IMPORTANCE_DEFAULT,
             ).apply {
-                description = "AI 拆书进度"
+                description = "AI 分析进度"
                 setShowBadge(false)
             }
             nm().createNotificationChannel(channel)
@@ -95,7 +95,7 @@ class DecomposeService : Service() {
 
     private fun buildNotification(done: Int, total: Int, text: String): Notification {
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("AI 拆书")
+            .setContentTitle("AI 分析")
             .setContentText(text)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentIntent(contentIntent())
@@ -109,7 +109,7 @@ class DecomposeService : Service() {
 
     private fun buildFinishNotification(text: String): Notification {
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("AI 拆书")
+            .setContentTitle("AI 分析")
             .setContentText(text)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentIntent(contentIntent())

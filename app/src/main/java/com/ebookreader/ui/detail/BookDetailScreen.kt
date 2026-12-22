@@ -84,6 +84,7 @@ import com.ebookreader.ui.common.AppBottomSheet
 import com.ebookreader.ui.common.AppConfirmDialog
 import com.ebookreader.ui.common.ArcaneDivider
 import com.ebookreader.ui.common.ArcaneIcons
+import com.ebookreader.ui.common.archivalPaperBackground
 import com.ebookreader.ui.common.BookCover
 import com.ebookreader.ui.common.EditorialTopBar
 import com.ebookreader.ui.theme.EBookTheme
@@ -176,9 +177,10 @@ fun BookDetailScreen(
     }
 
     Scaffold(
+        modifier = Modifier.archivalPaperBackground(EBookTheme.colors.background),
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         snackbarHost = { SnackbarHost(snackbarHostState) },
-        containerColor = EBookTheme.colors.background,
+        containerColor = Color.Transparent,
     ) { padding ->
         val currentBook = book ?: return@Scaffold
         val showCollapsedTitle = scrollState.value > 150
@@ -668,13 +670,13 @@ fun BookDetailScreen(
         }
     }
 
-    // AI 拆书二次确认框
+    // AI 分析二次确认框
     if (showDecomposeDialog) {
         AppConfirmDialog(
-            title = "AI 拆书",
+            title = "AI 分析",
             archiveCode = "ANALYSIS",
-            message = "将用 AI 拆解本书（逐章摘要 + 全书总结），会消耗当前 AI 模型的 token，费用与书籍字数成正比，可能需要较长时间。\n\n书籍类型将自动识别。",
-            confirmText = "开始拆书",
+            message = "将用 AI 深度分析本书（逐章摘要 + 全书总结），会消耗当前 AI 模型的 token，费用与书籍字数成正比，可能需要较长时间。\n\n书籍类型将自动识别。",
+            confirmText = "开始分析",
             onConfirm = {
                 showDecomposeDialog = false
                 onDecomposeClick("auto")

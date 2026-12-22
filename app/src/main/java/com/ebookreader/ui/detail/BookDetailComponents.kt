@@ -242,11 +242,41 @@ internal fun BookDetailHeaderSection(
 
             Spacer(Modifier.height(EBookTheme.spacing.lg))
 
-            // 主次双行动栏：「继续阅读」主焦点 + 可选「AI 拆书」温润次按钮
+            // 主次双行动栏：左侧「AI 分析」次按钮，右侧「继续阅读」主焦点（贴合右手单手热区）
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(EBookTheme.spacing.sm),
             ) {
+                if (aiEnabled) {
+                    FilledTonalButton(
+                        onClick = onDecomposeAction,
+                        modifier = Modifier.height(46.dp),
+                        shape = RoundedCornerShape(EBookTheme.radius.floating),
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = EBookTheme.colors.surfaceElevated,
+                            contentColor = EBookTheme.colors.textPrimary,
+                        ),
+                        contentPadding = PaddingValues(horizontal = 14.dp),
+                    ) {
+                        Icon(
+                            ArcaneIcons.ArcaneStar,
+                            contentDescription = null,
+                            modifier = Modifier.size(17.dp),
+                            tint = EBookTheme.colors.accent,
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = when (decomposeStatus) {
+                                "done" -> "查看分析"
+                                "generating" -> "继续分析"
+                                else -> "AI 分析"
+                            },
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
+                    }
+                }
+
                 Button(
                     onClick = onReadClick,
                     modifier = Modifier
@@ -269,36 +299,6 @@ internal fun BookDetailHeaderSection(
                         fontWeight = FontWeight.SemiBold,
                         fontSize = 15.sp,
                     )
-                }
-
-                if (aiEnabled) {
-                    FilledTonalButton(
-                        onClick = onDecomposeAction,
-                        modifier = Modifier.height(46.dp),
-                        shape = RoundedCornerShape(EBookTheme.radius.floating),
-                        colors = ButtonDefaults.filledTonalButtonColors(
-                            containerColor = EBookTheme.colors.surfaceElevated,
-                            contentColor = EBookTheme.colors.textPrimary,
-                        ),
-                        contentPadding = PaddingValues(horizontal = 14.dp),
-                    ) {
-                        Icon(
-                            ArcaneIcons.ArcaneStar,
-                            contentDescription = null,
-                            modifier = Modifier.size(17.dp),
-                            tint = EBookTheme.colors.accent,
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = when (decomposeStatus) {
-                                "done" -> "查看拆书结果"
-                                "generating" -> "继续拆书"
-                                else -> "AI 拆书"
-                            },
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Medium,
-                        )
-                    }
                 }
             }
         }

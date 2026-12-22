@@ -1295,10 +1295,11 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
     private fun buildPreferences(): ReflowableWebPreferences {
         val base = when (_themeKey.value) {
             "sepia" -> sepiaPaperTheme
+            "sage" -> sagePaperTheme
             "dark" -> darkBeigeTheme
             else -> defaultTheme
         }
-        // 三个主题统一 `overridePublisherColors=false`：主题只提供背景色与默认文字色，
+        // 四个主题统一 `overridePublisherColors=false`：主题只提供背景色与默认文字色，
         // 书籍里自带的彩色/深色文字、强调样式一律按书籍原样保留，不强制全书用主题色。
         return base + ReflowableWebPreferences(
             fontSize = _fontSize.value,
@@ -3372,23 +3373,36 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
             }
         )
         private val fixedConfig = FixedWebConfiguration()
-        // 默认主题：近黑字 + 白底，保留书籍自带文字色。
+        // 默认「宣纸」主题：温润宣白底 + 深褐墨字，保留书籍自带文字色。
         private val defaultTheme = ReflowableWebPreferences(
+            textColor = org.readium.r2.navigator.preferences.Color(android.graphics.Color.parseColor("#241D17")),
+            backgroundColor = org.readium.r2.navigator.preferences.Color(android.graphics.Color.parseColor("#FAF6EE")),
+            linkColor = org.readium.r2.navigator.preferences.Color(android.graphics.Color.parseColor("#7A5833")),
+            visitedColor = org.readium.r2.navigator.preferences.Color(android.graphics.Color.parseColor("#6B4E7A")),
             overridePublisherColors = false,
         )
-        // 棕褐主题：暖纸色 + 暖棕字，保留书籍自带文字色；链接用暖棕链接色。
+        // 棕褐主题：羊皮暖纸色 + 暖胡桃墨字，保留书籍自带文字色。
         private val sepiaPaperTheme = ReflowableWebPreferences(
-            textColor = org.readium.r2.navigator.preferences.Color(android.graphics.Color.parseColor("#3A2D1F")),
-            backgroundColor = org.readium.r2.navigator.preferences.Color(android.graphics.Color.parseColor("#E6D0A3")),
+            textColor = org.readium.r2.navigator.preferences.Color(android.graphics.Color.parseColor("#33261A")),
+            backgroundColor = org.readium.r2.navigator.preferences.Color(android.graphics.Color.parseColor("#EFE3CC")),
             linkColor = org.readium.r2.navigator.preferences.Color(android.graphics.Color.parseColor("#7A4A12")),
             visitedColor = org.readium.r2.navigator.preferences.Color(android.graphics.Color.parseColor("#6B4E7A")),
             overridePublisherColors = false,
         )
+        // 松烟青主题（新增护眼）：低饱和青灰宣纸 + 深松墨字。
+        private val sagePaperTheme = ReflowableWebPreferences(
+            textColor = org.readium.r2.navigator.preferences.Color(android.graphics.Color.parseColor("#1F2E24")),
+            backgroundColor = org.readium.r2.navigator.preferences.Color(android.graphics.Color.parseColor("#E4ECE6")),
+            linkColor = org.readium.r2.navigator.preferences.Color(android.graphics.Color.parseColor("#2E6448")),
+            visitedColor = org.readium.r2.navigator.preferences.Color(android.graphics.Color.parseColor("#5C5574")),
+            overridePublisherColors = false,
+        )
+        // 暗夜主题：柔和胡桃暗夜底 + 暖象牙字，降低夜间对比刺眼感。
         private val darkBeigeTheme = ReflowableWebPreferences(
-            textColor = org.readium.r2.navigator.preferences.Color(android.graphics.Color.parseColor("#FFEFD5")),
-            backgroundColor = org.readium.r2.navigator.preferences.Color(android.graphics.Color.parseColor("#000000")),
-            linkColor = org.readium.r2.navigator.preferences.Color(android.graphics.Color.parseColor("#63caff")),
-            visitedColor = org.readium.r2.navigator.preferences.Color(android.graphics.Color.parseColor("#0099E5")),
+            textColor = org.readium.r2.navigator.preferences.Color(android.graphics.Color.parseColor("#E3D9C6")),
+            backgroundColor = org.readium.r2.navigator.preferences.Color(android.graphics.Color.parseColor("#181614")),
+            linkColor = org.readium.r2.navigator.preferences.Color(android.graphics.Color.parseColor("#D2B282")),
+            visitedColor = org.readium.r2.navigator.preferences.Color(android.graphics.Color.parseColor("#B39DDB")),
             overridePublisherColors = false,
         )
     }
