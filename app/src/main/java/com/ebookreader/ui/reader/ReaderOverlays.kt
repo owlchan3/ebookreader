@@ -1,5 +1,7 @@
 package com.ebookreader.ui.reader
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -35,13 +37,16 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -156,6 +161,7 @@ internal fun ReaderBottomOverlayBar(
     onShowSettings: () -> Unit,
     onToggleTts: () -> Unit,
 ) {
+    val haptic = LocalHapticFeedback.current
     Surface(
         modifier = Modifier
             .fillMaxWidth()
@@ -181,7 +187,10 @@ internal fun ReaderBottomOverlayBar(
                     Slider(
                         value = sliderPosition,
                         onValueChange = onSliderChange,
-                        onValueChangeFinished = onSliderFinished,
+                        onValueChangeFinished = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onSliderFinished()
+                        },
                         colors = SliderDefaults.colors(
                             thumbColor = EBookTheme.colors.accent,
                             activeTrackColor = EBookTheme.colors.accent,
@@ -210,13 +219,19 @@ internal fun ReaderBottomOverlayBar(
                 IconButton(onClick = onShowAnnotations) {
                     Icon(ArcaneIcons.QuillNib, "批注", Modifier.size(19.dp), tint = EBookTheme.colors.textPrimary)
                 }
-                IconButton(onClick = onPrevChapter) {
+                IconButton(onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onPrevChapter()
+                }) {
                     Icon(ArcaneIcons.ChevronLeft, "上一章", Modifier.size(21.dp), tint = EBookTheme.colors.textPrimary)
                 }
                 IconButton(onClick = onShowSearch) {
                     Icon(ArcaneIcons.SearchLens, "搜索", Modifier.size(20.dp), tint = EBookTheme.colors.textPrimary)
                 }
-                IconButton(onClick = onNextChapter) {
+                IconButton(onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onNextChapter()
+                }) {
                     Icon(ArcaneIcons.ChevronRight, "下一章", Modifier.size(21.dp), tint = EBookTheme.colors.textPrimary)
                 }
                 IconButton(onClick = onShowSettings) {
@@ -476,14 +491,26 @@ internal fun ReaderTocDrawerContent(
                     LazyColumn(Modifier.fillMaxSize(), state = tocListState) {
                         itemsIndexed(tocItems) { index, item ->
                             val isCurrent = index == currentTocIndex
+                            val tocHaptic = LocalHapticFeedback.current
+                            val itemColor by animateColorAsState(
+                                targetValue = if (isCurrent) EBookTheme.colors.accent else EBookTheme.colors.textPrimary,
+                                animationSpec = tween(180),
+                                label = "toc_item_color",
+                            )
                             Text(
                                 text = if (isCurrent) "✦ ${item.title}" else item.title,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(EBookTheme.radius.small))
                                     .combinedClickable(
-                                        onClick = { onSelectChapter(item) },
-                                        onLongClick = { onLongPressChapter(item) },
+                                        onClick = {
+                                            tocHaptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            onSelectChapter(item)
+                                        },
+                                        onLongClick = {
+                                            tocHaptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            onLongPressChapter(item)
+                                        },
                                     )
                                     .padding(
                                         vertical = 10.dp,
@@ -491,7 +518,7 @@ internal fun ReaderTocDrawerContent(
                                     ),
                                 style = EBookTheme.typography.bodySecondary,
                                 fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
-                                color = if (isCurrent) EBookTheme.colors.accent else EBookTheme.colors.textPrimary,
+                                color = itemColor,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )

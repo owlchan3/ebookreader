@@ -3,6 +3,7 @@ package com.ebookreader.ui.bookshelf
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -147,6 +148,7 @@ fun BookshelfScreen(
     val tokens by viewModel.tokens.collectAsState()
     val cursorPos by viewModel.cursorPos.collectAsState()
 
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
 
     // 书库是否显示阅读进度：设置页可改，这里监听偏好变化以便返回书库时立即生效。
@@ -254,6 +256,7 @@ fun BookshelfScreen(
                     Column(
                         Modifier
                             .fillMaxWidth()
+                            .animateContentSize(androidx.compose.animation.core.tween(220))
                             .padding(top = 6.dp, bottom = 2.dp),
                     ) {
                         TokenEditor(
@@ -265,11 +268,19 @@ fun BookshelfScreen(
                             query = searchQuery,
                             onQueryChange = { viewModel.setSearchQuery(it) },
                             isTagMode = searchMode == SearchMode.TAG,
-                            onToggleSearchMode = { viewModel.toggleSearchMode() },
+                            onToggleSearchMode = {
+                                haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                                viewModel.toggleSearchMode()
+                            },
                             modifier = Modifier.padding(horizontal = EBookTheme.spacing.lg),
                         )
                         // TAG 模式：运算符与快捷操作（退格 / 清空 / 保存）合为紧凑单行
-                        if (searchMode == SearchMode.TAG) {
+                        androidx.compose.animation.AnimatedVisibility(
+                            visible = searchMode == SearchMode.TAG,
+                            enter = androidx.compose.animation.expandVertically() + androidx.compose.animation.fadeIn(),
+                            exit = androidx.compose.animation.shrinkVertically() + androidx.compose.animation.fadeOut(),
+                        ) {
+                            Column(Modifier.fillMaxWidth()) {
                             Row(
                                 Modifier
                                     .fillMaxWidth()
@@ -279,27 +290,42 @@ fun BookshelfScreen(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
                                 SuggestionChip(
-                                    onClick = { viewModel.insertAnd() },
+                                    onClick = {
+                                        haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                                        viewModel.insertAnd()
+                                    },
                                     label = { Text("AND", fontSize = 11.sp, fontWeight = FontWeight.Bold) },
                                     modifier = Modifier.height(28.dp),
                                 )
                                 SuggestionChip(
-                                    onClick = { viewModel.insertOr() },
+                                    onClick = {
+                                        haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                                        viewModel.insertOr()
+                                    },
                                     label = { Text("OR", fontSize = 11.sp, fontWeight = FontWeight.Bold) },
                                     modifier = Modifier.height(28.dp),
                                 )
                                 SuggestionChip(
-                                    onClick = { viewModel.insertNo() },
+                                    onClick = {
+                                        haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                                        viewModel.insertNo()
+                                    },
                                     label = { Text("NO", fontSize = 11.sp, fontWeight = FontWeight.Bold) },
                                     modifier = Modifier.height(28.dp),
                                 )
                                 SuggestionChip(
-                                    onClick = { viewModel.insertOpenParen() },
+                                    onClick = {
+                                        haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                                        viewModel.insertOpenParen()
+                                    },
                                     label = { Text("(", fontSize = 12.sp, fontWeight = FontWeight.Bold) },
                                     modifier = Modifier.height(28.dp),
                                 )
                                 SuggestionChip(
-                                    onClick = { viewModel.insertCloseParen() },
+                                    onClick = {
+                                        haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                                        viewModel.insertCloseParen()
+                                    },
                                     label = { Text(")", fontSize = 12.sp, fontWeight = FontWeight.Bold) },
                                     modifier = Modifier.height(28.dp),
                                 )
@@ -361,7 +387,10 @@ fun BookshelfScreen(
                                             key(tag.id) {
                                                 FilterChip(
                                                     selected = isSelected,
-                                                    onClick = { viewModel.insertTagName(tag.name) },
+                                                    onClick = {
+                                                        haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                                                        viewModel.insertTagName(tag.name)
+                                                    },
                                                     label = { Text(tag.name, fontSize = 12.sp) },
                                                     shape = RoundedCornerShape(EBookTheme.radius.pill),
                                                     border = null,
@@ -384,6 +413,7 @@ fun BookshelfScreen(
                                         }
                                     }
                                 }
+                            }
                             }
                         }
                         Spacer(Modifier.height(4.dp))
@@ -462,7 +492,10 @@ fun BookshelfScreen(
                     )
                     FilterChip(
                         selected = selectedTagGroupId == null,
-                        onClick = { viewModel.clearTagGroup() },
+                        onClick = {
+                            haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                            viewModel.clearTagGroup()
+                        },
                         shape = RoundedCornerShape(EBookTheme.radius.pill),
                         border = null,
                         colors = shelfChipColors,
@@ -478,6 +511,7 @@ fun BookshelfScreen(
                         FilterChip(
                             selected = isActive,
                             onClick = {
+                                haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
                                 if (isActive) viewModel.clearTagGroup()
                                 else viewModel.selectTagGroup(group)
                             },
@@ -572,7 +606,10 @@ fun BookshelfScreen(
                                     if (isSelectionMode) viewModel.toggleSelection(book.id)
                                     else onBookClick(book.id)
                                 },
-                                onLongClick = { viewModel.enterSelectionMode(book.id) },
+                                onLongClick = {
+                                    haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                                    viewModel.enterSelectionMode(book.id)
+                                },
                             )
                         }
                     }

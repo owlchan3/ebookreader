@@ -48,6 +48,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -219,6 +221,7 @@ internal fun ReaderHighlightSheet(
 ) {
     var style by remember(pending) { mutableStateOf(AnnotationStyle.HIGHLIGHT) }
     var color by remember(pending) { mutableStateOf(readerHighlightColors.first()) }
+    val haptic = LocalHapticFeedback.current
 
     AppBottomSheet(
         title = "划线",
@@ -246,7 +249,10 @@ internal fun ReaderHighlightSheet(
             TextButton(onClick = onDismiss) { Text("取消") }
             Spacer(Modifier.width(EBookTheme.spacing.sm))
             Button(
-                onClick = { onApply(style, color) },
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onApply(style, color)
+                },
                 shape = RoundedCornerShape(EBookTheme.radius.pill),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = EBookTheme.colors.accent,
@@ -267,6 +273,7 @@ internal fun ReaderAnnotationInputSheet(
     var note by remember(pending) { mutableStateOf("") }
     var style by remember(pending) { mutableStateOf(AnnotationStyle.HIGHLIGHT) }
     var color by remember(pending) { mutableStateOf(readerHighlightColors.first()) }
+    val haptic = LocalHapticFeedback.current
 
     AppBottomSheet(
         title = "撰写批注",
@@ -918,6 +925,7 @@ internal fun ReaderChapterSplitSheet(
     var titleText by remember(pending) {
         mutableStateOf(pending.text.trim().replace(Regex("""\s+"""), " ").take(80))
     }
+    val haptic = LocalHapticFeedback.current
     AppBottomSheet(
         title = "新建章节标题",
         archiveCode = "CHAPTER SPLIT",
@@ -942,7 +950,10 @@ internal fun ReaderChapterSplitSheet(
             Spacer(Modifier.width(EBookTheme.spacing.sm))
             Button(
                 enabled = titleText.isNotBlank(),
-                onClick = { onConfirmSplit(titleText) },
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onConfirmSplit(titleText)
+                },
                 shape = RoundedCornerShape(EBookTheme.radius.pill),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = EBookTheme.colors.accent,
@@ -961,11 +972,15 @@ private fun PaperThemeMedallion(
     selected: Boolean,
     onClick: () -> Unit,
 ) {
+    val haptic = LocalHapticFeedback.current
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier
             .clip(RoundedCornerShape(EBookTheme.radius.card))
-            .clickable(onClick = onClick)
+            .clickable {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onClick()
+            }
             .padding(horizontal = 8.dp, vertical = 4.dp),
     ) {
         Box(
@@ -997,11 +1012,15 @@ private fun OptionPill(
     selected: Boolean,
     onClick: () -> Unit,
 ) {
+    val haptic = LocalHapticFeedback.current
     Box(
         modifier = Modifier
             .clip(RoundedCornerShape(EBookTheme.radius.pill))
             .background(if (selected) EBookTheme.colors.accentContainer else EBookTheme.colors.surfaceElevated)
-            .clickable(onClick = onClick)
+            .clickable {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onClick()
+            }
             .padding(horizontal = 16.dp, vertical = 8.dp),
     ) {
         Text(

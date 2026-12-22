@@ -36,6 +36,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
@@ -353,6 +355,7 @@ internal fun DetailSegmentedPill(
     isSecondSelected: Boolean,
     onSelectSecond: (Boolean) -> Unit,
 ) {
+    val haptic = LocalHapticFeedback.current
     Row(
         modifier = Modifier
             .clip(RoundedCornerShape(EBookTheme.radius.pill))
@@ -363,12 +366,22 @@ internal fun DetailSegmentedPill(
         SegmentItem(
             label = firstLabel,
             selected = !isSecondSelected,
-            onClick = { if (isSecondSelected) onSelectSecond(false) },
+            onClick = {
+                if (isSecondSelected) {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onSelectSecond(false)
+                }
+            },
         )
         SegmentItem(
             label = secondLabel,
             selected = isSecondSelected,
-            onClick = { if (!isSecondSelected) onSelectSecond(true) },
+            onClick = {
+                if (!isSecondSelected) {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onSelectSecond(true)
+                }
+            },
         )
     }
 }

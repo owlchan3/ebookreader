@@ -1,5 +1,10 @@
 package com.ebookreader.ui.reader
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -42,8 +47,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.DpRect
@@ -167,7 +174,12 @@ internal fun CustomSelectionOverlay(
             HandleCircle(startCenter, MaterialTheme.colorScheme.primary)
             HandleCircle(endCenter, MaterialTheme.colorScheme.primary)
 
-            if (!isDragging) {
+            AnimatedVisibility(
+                visible = !isDragging,
+                enter = fadeIn(tween(140)) + scaleIn(initialScale = 0.94f, animationSpec = tween(140)),
+                exit = fadeOut(tween(100)),
+                modifier = Modifier.offset(x = menuX, y = menuY),
+            ) {
                 SelectionFloatingMenu(
                     onCopy = onCopy,
                     onShare = onShare,
@@ -175,14 +187,12 @@ internal fun CustomSelectionOverlay(
                     onHighlight = onHighlight,
                     onAnnotate = onAnnotate,
                     onNewChapterTitle = onNewChapterTitle,
-                    modifier = Modifier
-                        .offset(x = menuX, y = menuY)
-                        .pointerInput(Unit) {
-                            // 消费卡片内边距/间隙的触摸事件，避免点到按钮缝隙时漏给父层误关闭选区
-                            awaitEachGesture {
-                                awaitFirstDown(requireUnconsumed = false).consume()
-                            }
-                        },
+                    modifier = Modifier.pointerInput(Unit) {
+                        // 消费卡片内边距/间隙的触摸事件，避免点到按钮缝隙时漏给父层误关闭选区
+                        awaitEachGesture {
+                            awaitFirstDown(requireUnconsumed = false).consume()
+                        }
+                    },
                 )
             }
         }
@@ -232,11 +242,15 @@ private fun SelectionActionItem(
     label: String,
     onClick: () -> Unit,
 ) {
+    val haptic = LocalHapticFeedback.current
     Column(
         modifier = Modifier
             .width(68.dp)
             .clip(RoundedCornerShape(EBookTheme.radius.small))
-            .clickable(onClick = onClick)
+            .clickable {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onClick()
+            }
             .padding(vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(3.dp),
