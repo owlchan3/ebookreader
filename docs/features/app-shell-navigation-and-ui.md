@@ -2,7 +2,7 @@
 
 本文档说明 EBookReader 的应用启动壳、11 个页面的路由拓扑与插件守卫、全局视觉配色、通用滚动条组件，以及内置的「使用帮助」与「开源许可」页面。
 
-> 核心源码：[EBookReaderApp.kt](../../app/src/main/java/com/ebookreader/EBookReaderApp.kt)、[MainActivity.kt](../../app/src/main/java/com/ebookreader/MainActivity.kt)、[AppNavGraph.kt](../../app/src/main/java/com/ebookreader/ui/navigation/AppNavGraph.kt)、[NavRoutes.kt](../../app/src/main/java/com/ebookreader/ui/navigation/NavRoutes.kt)、[DesignTokens.kt](../../app/src/main/java/com/ebookreader/ui/theme/DesignTokens.kt)、[Theme.kt](../../app/src/main/java/com/ebookreader/ui/theme/Theme.kt)、[ArcaneIcons.kt](../../app/src/main/java/com/ebookreader/ui/common/ArcaneIcons.kt)、[EditorialComponents.kt](../../app/src/main/java/com/ebookreader/ui/common/EditorialComponents.kt)、[CoreComponentsPreview.kt](../../app/src/main/java/com/ebookreader/ui/theme/CoreComponentsPreview.kt)、[HelpScreen.kt](../../app/src/main/java/com/ebookreader/ui/help/HelpScreen.kt)、[LicensesScreen.kt](../../app/src/main/java/com/ebookreader/ui/licenses/LicensesScreen.kt)、[VerticalScrollbar.kt](../../app/src/main/java/com/ebookreader/ui/common/VerticalScrollbar.kt)。
+> 核心源码：[EBookReaderApp.kt](../../app/src/main/java/com/ebookreader/EBookReaderApp.kt)、[MainActivity.kt](../../app/src/main/java/com/ebookreader/MainActivity.kt)、[AppNavGraph.kt](../../app/src/main/java/com/ebookreader/ui/navigation/AppNavGraph.kt)、[NavRoutes.kt](../../app/src/main/java/com/ebookreader/ui/navigation/NavRoutes.kt)、[DesignTokens.kt](../../app/src/main/java/com/ebookreader/ui/theme/DesignTokens.kt)、[Theme.kt](../../app/src/main/java/com/ebookreader/ui/theme/Theme.kt)、[ArcaneIcons.kt](../../app/src/main/java/com/ebookreader/ui/common/ArcaneIcons.kt)、[AnimatedArcaneIcons.kt](../../app/src/main/java/com/ebookreader/ui/common/AnimatedArcaneIcons.kt)、[EditorialComponents.kt](../../app/src/main/java/com/ebookreader/ui/common/EditorialComponents.kt)、[PaperTexture.kt](../../app/src/main/java/com/ebookreader/ui/common/PaperTexture.kt)、[AppModalComponents.kt](../../app/src/main/java/com/ebookreader/ui/common/AppModalComponents.kt)、[LiquidMotionComponents.kt](../../app/src/main/java/com/ebookreader/ui/common/LiquidMotionComponents.kt)、[BookCover.kt](../../app/src/main/java/com/ebookreader/ui/common/BookCover.kt)、[CoreComponentsPreview.kt](../../app/src/main/java/com/ebookreader/ui/theme/CoreComponentsPreview.kt)、[HelpScreen.kt](../../app/src/main/java/com/ebookreader/ui/help/HelpScreen.kt)、[LicensesScreen.kt](../../app/src/main/java/com/ebookreader/ui/licenses/LicensesScreen.kt)、[VerticalScrollbar.kt](../../app/src/main/java/com/ebookreader/ui/common/VerticalScrollbar.kt)。
 
 ---
 
@@ -17,37 +17,47 @@
 - 统一在 `onCreate()` 与 `onNewIntent()` 消费两类外部 Intent：
   1. **拆书通知回跳**：读取 `decompose_book_id` / `decompose_book_type` 存入 `pendingDecompose`，`MainScreen` 启动时直接导航至 `DecomposeScreen`；
   2. **系统「打开方式」导入**：捕获 `Intent.ACTION_VIEW` 的文件 `Uri` 推入 `MainActivity.importRequests: MutableStateFlow<Uri?>`，由 `BookshelfScreen` 消费触发批量导入流程。
-- **复古馆藏底部导航栏（`EditorialBottomBar`）**：监听 `ai_plugin_prefs` 的 `recommend_enabled` 变化；仅在顶层 Tab 页显示底栏，去除 M3 默认圆角药丸选中背景，改用古铜细顶边线 + 顶部实心小菱形指示标 + `ArcaneIcons` 细线几何图标。默认 3 项（书库 / 书架 / 设置），开启推荐插件后头部动态插入「推荐」第 1 项。
+- **复古馆藏底部导航栏（`EditorialBottomBar`）**：监听 `ai_plugin_prefs` 的 `recommend_enabled` 变化；仅在顶层 Tab 页显示底栏，去除 M3 默认圆角药丸选中背景，改用古铜细顶边线 + 顶部实心小菱形旋入缩放指示标 + `AnimatedArcaneNavIcon`（`PathMeasure` `440ms` 一笔绘成动效与古铜微光笔锋，`Offscreen` 离屏合成防止未选中交叉发亮）。默认 3 项（书库 / 书架 / 设置），开启推荐插件后头部动态插入「推荐」第 1 项。
 
 ---
 
-## 二、全应用 11 条导航路由表（`AppNavGraph`）
+## 二、全应用 15 条导航路由与转场（`AppNavGraph`）
 
-| 路由 | 页面 | 参数 | 访问守卫 / 备注 |
+| 路由 | 页面 | 参数 | 访问守卫 / 转场备注 |
 |---|---|---|---|
-| `bookshelf` | `BookshelfScreen`（默认首页） | 无 | 底栏 Tab「书库」 |
+| `bookshelf` | `BookshelfScreen`（默认首页） | 无 | 底栏 Tab「书库」；根 Tab 间柔和淡入淡出（`180/140ms`） |
 | `tags` | `TagManagementScreen` | 无 | 底栏 Tab「书架」（命名书架管理） |
 | `settings` | `SettingsScreen` | 无 | 底栏 Tab「设置」 |
 | `recommend` | `RecommendScreen` | 无 | 开启推荐插件时出现在底栏首位 |
-| `book_detail/{bookId}` | `BookDetailScreen` | `bookId: Long` | 书库/推荐/相关书籍卡片进入 |
-| `reader/{bookId}` | `ReaderScreen` | `bookId: Long` | 书籍详情页或书库直接阅读 |
+| `settings/ai` | `SettingsAiScreen` | 无 | 共享父级 `SettingsViewModel`；水平推拉（`240ms`） |
+| `settings/tts` | `SettingsTtsScreen` | 无 | 共享父级 `SettingsViewModel`；水平推拉（`240ms`） |
+| `settings/recommend` | `SettingsRecommendScreen` | 无 | 共享父级 `SettingsViewModel`；水平推拉（`240ms`） |
+| `settings/storage` | `SettingsStorageScreen` | 无 | 共享父级 `SettingsViewModel`；水平推拉（`240ms`） |
+| `book_detail/{bookId}` | `BookDetailScreen` | `bookId: Long` | 抽书展开感（淡入 + `0.94→1` 缩放 + 微上滑 `260ms`） |
+| `reader/{bookId}` | `ReaderScreen` | `bookId: Long` | 翻页入场（右推 `1/5` 宽 + `0.96→1` 缩放 + 淡入 `280ms`） |
 | `chat/{bookId}` | `ChatScreen` | `bookId: Long` | **守卫**：`apiKeyManager.isEnabled() == false` 时自动 `popBackStack()` |
-| `decompose/{bookId}/{bookType}` | `DecomposeScreen` | `bookId: Long`, `bookType: String` | **守卫**：`apiKeyManager.isEnabled() == false` 时自动 `popBackStack()` |
-| `stats` | `StatsScreen` | 无 | 从「设置 → 数据管理 → 书籍统计」进入 |
+| `decompose/{bookId}/{bookType}` | `DecomposeScreen`（界面名「AI 分析」） | `bookId: Long`, `bookType: String` | **守卫**：`apiKeyManager.isEnabled() == false` 时自动 `popBackStack()` |
+| `stats` | `StatsScreen` | 无 | 从「设置 → 数据与归档 → 阅读统计」进入 |
 | `licenses` | `LicensesScreen` | 无 | 从「设置 → 关于 → 开源许可」进入 |
 | `help` | `HelpScreen` | 无 | 从「设置 → 关于 → 使用帮助」进入 |
 
 ---
 
-## 三、全局视觉主题与设计令牌（`DesignTokens.kt` & `Theme.kt`）
+## 三、全局视觉主题、纸感材质与动效体系
 
-- 集中式设计令牌位于 `DesignTokens.kt`，业务组件统一通过 `EBookTheme.colors` / `EBookTheme.radius` / `EBookTheme.spacing` / `EBookTheme.typography` 访问：
-  - **色彩语义层（`LightColorTokens` / `DarkColorTokens`）**：三级背景容器（`background`、`surfacePrimary`、`surfaceElevated`）、三级文本对比度（`textPrimary` 90% / `textSecondary` 60% / `textTertiary` 38%）、品牌强调色（浅色 `#5B4636` / 深色 `#B8A88A`）、状态色（`success` / `danger`）、分割线（`divider`）以及特殊标签与布尔检索运算符胶囊色；
-  - **圆角规范（`AppRadius`）**：书籍封面真书微圆角 `5.dp`、卡片 `10.dp`、悬浮菜单 `14.dp`、抽屉与气泡 `18.dp`；
-  - **留白节奏（`AppSpacing`）**：收敛为 `4 / 8 / 12 / 16 / 24 / 32.dp` 六档梯度；
-  - **字体层级（`AppTypography`）**：书名与分区标题启用衬线体（`FontFamily.Serif`），进度百分比与统计数字统一启用等宽数字（`fontFeatureSettings = "tnum"`）。
-- `EBookReaderTheme` 默认跟随系统深浅色（`isSystemInDarkTheme()`），同步注入 `LocalAppColors` 与 Material 3 `ColorScheme` / `Typography` / `Shapes`，并调整状态栏底色与图标亮暗；`readTagChipColors()` 自动读取当前 `EBookTheme.colors` 为「已阅」「置顶」特殊标签提供胶囊配色。
-- `CoreComponentsPreview.kt` 提供 `@LightDarkPreview` 双模式预览画板，覆盖调色盘总览、书架卡片与布尔检索栏、书籍详情头部、阅读器选词菜单及对话/设置/统计核心组件。
+- **设计令牌（`DesignTokens.kt` & `Theme.kt`）**：业务组件统一通过 `EBookTheme.colors` / `EBookTheme.radius` / `EBookTheme.spacing` / `EBookTheme.typography` 访问：
+  - **1999 馆藏配色（`LightColorTokens` / `DarkColorTokens`）**：浅色圣洛夫羊皮暖纸 `#F6F0E4` + 古铜鎏金强调 `#7A5833`；深色英伦黑胡桃暗夜 `#151412` + 香槟古铜 `#D2B282`；三级对比度文本与 6 套莫兰迪/宣纸无封面书封色板。
+  - **圆角与留白**：书封 `5.dp`、卡片 `10.dp`、浮层 `14.dp`、抽屉 `18.dp`；留白收敛为 `4 / 8 / 12 / 16 / 24 / 32.dp`。
+  - **字体与刊头（`EditorialTopBar`）**：衬线体主标题 + 细竖线 `|` + 花体英文副标，统计与进度数字启用 `tnum` 等宽特性；`ArcaneDivider` 为两侧渐隐古铜细线夹空心菱形 ◇。
+- **程序化细棉纸肌理（`PaperTexture.kt`）**：原生 `1:1`（`192×192`）三角分布哑光纸齿 + 柔和起伏；主界面叠加极淡横向压纹（Laid Paper，`alpha ≤ 9`），阅读内页仅叠加无压纹细纸齿（`alpha ≤ 5`，无 `pointerInput`）。
+- **统一浮层组件（`AppModalComponents.kt`）**：封装 `AppBottomSheet`（支持 `lockGestures = true` 保护内部滚动条）、`AppConfirmDialog`、`AppDropdownMenu` / `AppDropdownMenuItem`，替换全应用生硬原生弹窗与下拉菜单。
+- **特色交互动效（`LiquidMotionComponents.kt` / `AnimatedArcaneIcons.kt`）**：
+  - `AnimatedArcaneNavIcon`：`PathMeasure` 一笔绘成 + `Offscreen` 离屏防重叠加亮；
+  - `LiquidFillChip`：双层波纹液面上升/下降（用于书库命名书架与书籍详情标签）；
+  - `LiquidDropletSegmentedPill`：`820ms` 倾倒 + 9 颗错峰拉长液滴飞流切换（配合 `320ms Crossfade`）；
+  - `AnimatedFlowItem`：`FlowRow` 2D FLIP 平滑飞移，书籍详情标签实现「先归位 → `220ms` 后再播放液面升降」；
+  - 书封按压微沉回弹（`0.965f`）、书库切换重叠项 `animateItem` 位移 + 非重叠新书方向错峰滑入 + 双重 `scrollToItem(0)` 确保稳回顶部、详情头图 `0.4x` 视差与平滑折叠顶栏、TTS 胶囊伸缩形变与声波呼吸脉动。
+- `EBookReaderTheme` 默认跟随系统深浅色（`isSystemInDarkTheme()`）；`CoreComponentsPreview.kt` 提供 `@LightDarkPreview` 双模式预览画板。
 
 ---
 

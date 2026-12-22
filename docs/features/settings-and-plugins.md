@@ -1,53 +1,38 @@
-# 设置中心、插件配置与全应用偏好键清单
+# 设置中心、拓展功能与全应用偏好键清单
 
-本文档完整梳理 [SettingsScreen.kt](../../app/src/main/java/com/ebookreader/ui/settings/SettingsScreen.kt)（1,730 行）与 [SettingsViewModel.kt](../../app/src/main/java/com/ebookreader/ui/settings/SettingsViewModel.kt)（550 行）的 6 大分组，以及全应用所有 `SharedPreferences` 持久化配置键，确保改配置、做备份或排错时有据可查。
+本文档完整梳理设置中心（方案 A：**四分组首页 + 4 个专属二级子页**，已消除全部原生 `AlertDialog`）与全应用所有 `SharedPreferences` 持久化配置键，确保改配置、做备份或排错时有据可查。
+
+> 模块化源码：[SettingsScreen.kt](../../app/src/main/java/com/ebookreader/ui/settings/SettingsScreen.kt)（~280 行首页）、[SettingsComponents.kt](../../app/src/main/java/com/ebookreader/ui/settings/SettingsComponents.kt)、[SettingsSheets.kt](../../app/src/main/java/com/ebookreader/ui/settings/SettingsSheets.kt)、[SettingsAiScreen.kt](../../app/src/main/java/com/ebookreader/ui/settings/SettingsAiScreen.kt)、[SettingsTtsScreen.kt](../../app/src/main/java/com/ebookreader/ui/settings/SettingsTtsScreen.kt)、[SettingsRecommendScreen.kt](../../app/src/main/java/com/ebookreader/ui/settings/SettingsRecommendScreen.kt)、[SettingsStorageScreen.kt](../../app/src/main/java/com/ebookreader/ui/settings/SettingsStorageScreen.kt)、[SettingsViewModel.kt](../../app/src/main/java/com/ebookreader/ui/settings/SettingsViewModel.kt)（由 4 个二级子页通过父路由 back-stack entry 共享）。
 
 ---
 
-## 一、设置页 6 大功能分组
+## 一、设置首页 4 大分组与二级子页
 
-### 1. 插件仓库（折叠卡片「已安装插件」，默认收起）
-内置 3 个可选插件，均支持一键开关，开启后在下方展开专属配置项：
+### 1. 阅读与书库（`01`）
+- **书库显示阅读进度**：行内 `Switch` 开关（无弹窗），通过 `SharedPreferences` 监听实时刷新书库卡片；
+- **标签管理**：点击打开 `SettingsTagsSheet`（`AppBottomSheet`），保护内置「已阅」「置顶」标签不可删除，普通标签支持新建、重命名与确认删除；
+- **章节识别规则**：点击打开 `SettingsChapterPatternsSheet`，通过 `Regex(pattern)` 试编译做实时语法校验，支持启用/停用与删除。
 
-1. **AI 智能助手（v1.0）**（`ai_plugin_enabled`）
-   - **API Key**（掩码显示前 4 + 后 4 位）与 **API 地址**（默认 `https://api.deepseek.com/v1`，请求拼接 `/chat/completions`）；
-   - **AI 模型**：含 6 个预设（`deepseek-chat` / `deepseek-reasoner` / `claude-sonnet-5` / `claude-opus-5` / `gpt-4o` / `gpt-4o-mini`）、手动输入，以及「从 API 获取模型列表」（调用 `GET {baseUrl}/models` 拉取去重排序）；
-   - **AI 拆书配置**：仅编辑逐章（Map）阶段独立配置——`逐章模型（低价）`、`逐章 API 地址`、`逐章 API Key`（空值均沿用主设置），全书总结固定沿用主设置。
-2. **语音朗读 TTS（v3.0）**（`tts_enabled`）
-   - **朗读语速**：滑块 `0.5x ~ 2.0x`（步进 `0.1x`，默认 `1.0x`）；
-   - **合成方案**：二选一「系统语音引擎（`system`）」/「云端 OpenAI 兼容（`openai`）」；
-   - **系统引擎模式**：枚举可用 TTS 引擎（同时合并 `PackageManager.queryIntentServices("android.intent.action.TTS_SERVICE", MATCH_ALL)` 与 `TextToSpeech.engines`，兼容 MagicOS 过滤），首项固定为「系统默认」；
-   - **云端合成模式**：配置 API 地址、API Key、模型与音色；自动或手动并行拉取 `/models`（正则优先筛选含 `tts/audio/cosyvoice/voice/speech/fish/melotts/sovits/bert-vits/gpt-sovits`）与 `/audio/voice/list`，并与内置音色目录合并（小米 MiMo 9 个内置音色；OpenAI/CosyVoice 通用 14 个内置音色）。*注：设置页不含试听按钮，仅阅读页触发合成。*
-3. **智能推荐（v1.0）**（`recommend_enabled`，开启后 `MainActivity` 动态在底栏插入「推荐」Tab）
-   - **偏好题材**：增删题材并编辑权重（支持负数表示排除）与英文标签（新增时自动查 `GenreTranslations` 57 条映射表回填英文标签）；
-   - **Google Books 密钥**：可选填（留空使用匿名额度）；
-   - **自定义补充搜索地址**：增删 URL 并支持「测试地址是否生效」（调用 `WebNovelClient.testUrl()`）；*注：见下方「已知未接线提示」*；
-   - **Pixiv 小说**：编辑 `refresh_token`、`client_id`、`client_secret`（带 pixivpy 默认值），内置「测试登录」按钮调用 `PixivClient.testLogin()`；
-   - **清空不感兴趣记录**：一键重置主推荐页屏蔽列表。
+### 2. 拓展功能（`02`，原「插件仓库」）
+移除外层「已安装插件」折叠套娃，三个拓展直接平级展示；采用「左侧导航区（带古铜色 `配置 ›` 提示）`|` 右侧独立 `Switch`」双热区设计：
 
-### 2. 章节识别（自定义正则表达式）
-- 添加规则时通过 `Regex(pattern)` 试编译做**实时语法校验**，非法则标红禁提交；
-- 已添加规则以 Chip 列表展示：点击切换启用/停用（停用态透明度 0.35），点尾部图标删除。
+1. **AI 智能助手**（`settings/ai` → [SettingsAiScreen.kt](../../app/src/main/java/com/ebookreader/ui/settings/SettingsAiScreen.kt)）
+   - 总开关（`ai_plugin_enabled`）、API 地址、API Key（掩码显示）、主模型（6 个预设 + 手动输入 + 在线拉取 `/models`）；
+   - **AI 分析独立配置**（原「AI 拆书」）：逐章（Map）阶段可单独指定低价模型、API 地址与 API Key，留空均沿用主设置。
+2. **语音朗读 (TTS)**（`settings/tts` → [SettingsTtsScreen.kt](../../app/src/main/java/com/ebookreader/ui/settings/SettingsTtsScreen.kt)）
+   - 总开关（`tts_enabled`）、**行内语速滑块**（`0.5x ~ 2.0x`）；
+   - 合成方案切换：「系统语音引擎（`system`）」/「OpenAI 兼容（`openai`）」；系统模式合并 `PackageManager` 与 `TextToSpeech.engines`，云端模式支持拉取模型与音色并合并内置音色目录。
+3. **智能推荐**（`settings/recommend` → [SettingsRecommendScreen.kt](../../app/src/main/java/com/ebookreader/ui/settings/SettingsRecommendScreen.kt)）
+   - 总开关（`recommend_enabled`，控制底栏「推荐」Tab）；
+   - 偏好题材权重与英文对照标签、Google Books 密钥、自定义补充搜索地址（含连通性测试）、Pixiv 小说凭证（含测试登录）、清空不感兴趣记录。
 
-### 3. 阅读设置
-- **书库显示阅读进度**：二选一「始终显示」（默认）/「始终不显示」，通过 `SharedPreferences` 监听实时刷新书库卡片。
+### 3. 数据与归档（`03`）
+1. **阅读统计** → 跳转 `StatsScreen`（`01`–`05` 馆藏卡片、渐显面积曲线图、等宽数字 `tnum`）；
+2. **存储与检索索引**（`settings/storage` → [SettingsStorageScreen.kt](../../app/src/main/java/com/ebookreader/ui/settings/SettingsStorageScreen.kt)）→ 合并原存储详情、清理重复文件、单书删除索引与清空全部索引，顶部提供总占用与分段占比条；
+3. **导出全库备份 / 导入备份恢复** → SAF 创建 ZIP 备份或全量恢复并延迟重启生效，结果使用 `AppConfirmDialog` 提示。
 
-### 4. 标签管理（折叠卡片「管理所有标签」，默认收起）
-- 列出全部标签及「+ 新建标签」入口；
-- **系统内置标签保护**：「已阅」「置顶」无删除按钮，点击仅弹说明弹窗，`SettingsViewModel.deleteTag()` 亦拦截删除；
-- 普通标签点击可重命名、点尾部图标确认删除。
-
-### 5. 数据管理（7 项）
-1. **书籍统计** → 跳转 `StatsScreen`；
-2. **存储详情** → 异步统计书籍文件（含按扩展名明细）、封面、检索索引、拆书结果、聊天记录与 SQLite 三件套大小；
-3. **清理存储** → 删除 `filesDir/books` 下未被数据库 `filePath` 引用且非 `.genv` 的孤儿文件；
-4. **删除某本书的索引** → 按分块数降序列出，单本删除并 `VACUUM` 回收空间；
-5. **清空全部索引** → 二次确认后清空全部 `book_chunks` 并 `VACUUM`；
-6. **导出备份** → SAF 创建 `EBookReader_backup_yyyyMMdd_HHmm.zip`；
-7. **导入备份** → 校验 `manifest.json` 全量恢复并在 1800ms 后重启应用。
-
-### 6. 关于（3 项）
-- **版本信息**（`BuildConfig.VERSION_NAME`）、**开源许可**（跳转 `LicensesScreen`）、**使用帮助**（跳转 `HelpScreen`）。
+### 4. 关于（`04`）
+- **使用帮助**（`HelpScreen`）、**开源许可**（`LicensesScreen`）、**EBookReader 版本信息**（`BuildConfig.VERSION_NAME`）。
 
 ---
 

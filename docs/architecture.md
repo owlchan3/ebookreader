@@ -24,7 +24,7 @@ Data Layer
         │
         ▼
 Vendored Engine
-   └── readium-kit/      Readium Kotlin Toolkit 3.3.0 (includeBuild 复合构建，含 9 个定制补丁文件)
+   └── readium-kit/      Readium Kotlin Toolkit 3.3.0 (includeBuild 复合构建，含 10 个定制补丁文件)
 ```
 
 ## 2. 入口、导航与全局通信
@@ -65,9 +65,9 @@ Vendored Engine
 
 以下文件超过 1,000 行，属于高风险热点，遵循**绞杀者模式（只抽不堆、先补单测再搬移、重构与新需求分提交）**：
 
-1. `ui/reader/ReaderViewModel.kt`（~3,200 行）→ 建议按 `ReaderTtsController`、`ReaderAnnotationController`、`ReaderPaginationCache`、`ReaderSearchController`、`ReadingSessionTracker` 逐步拆出。
-2. `ui/settings/SettingsScreen.kt`（~1,730 行）→ 按设置面板分组拆成独立 Section Composable。
-3. `ui/reader/ReaderScreen.kt`（~1,680 行）→ 按顶底栏、弹窗面板、选词浮层、TTS 胶囊拆分。
-4. `data/importer/BookImporter.kt`（~1,560 行）→ 逐步拆出纯 JVM 可测的 `TxtCleaner`、`ChapterDetector`、`EpubRepairer`、`DocxDocExtractor`。
-5. `data/repository/ChatRepositoryImpl.kt`（~1,320 行）→ 拆出 `BookChunker` 与 `HybridRetriever`。
-6. `ui/chat/ChatViewModel.kt`（~1,210 行）→ 拆出流式响应状态机与参考书检索编排。
+1. `ui/reader/ReaderViewModel.kt`（~3,300+ 行）→ 建议按 `ReaderTtsController`、`ReaderAnnotationController`、`ReaderPaginationCache`、`ReaderSearchController`、`ReadingSessionTracker` 逐步拆出。
+2. `data/importer/BookImporter.kt`（~1,560 行）→ 逐步拆出纯 JVM 可测的 `TxtCleaner`、`ChapterDetector`、`EpubRepairer`、`DocxDocExtractor`。
+3. `data/repository/ChatRepositoryImpl.kt`（~1,320 行）→ 拆出 `BookChunker` 与 `HybridRetriever`。
+4. `ui/chat/ChatViewModel.kt`（~1,210 行）→ 拆出流式响应状态机与参考书检索编排。
+
+> **已完成拆分移出热点**：`ui/reader/ReaderScreen.kt`（已拆出 `ReaderOverlays.kt` 与 `ReaderSheets.kt`）、`ui/settings/SettingsScreen.kt`（已拆分为首页 + `SettingsComponents` / `SettingsSheets` / `SettingsAiScreen` / `SettingsTtsScreen` / `SettingsRecommendScreen` / `SettingsStorageScreen`）。
