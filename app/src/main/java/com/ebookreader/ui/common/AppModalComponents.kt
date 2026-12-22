@@ -1,5 +1,6 @@
 package com.ebookreader.ui.common
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -21,7 +22,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalBottomSheet
@@ -37,6 +41,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -294,4 +299,95 @@ internal fun AppConfirmDialogCard(
             }
         }
     }
+}
+
+/**
+ * 1999 馆藏风格统一下拉菜单（微磨砂羊皮/胡桃底 + 古铜细描边 + 可选英文小标）。
+ */
+@Composable
+fun AppDropdownMenu(
+    expanded: Boolean,
+    onDismissRequest: () -> Unit,
+    modifier: Modifier = Modifier,
+    headerLabel: String? = null,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    DropdownMenu(
+        expanded = expanded,
+        onDismissRequest = onDismissRequest,
+        modifier = modifier,
+        shape = RoundedCornerShape(EBookTheme.radius.floating),
+        containerColor = EBookTheme.colors.surfacePrimary.copy(alpha = 0.97f),
+        border = BorderStroke(0.75.dp, EBookTheme.colors.divider),
+        tonalElevation = 0.dp,
+        shadowElevation = 6.dp,
+    ) {
+        if (!headerLabel.isNullOrBlank()) {
+            Text(
+                text = "✦ $headerLabel",
+                fontSize = 9.sp,
+                fontWeight = FontWeight.Medium,
+                letterSpacing = 1.6.sp,
+                color = EBookTheme.colors.accent.copy(alpha = 0.78f),
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp),
+            )
+            HorizontalDivider(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp),
+                thickness = 0.5.dp,
+                color = EBookTheme.colors.divider,
+            )
+        }
+        content()
+    }
+}
+
+/** 统一弹出菜单项：支持细线图标、当前选中 `✦` 标记与危险操作警示色。 */
+@Composable
+fun AppDropdownMenuItem(
+    text: String,
+    onClick: () -> Unit,
+    icon: ImageVector? = null,
+    selected: Boolean = false,
+    isDanger: Boolean = false,
+    enabled: Boolean = true,
+) {
+    val contentColor = when {
+        !enabled -> EBookTheme.colors.textTertiary
+        isDanger -> EBookTheme.colors.danger
+        selected -> EBookTheme.colors.accent
+        else -> EBookTheme.colors.textPrimary
+    }
+    DropdownMenuItem(
+        text = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (selected) {
+                    Text(
+                        text = "✦",
+                        fontSize = 9.sp,
+                        color = contentColor,
+                        modifier = Modifier.padding(end = 6.dp),
+                    )
+                }
+                Text(
+                    text = text,
+                    fontSize = 14.sp,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                    color = contentColor,
+                )
+            }
+        },
+        leadingIcon = if (icon != null) {
+            {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    modifier = Modifier.size(17.dp),
+                    tint = contentColor,
+                )
+            }
+        } else null,
+        onClick = onClick,
+        enabled = enabled,
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+    )
 }

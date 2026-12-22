@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -82,6 +83,8 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.ebookreader.ui.common.AppBottomSheet
 import com.ebookreader.ui.common.AppConfirmDialog
+import com.ebookreader.ui.common.AppDropdownMenu
+import com.ebookreader.ui.common.AppDropdownMenuItem
 import com.ebookreader.ui.common.ArcaneDivider
 import com.ebookreader.ui.common.ArcaneIcons
 import com.ebookreader.ui.common.archivalPaperBackground
@@ -456,14 +459,26 @@ fun BookDetailScreen(
                         IconButton(onClick = { showMenu = true }) {
                             Icon(ArcaneIcons.DiamondMore, contentDescription = "更多", Modifier.size(19.dp))
                         }
-                        DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
-                            DropdownMenuItem(
-                                text = { Text("更新") },
-                                onClick = { showMenu = false; updateFilePicker.launch(arrayOf("*/*")) },
+                        AppDropdownMenu(
+                            expanded = showMenu,
+                            onDismissRequest = { showMenu = false },
+                            headerLabel = "ACTIONS",
+                        ) {
+                            AppDropdownMenuItem(
+                                text = "更新书籍文件",
+                                icon = ArcaneIcons.TimeRewind,
                                 enabled = !isUpdating,
+                                onClick = { showMenu = false; updateFilePicker.launch(arrayOf("*/*")) },
                             )
-                            DropdownMenuItem(
-                                text = { Text("删除") },
+                            HorizontalDivider(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp),
+                                thickness = 0.5.dp,
+                                color = EBookTheme.colors.divider,
+                            )
+                            AppDropdownMenuItem(
+                                text = "删除书籍",
+                                icon = ArcaneIcons.TrashCanister,
+                                isDanger = true,
                                 onClick = { showMenu = false; showDeleteDialog = true },
                             )
                         }
@@ -629,6 +644,7 @@ fun BookDetailScreen(
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(EBookTheme.radius.sheet))
                     .background(EBookTheme.colors.surfacePrimary)
+                    .border(0.75.dp, EBookTheme.colors.divider, RoundedCornerShape(EBookTheme.radius.sheet))
                     .padding(EBookTheme.spacing.lg),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {

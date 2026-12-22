@@ -116,9 +116,9 @@ internal fun CustomSelectionOverlay(
             )
         }
 
-        // 2 行 × 3 列紧凑浮层（方向 A：面积较旧版缩小约 40%，保留完整中文标签）
-        val menuWidth = 180.dp
-        val menuHeight = 84.dp
+        // 2 行 × 3 列紧凑浮层（6 项带图标与中文标签，兼顾清晰度与防误触）
+        val menuWidth = 224.dp
+        val menuHeight = 116.dp
         val menuX = (rect.left + (rect.right - rect.left) / 2 - menuWidth / 2)
             .coerceIn(0.dp, (maxWidth - menuWidth).coerceAtLeast(0.dp))
 
@@ -201,7 +201,7 @@ internal fun SelectionFloatingMenu(
 ) {
     Card(
         modifier = modifier,
-        shape = RoundedCornerShape(10.dp),
+        shape = RoundedCornerShape(EBookTheme.radius.floating),
         border = BorderStroke(0.75.dp, EBookTheme.colors.divider),
         colors = CardDefaults.cardColors(
             containerColor = EBookTheme.colors.surfacePrimary.copy(alpha = 0.96f),
@@ -209,15 +209,15 @@ internal fun SelectionFloatingMenu(
         elevation = CardDefaults.cardElevation(defaultElevation = 6.dp),
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
-            verticalArrangement = Arrangement.spacedBy(1.dp),
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = EBookTheme.spacing.xs),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(1.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                 SelectionActionItem(ArcaneIcons.CopySheets, "复制", onCopy)
                 SelectionActionItem(ArcaneIcons.ShareConstellation, "分享", onShare)
                 SelectionActionItem(ArcaneIcons.OpenTome, "词典", onDictionary)
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(1.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                 SelectionActionItem(ArcaneIcons.HighlightMarker, "划线", onHighlight)
                 SelectionActionItem(ArcaneIcons.DialogueScroll, "批注", onAnnotate)
                 SelectionActionItem(ArcaneIcons.ChapterHeading, "新建标题", onNewChapterTitle)
@@ -234,23 +234,22 @@ private fun SelectionActionItem(
 ) {
     Column(
         modifier = Modifier
-            .width(56.dp)
+            .width(68.dp)
             .clip(RoundedCornerShape(EBookTheme.radius.small))
             .clickable(onClick = onClick)
-            .padding(vertical = 4.dp),
+            .padding(vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(2.dp),
+        verticalArrangement = Arrangement.spacedBy(3.dp),
     ) {
         Icon(
             imageVector = icon,
             contentDescription = label,
             tint = EBookTheme.colors.accent,
-            modifier = Modifier.size(15.dp),
+            modifier = Modifier.size(18.dp),
         )
         Text(
             text = label,
-            fontSize = 10.sp,
-            lineHeight = 13.sp,
+            style = EBookTheme.typography.caption,
             color = EBookTheme.colors.textPrimary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,

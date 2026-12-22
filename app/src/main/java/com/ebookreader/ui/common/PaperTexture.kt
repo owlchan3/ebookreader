@@ -1,159 +1,230 @@
 package com.ebookreader.ui.common
 
+import android.graphics.Bitmap
+import android.graphics.BitmapShader
+import android.graphics.Canvas as AndroidCanvas
+import android.graphics.Matrix
+import android.graphics.Paint
+import android.graphics.Shader
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.ImageShader
 import androidx.compose.ui.graphics.ShaderBrush
-import androidx.compose.ui.graphics.TileMode
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.luminance
-import android.graphics.Bitmap
-import android.graphics.Canvas as AndroidCanvas
-import android.graphics.Paint
 
 /**
- * 轻量级程序化纸张肌理工具（确定性伪随机平铺 128×128 瓦片，启动后仅生成一次并全局缓存）。
+ * 轻量级程序化特种纸 / 宣纸肌理工具。
  *
- * - [archivalPaperBackground]：用于书架、详情、设置等主界面的温润纸面底色 + 微渐变 + 细纸纤维。
- * - [readerPaperTextureOverlay]：用于阅读器内页的无交互纸纹与极微页边暗角（不挂载任何 pointerInput）。
+ * 采用 `256 × 256` 无缝周期值噪声（双层纸浆云纹 + 全覆盖细微纸齿 + 棉麻长纤维），
+ * 并通过 [Matrix] 将平铺尺度放大至 `1.75f`，确保在高 DPI 手机屏幕上呈现自然可辨的真实纸感。
  */
 object PaperTexture {
-    private const val TILE_SIZE = 128
+    private const val TILE_SIZE = 256
+    private const val DISPLAY_SCALE = 1.75f
 
-    private val lightPaperTile: ImageBitmap by lazy { generateLightTile() }
-    private val darkPaperTile: ImageBitmap by lazy { generateDarkTile() }
-
-    val lightBrush: ShaderBrush by lazy {
-        ShaderBrush(ImageShader(lightPaperTile, TileMode.Repeated, TileMode.Repeated))
+    private val lightShellBrush: ShaderBrush by lazy {
+        buildBrush(generatePaperTile(isDark = false, intense = true))
+    }
+    private val darkShellBrush: ShaderBrush by lazy {
+        buildBrush(generatePaperTile(isDark = true, intense = true))
+    }
+    private val lightReaderBrush: ShaderBrush by lazy {
+        buildBrush(generatePaperTile(isDark = false, intense = false))
+    }
+    private val darkReaderBrush: ShaderBrush by lazy {
+        buildBrush(generatePaperTile(isDark = true, intense = false))
     }
 
-    val darkBrush: ShaderBrush by lazy {
-        ShaderBrush(ImageShader(darkPaperTile, TileMode.Repeated, TileMode.Repeated))
+    private fun buildBrush(bitmap: Bitmap): ShaderBrush {
+        val shader = BitmapShader(bitmap, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT)
+        val matrix = Matrix().apply { setScale(DISPLAY_SCALE, DISPLAY_SCALE) }
+        shader.setLocalMatrix(matrix)
+        return ShaderBrush(shader)
     }
 
-    private fun generateLightTile(): ImageBitmap {
+    private fun generatePaperTile(isDark: Boolean, intense: Boolean): Bitmap {
         val bitmap = Bitmap.createBitmap(TILE_SIZE, TILE_SIZE, Bitmap.Config.ARGB_8888)
+        val pixels = IntArray(TILE_SIZE * TILE_SIZE)
+        var state = if (isDark) 0x19991107L else 0x19990421L
+
+        fun nextInt(bound: Int): Int {
+            state = state * 6364136223846793005L + 1442695040888963407L
+            val positive = (state ushr 33).toInt() and 0x7FFFFFFF
+            return positive % bound
+        }
+
+        fun makeGrid(gridSize: Int): FloatArray {
+            val g = FloatArray(gridSize * gridSize)
+            for (i in g.indices) g[i] = nextInt(1000) / 1000f
+            return g
+        }
+
+        fun samplePeriodic(grid: FloatArray, gridSize: Int, x: Int, y: Int): Float {
+            val fx = x * gridSize.toFloat() / TILE_SIZE
+            val fy = y * gridSize.toFloat() / TILE_SIZE
+            val x0 = fx.toInt() % gridSize
+            val y0 = fy.toInt() % gridSize
+            val x1 = (x0 + 1) % gridSize
+            val y1 = (y0 + 1) % gridSize
+            val tx = fx - fx.toInt()
+            val ty = fy - fy.toInt()
+            // Smoothstep
+            val sx = tx * tx * (3f - 2f * tx)
+            val sy = ty * ty * (3f - 2f * ty)
+            val v00 = grid[y0 * gridSize + x0]
+            val v10 = grid[y0 * gridSize + x1]
+            val v01 = grid[y1 * gridSize + x0]
+            val v11 = grid[y1 * gridSize + x1]
+            val top = v00 + (v10 - v00) * sx
+            val bot = v01 + (v11 - v01) * sx
+            return top + (bot - top) * sy
+        }
+
+        // 双层无缝周期云纹网格（模拟手工纸浆厚度不均）
+        val coarse = makeGrid(16)
+        val medium = makeGrid(32)
+        val scale = if (intense) 1.0f else 0.68f
+
+        for (y in 0 until TILE_SIZE) {
+            for (x in 0 until TILE_SIZE) {
+                val m = samplePeriodic(coarse, 16, x, y) * 0.62f +
+                    samplePeriodic(medium, 32, x, y) * 0.38f
+                val grain = nextInt(1000) / 1000f
+                val v = (m * 0.58f + grain * 0.42f) // 0..1
+
+                pixels[y * TILE_SIZE + x] = if (!isDark) {
+                    if (v < 0.54f) {
+                        val t = (0.54f - v) / 0.54f
+                        val alpha = ((8f + t * 20f) * scale).toInt().coerceIn(0, 48)
+                        android.graphics.Color.argb(alpha, 92, 67, 38)
+                    } else {
+                        val t = (v - 0.54f) / 0.46f
+                        val alpha = ((4f + t * 14f) * scale).toInt().coerceIn(0, 32)
+                        android.graphics.Color.argb(alpha, 255, 252, 244)
+                    }
+                } else {
+                    if (v < 0.5f) {
+                        val t = (0.5f - v) / 0.5f
+                        val alpha = ((6f + t * 16f) * scale).toInt().coerceIn(0, 36)
+                        android.graphics.Color.argb(alpha, 0, 0, 0)
+                    } else {
+                        val t = (v - 0.5f) / 0.5f
+                        val alpha = ((5f + t * 15f) * scale).toInt().coerceIn(0, 32)
+                        android.graphics.Color.argb(alpha, 216, 199, 168)
+                    }
+                }
+            }
+        }
+        bitmap.setPixels(pixels, 0, TILE_SIZE, 0, 0, TILE_SIZE, TILE_SIZE)
+
         val canvas = AndroidCanvas(bitmap)
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-        var state = 0x19990421L
-
-        fun nextInt(bound: Int): Int {
-            state = (state * 6364136223846793005L + 1442695040888963407L)
-            val positive = (state ushr 33).toInt() and 0x7FFFFFFF
-            return positive % bound
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
         }
 
-        // 细碎暖褐纸尘颗粒
-        repeat(650) {
+        // 有机棉麻纤维（在 4 个边缘镜像绘制保证无缝平铺）
+        val fiberCount = if (intense) 220 else 150
+        repeat(fiberCount) {
             val x = nextInt(TILE_SIZE).toFloat()
             val y = nextInt(TILE_SIZE).toFloat()
-            val alpha = nextInt(12) // 0..11
-            paint.color = android.graphics.Color.argb(alpha, 92, 67, 38)
-            bitmap.setPixel(x.toInt(), y.toInt(), paint.color)
+            val len = 10f + nextInt(17)
+            val angle = nextInt(360) * Math.PI / 180.0
+            val dx = (kotlin.math.cos(angle) * len).toFloat()
+            val dy = (kotlin.math.sin(angle) * len).toFloat()
+            paint.strokeWidth = 0.9f + (nextInt(9) / 10f)
+            val baseAlpha = if (intense) 18 + nextInt(19) else 10 + nextInt(13)
+            paint.color = if (!isDark) {
+                if (nextInt(4) == 0) android.graphics.Color.argb((baseAlpha * 0.7f).toInt(), 255, 252, 244)
+                else android.graphics.Color.argb(baseAlpha, 92, 67, 38)
+            } else {
+                if (nextInt(3) == 0) android.graphics.Color.argb((baseAlpha * 0.65f).toInt(), 216, 199, 168)
+                else android.graphics.Color.argb(baseAlpha, 0, 0, 0)
+            }
+            for (ox in -1..1) {
+                for (oy in -1..1) {
+                    val sx = x + ox * TILE_SIZE
+                    val sy = y + oy * TILE_SIZE
+                    val ex = sx + dx
+                    val ey = sy + dy
+                    if (ex < -4 || sx > TILE_SIZE + 4 || ey < -4 || sy > TILE_SIZE + 4) continue
+                    canvas.drawLine(sx, sy, ex, ey, paint)
+                }
+            }
         }
 
-        // 稀疏暖白纤维高光点
-        repeat(160) {
-            val x = nextInt(TILE_SIZE)
-            val y = nextInt(TILE_SIZE)
-            val alpha = nextInt(9) // 0..8
-            bitmap.setPixel(x, y, android.graphics.Color.argb(alpha, 255, 252, 244))
+        // 极少量古旧宣纸微斑点
+        val speckCount = if (intense) 180 else 90
+        paint.style = Paint.Style.FILL
+        repeat(speckCount) {
+            val cx = nextInt(TILE_SIZE).toFloat()
+            val cy = nextInt(TILE_SIZE).toFloat()
+            val r = 0.7f + (nextInt(10) / 10f)
+            val alpha = if (intense) 16 + nextInt(18) else 10 + nextInt(12)
+            paint.color = if (!isDark) {
+                android.graphics.Color.argb(alpha, 82, 58, 32)
+            } else {
+                android.graphics.Color.argb(alpha, 212, 190, 152)
+            }
+            canvas.drawCircle(cx, cy, r, paint)
         }
 
-        // 极淡短纸纤维（3–6px）
-        paint.strokeWidth = 0.8f
-        repeat(90) {
-            val x = nextInt(TILE_SIZE).toFloat()
-            val y = nextInt(TILE_SIZE).toFloat()
-            val len = 3f + nextInt(4)
-            val dx = if (nextInt(2) == 0) len else -len
-            val dy = (nextInt(3) - 1).toFloat()
-            val alpha = 5 + nextInt(8) // 5..12
-            paint.color = android.graphics.Color.argb(alpha, 92, 67, 38)
-            canvas.drawLine(x, y, x + dx, y + dy, paint)
-        }
-
-        return bitmap.asImageBitmap()
+        return bitmap
     }
 
-    private fun generateDarkTile(): ImageBitmap {
-        val bitmap = Bitmap.createBitmap(TILE_SIZE, TILE_SIZE, Bitmap.Config.ARGB_8888)
-        var state = 0x19990421L
+    internal fun shellBrush(isDark: Boolean): ShaderBrush =
+        if (isDark) darkShellBrush else lightShellBrush
 
-        fun nextInt(bound: Int): Int {
-            state = (state * 6364136223846793005L + 1442695040888963407L)
-            val positive = (state ushr 33).toInt() and 0x7FFFFFFF
-            return positive % bound
-        }
-
-        // 极淡香槟金尘颗粒
-        repeat(420) {
-            val x = nextInt(TILE_SIZE)
-            val y = nextInt(TILE_SIZE)
-            val alpha = nextInt(9) // 0..8
-            bitmap.setPixel(x, y, android.graphics.Color.argb(alpha, 216, 199, 168))
-        }
-
-        // 深烟墨噪点
-        repeat(380) {
-            val x = nextInt(TILE_SIZE)
-            val y = nextInt(TILE_SIZE)
-            val alpha = nextInt(11) // 0..10
-            bitmap.setPixel(x, y, android.graphics.Color.argb(alpha, 0, 0, 0))
-        }
-
-        return bitmap.asImageBitmap()
-    }
+    internal fun readerBrush(isDark: Boolean): ShaderBrush =
+        if (isDark) darkReaderBrush else lightReaderBrush
 }
 
 /** 判断当前背景色是否属于深色主题，以便在预览与真机环境下自动匹配纸纹。 */
 fun isAppDarkTheme(backgroundColor: Color): Boolean = backgroundColor.luminance() < 0.3f
 
-/** 主界面馆藏纸感背景：底色 + 极淡纵向暖亮微渐变 + 边缘暗角 + 细纸纤维平铺纹理。 */
+/** 主界面馆藏特种纸背景：底色 + 暖光微渐变 + 明显柔和边缘暗角 + 无缝宣纸云纹与棉麻纤维。 */
 fun Modifier.archivalPaperBackground(
     baseColor: Color,
     isDark: Boolean = isAppDarkTheme(baseColor),
 ): Modifier = drawBehind {
     drawRect(color = baseColor)
 
-    val topGlow = if (isDark) Color(0x0AD2B282) else Color(0x0BFFFBF2)
-    val bottomShade = if (isDark) Color(0x12000000) else Color(0x0A5C4326)
+    val topGlow = if (isDark) Color(0x14D2B282) else Color(0x16FFFBF2)
+    val bottomShade = if (isDark) Color(0x1E000000) else Color(0x145C4326)
     drawRect(
         brush = Brush.verticalGradient(
             colors = listOf(topGlow, Color.Transparent, bottomShade),
         ),
     )
 
-    val vignetteEdge = if (isDark) Color(0x14000000) else Color(0x095C4326)
+    drawRect(brush = PaperTexture.shellBrush(isDark))
+
+    val vignetteEdge = if (isDark) Color(0x24000000) else Color(0x185C4326)
     drawRect(
         brush = Brush.radialGradient(
             colors = listOf(Color.Transparent, vignetteEdge),
             center = Offset(size.width / 2f, size.height * 0.42f),
-            radius = (size.maxDimension * 0.78f).coerceAtLeast(1f),
+            radius = (size.maxDimension * 0.76f).coerceAtLeast(1f),
         ),
     )
-
-    drawRect(brush = if (isDark) PaperTexture.darkBrush else PaperTexture.lightBrush)
 }
 
 /**
- * 阅读器内页纸张纹理与极微页边暗角叠加层。
+ * 阅读器内页纸张纹理与柔和页边暗角叠加层。
  * 严格无交互（不添加 pointerInput），不影响 Readium 翻页与自定义选词坐标系。
  */
 fun Modifier.readerPaperTextureOverlay(themeKey: String): Modifier = drawBehind {
     val isDark = themeKey == "dark"
-    drawRect(brush = if (isDark) PaperTexture.darkBrush else PaperTexture.lightBrush)
+    drawRect(brush = PaperTexture.readerBrush(isDark))
 
-    val edgeColor = if (isDark) Color(0x14000000) else Color(0x0D5C4326)
+    val edgeColor = if (isDark) Color(0x20000000) else Color(0x165C4326)
     drawRect(
         brush = Brush.radialGradient(
             colors = listOf(Color.Transparent, edgeColor),
             center = Offset(size.width / 2f, size.height / 2f),
-            radius = (size.maxDimension * 0.76f).coerceAtLeast(1f),
+            radius = (size.maxDimension * 0.75f).coerceAtLeast(1f),
         ),
     )
 }

@@ -106,6 +106,8 @@ import com.ebookreader.domain.model.Tag
 import com.ebookreader.domain.model.TagGroup
 import com.ebookreader.ui.common.AppBottomSheet
 import com.ebookreader.ui.common.AppConfirmDialog
+import com.ebookreader.ui.common.AppDropdownMenu
+import com.ebookreader.ui.common.AppDropdownMenuItem
 import com.ebookreader.ui.common.ArcaneDivider
 import com.ebookreader.ui.common.ArcaneIcons
 import com.ebookreader.ui.common.BookCover
@@ -400,19 +402,31 @@ fun BookshelfScreen(
                                 IconButton(onClick = { showSortMenu = !showSortMenu }) {
                                     Icon(ArcaneIcons.EditorialSort, "排序", Modifier.size(20.dp), tint = EBookTheme.colors.textPrimary)
                                 }
-                                DropdownMenu(expanded = showSortMenu, onDismissRequest = { showSortMenu = false }) {
-                                    DropdownMenuItem(
-                                        text = { Text("最近阅读") },
-                                        onClick = { viewModel.setSortMode(SortMode.RECENT); showSortMenu = false })
-                                    DropdownMenuItem(
-                                        text = { Text("按书名") },
-                                        onClick = { viewModel.setSortMode(SortMode.TITLE); showSortMenu = false })
-                                    DropdownMenuItem(
-                                        text = { Text("按作者") },
-                                        onClick = { viewModel.setSortMode(SortMode.AUTHOR); showSortMenu = false })
-                                    DropdownMenuItem(
-                                        text = { Text("按添加时间") },
-                                        onClick = { viewModel.setSortMode(SortMode.DATE_ADDED); showSortMenu = false })
+                                AppDropdownMenu(
+                                    expanded = showSortMenu,
+                                    onDismissRequest = { showSortMenu = false },
+                                    headerLabel = "SORT BY",
+                                ) {
+                                    AppDropdownMenuItem(
+                                        text = "最近阅读",
+                                        selected = sortMode == SortMode.RECENT,
+                                        onClick = { viewModel.setSortMode(SortMode.RECENT); showSortMenu = false },
+                                    )
+                                    AppDropdownMenuItem(
+                                        text = "按书名",
+                                        selected = sortMode == SortMode.TITLE,
+                                        onClick = { viewModel.setSortMode(SortMode.TITLE); showSortMenu = false },
+                                    )
+                                    AppDropdownMenuItem(
+                                        text = "按作者",
+                                        selected = sortMode == SortMode.AUTHOR,
+                                        onClick = { viewModel.setSortMode(SortMode.AUTHOR); showSortMenu = false },
+                                    )
+                                    AppDropdownMenuItem(
+                                        text = "按添加时间",
+                                        selected = sortMode == SortMode.DATE_ADDED,
+                                        onClick = { viewModel.setSortMode(SortMode.DATE_ADDED); showSortMenu = false },
+                                    )
                                 }
                             }
                             IconButton(onClick = {

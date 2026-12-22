@@ -1,7 +1,9 @@
 package com.ebookreader.ui.settings
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -172,7 +174,7 @@ internal fun SettingsNavigationRow(
     }
 }
 
-/** 带行内开关的设置条目（若提供 [onClick]，点击整行进入二级配置页，右侧开关独立控制启用态）。 */
+/** 带行内开关的设置条目（若提供 [onClick]，左侧导航区显示「配置 ›」提示并以细竖线与右侧开关分隔）。 */
 @Composable
 internal fun SettingsSwitchRow(
     icon: ImageVector,
@@ -182,55 +184,129 @@ internal fun SettingsSwitchRow(
     onCheckedChange: (Boolean) -> Unit,
     onClick: (() -> Unit)? = null,
 ) {
-    val rowModifier = if (onClick != null) {
-        Modifier.fillMaxWidth().clickable(onClick = onClick)
-    } else {
-        Modifier.fillMaxWidth().clickable { onCheckedChange(!checked) }
-    }
-    Row(
-        modifier = rowModifier.padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = if (checked) EBookTheme.colors.accent else EBookTheme.colors.textTertiary,
-            modifier = Modifier.size(20.dp),
-        )
-        Spacer(Modifier.width(16.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.bodyMedium.copy(
-                    fontWeight = FontWeight.Medium,
-                    fontSize = 15.sp,
-                ),
-                color = EBookTheme.colors.textPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (!subtitle.isNullOrBlank()) {
-                Spacer(Modifier.height(2.dp))
+    if (onClick != null) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .clickable(onClick = onClick)
+                    .padding(start = 16.dp, top = 12.dp, bottom = 12.dp, end = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = if (checked) EBookTheme.colors.accent else EBookTheme.colors.textTertiary,
+                    modifier = Modifier.size(20.dp),
+                )
+                Spacer(Modifier.width(16.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 15.sp,
+                        ),
+                        color = EBookTheme.colors.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (!subtitle.isNullOrBlank()) {
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = subtitle,
+                            style = EBookTheme.typography.bodySecondary.copy(fontSize = 12.sp),
+                            color = EBookTheme.colors.textSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                Spacer(Modifier.width(8.dp))
                 Text(
-                    text = subtitle,
-                    style = EBookTheme.typography.bodySecondary.copy(fontSize = 12.sp),
-                    color = EBookTheme.colors.textSecondary,
+                    text = "配置",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = EBookTheme.colors.accent.copy(alpha = 0.85f),
+                )
+                Spacer(Modifier.width(2.dp))
+                Icon(
+                    imageVector = ArcaneIcons.ChevronRight,
+                    contentDescription = null,
+                    tint = EBookTheme.colors.accent.copy(alpha = 0.85f),
+                    modifier = Modifier.size(14.dp),
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .width(0.8.dp)
+                    .height(24.dp)
+                    .background(EBookTheme.colors.divider),
+            )
+            Switch(
+                checked = checked,
+                onCheckedChange = onCheckedChange,
+                modifier = Modifier.padding(start = 12.dp, end = 16.dp),
+                colors = SwitchDefaults.colors(
+                    checkedThumbColor = EBookTheme.colors.onAccent,
+                    checkedTrackColor = EBookTheme.colors.accent,
+                    uncheckedTrackColor = EBookTheme.colors.surfaceElevated,
+                    uncheckedBorderColor = EBookTheme.colors.divider,
+                ),
+            )
+        }
+    } else {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { onCheckedChange(!checked) }
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (checked) EBookTheme.colors.accent else EBookTheme.colors.textTertiary,
+                modifier = Modifier.size(20.dp),
+            )
+            Spacer(Modifier.width(16.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.bodyMedium.copy(
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 15.sp,
+                    ),
+                    color = EBookTheme.colors.textPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                if (!subtitle.isNullOrBlank()) {
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = subtitle,
+                        style = EBookTheme.typography.bodySecondary.copy(fontSize = 12.sp),
+                        color = EBookTheme.colors.textSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
+            Spacer(Modifier.width(10.dp))
+            Switch(
+                checked = checked,
+                onCheckedChange = onCheckedChange,
+                colors = SwitchDefaults.colors(
+                    checkedThumbColor = EBookTheme.colors.onAccent,
+                    checkedTrackColor = EBookTheme.colors.accent,
+                    uncheckedTrackColor = EBookTheme.colors.surfaceElevated,
+                    uncheckedBorderColor = EBookTheme.colors.divider,
+                ),
+            )
         }
-        Spacer(Modifier.width(10.dp))
-        Switch(
-            checked = checked,
-            onCheckedChange = onCheckedChange,
-            colors = SwitchDefaults.colors(
-                checkedThumbColor = EBookTheme.colors.onAccent,
-                checkedTrackColor = EBookTheme.colors.accent,
-                uncheckedTrackColor = EBookTheme.colors.surfaceElevated,
-                uncheckedBorderColor = EBookTheme.colors.divider,
-            ),
-        )
     }
 }
 
