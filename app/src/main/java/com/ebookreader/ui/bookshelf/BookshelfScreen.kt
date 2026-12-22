@@ -5,6 +5,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.verticalScroll
@@ -53,6 +54,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -87,23 +89,23 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
-import coil.compose.AsyncImage
 import com.ebookreader.MainActivity
 import com.ebookreader.di.Injector
 import com.ebookreader.domain.model.Book
 import com.ebookreader.domain.model.Tag
 import com.ebookreader.domain.model.TagGroup
+import com.ebookreader.ui.common.BookCover
 import com.ebookreader.ui.common.VerticalScrollbar
+import com.ebookreader.ui.common.computeCoverProgressFraction
 import com.ebookreader.ui.common.computeScrollFraction
 import com.ebookreader.ui.common.fractionToScrollPosition
 import com.ebookreader.ui.theme.EBookTheme
@@ -237,7 +239,12 @@ fun BookshelfScreen(
                     )
                 }
                 showSearch -> {
-                    Column {
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .background(EBookTheme.colors.background)
+                            .padding(top = EBookTheme.spacing.sm),
+                    ) {
                         // Token-based editor (TAG mode) or text input (TEXT mode)
                         TokenEditor(
                             tokens = tokens,
@@ -248,21 +255,42 @@ fun BookshelfScreen(
                             query = searchQuery,
                             onQueryChange = { viewModel.setSearchQuery(it) },
                             isTagMode = searchMode == SearchMode.TAG,
+                            modifier = Modifier.padding(horizontal = EBookTheme.spacing.md),
                         )
                         // Search mode toggle row with delete/clear buttons
-                        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp),
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = EBookTheme.spacing.lg, vertical = EBookTheme.spacing.xs),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            horizontalArrangement = Arrangement.spacedBy(EBookTheme.spacing.sm),
+                        ) {
                             FilterChip(
                                 selected = searchMode == SearchMode.TEXT,
                                 onClick = { viewModel.toggleSearchMode() },
                                 label = { Text("文本", fontSize = 11.sp) },
+                                shape = RoundedCornerShape(EBookTheme.radius.pill),
+                                border = null,
+                                colors = FilterChipDefaults.filterChipColors(
+                                    containerColor = EBookTheme.colors.surfaceElevated,
+                                    labelColor = EBookTheme.colors.textSecondary,
+                                    selectedContainerColor = EBookTheme.colors.accentContainer,
+                                    selectedLabelColor = EBookTheme.colors.onAccentContainer,
+                                ),
                                 modifier = Modifier.height(28.dp),
                             )
                             FilterChip(
                                 selected = searchMode == SearchMode.TAG,
                                 onClick = { viewModel.toggleSearchMode() },
                                 label = { Text("标签", fontSize = 11.sp) },
+                                shape = RoundedCornerShape(EBookTheme.radius.pill),
+                                border = null,
+                                colors = FilterChipDefaults.filterChipColors(
+                                    containerColor = EBookTheme.colors.surfaceElevated,
+                                    labelColor = EBookTheme.colors.textSecondary,
+                                    selectedContainerColor = EBookTheme.colors.accentContainer,
+                                    selectedLabelColor = EBookTheme.colors.onAccentContainer,
+                                ),
                                 modifier = Modifier.height(28.dp),
                             )
                             Spacer(Modifier.weight(1f))
@@ -283,8 +311,12 @@ fun BookshelfScreen(
                         // TAG mode: operator buttons + tag chips
                         if (searchMode == SearchMode.TAG && allTags.isNotEmpty()) {
                             // Operator buttons: AND, OR, (, )
-                            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = EBookTheme.spacing.lg, vertical = 2.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
                                 SuggestionChip(
                                     onClick = { viewModel.insertAnd() },
                                     label = { Text("AND", fontSize = 11.sp, fontWeight = FontWeight.Bold) },
@@ -327,8 +359,11 @@ fun BookshelfScreen(
                             }
                             // Tag chips to insert
                             Column(
-                                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)
-                                    .height(80.dp).verticalScroll(rememberScrollState())
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = EBookTheme.spacing.lg, vertical = EBookTheme.spacing.xs)
+                                    .height(80.dp)
+                                    .verticalScroll(rememberScrollState())
                             ) {
                                 FlowRow(
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -341,6 +376,8 @@ fun BookshelfScreen(
                                                 selected = isSelected,
                                                 onClick = { viewModel.insertTagName(tag.name) },
                                                 label = { Text(tag.name, fontSize = 12.sp) },
+                                                shape = RoundedCornerShape(EBookTheme.radius.pill),
+                                                border = null,
                                                 colors = if (tag.isReadTag || tag.isPinTag) {
                                                     FilterChipDefaults.filterChipColors(
                                                         containerColor = readTagColors.container,
@@ -348,7 +385,12 @@ fun BookshelfScreen(
                                                         selectedContainerColor = readTagColors.selectedContainer,
                                                         selectedLabelColor = readTagColors.selectedLabel,
                                                     )
-                                                } else FilterChipDefaults.filterChipColors(),
+                                                } else FilterChipDefaults.filterChipColors(
+                                                    containerColor = EBookTheme.colors.surfaceElevated,
+                                                    labelColor = EBookTheme.colors.textSecondary,
+                                                    selectedContainerColor = EBookTheme.colors.accentContainer,
+                                                    selectedLabelColor = EBookTheme.colors.onAccentContainer,
+                                                ),
                                                 modifier = Modifier.height(30.dp),
                                             )
                                         }
@@ -356,14 +398,15 @@ fun BookshelfScreen(
                                 }
                             }
                         }
+                        HorizontalDivider(color = EBookTheme.colors.divider)
                     }
                 }
                 else -> {
                     TopAppBar(
-                        title = { Text("我的书架", fontWeight = FontWeight.Bold) },
+                        title = { Text("我的书架", style = MaterialTheme.typography.titleLarge) },
                         colors = TopAppBarDefaults.topAppBarColors(
-                            containerColor = MaterialTheme.colorScheme.background,
-                            titleContentColor = MaterialTheme.colorScheme.primary,
+                            containerColor = EBookTheme.colors.background,
+                            titleContentColor = EBookTheme.colors.textPrimary,
                         ),
                         actions = {
                             IconButton(onClick = { viewModel.openSearch() }) {
@@ -401,17 +444,34 @@ fun BookshelfScreen(
         },
         snackbarHost = { SnackbarHost(snackbarHostState) },
     ) { padding ->
-        Column(Modifier.fillMaxSize().padding(top = padding.calculateTopPadding() + 4.dp)) {
-            // Tag group tabs — always visible as bookshelves
+        Column(Modifier.fillMaxSize().padding(top = padding.calculateTopPadding())) {
+            // 命名书架快捷筛选栏：无边框温润胶囊，左右边距与下方书架网格严格对齐
             if (tagGroups.isNotEmpty() && !isSelectionMode) {
                 Row(
-                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = EBookTheme.spacing.lg, vertical = EBookTheme.spacing.xs),
+                    horizontalArrangement = Arrangement.spacedBy(EBookTheme.spacing.sm),
                 ) {
+                    val shelfChipColors = FilterChipDefaults.filterChipColors(
+                        containerColor = EBookTheme.colors.surfaceElevated,
+                        labelColor = EBookTheme.colors.textSecondary,
+                        selectedContainerColor = EBookTheme.colors.accentContainer,
+                        selectedLabelColor = EBookTheme.colors.onAccentContainer,
+                    )
                     FilterChip(
                         selected = selectedTagGroupId == null,
                         onClick = { viewModel.clearTagGroup() },
-                        label = { Text("全部") },
+                        shape = RoundedCornerShape(EBookTheme.radius.pill),
+                        border = null,
+                        colors = shelfChipColors,
+                        label = {
+                            Text(
+                                "全部",
+                                fontWeight = if (selectedTagGroupId == null) FontWeight.SemiBold else FontWeight.Normal,
+                            )
+                        },
                     )
                     tagGroups.forEach { group ->
                         val isActive = selectedTagGroupId == group.id
@@ -421,11 +481,20 @@ fun BookshelfScreen(
                                 if (isActive) viewModel.clearTagGroup()
                                 else viewModel.selectTagGroup(group)
                             },
-                            label = { Text(group.name, maxLines = 1) },
+                            shape = RoundedCornerShape(EBookTheme.radius.pill),
+                            border = null,
+                            colors = shelfChipColors,
+                            label = {
+                                Text(
+                                    group.name,
+                                    maxLines = 1,
+                                    fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal,
+                                )
+                            },
                         )
                     }
                 }
-                Spacer(Modifier.height(4.dp))
+                Spacer(Modifier.height(EBookTheme.spacing.xs))
             }
 
 
@@ -434,9 +503,10 @@ fun BookshelfScreen(
                 Box(Modifier.fillMaxSize().weight(1f), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Icon(Icons.AutoMirrored.Filled.MenuBook, null, Modifier.size(64.dp),
-                            tint = EBookTheme.colors.accent.copy(alpha = 0.5f))
+                            tint = EBookTheme.colors.accent.copy(alpha = 0.4f))
                         Spacer(Modifier.height(EBookTheme.spacing.lg))
-                        Text("书架空空如也", color = EBookTheme.colors.textSecondary, fontSize = 18.sp)
+                        Text("书架空空如也", style = EBookTheme.typography.sectionTitle, color = EBookTheme.colors.textSecondary)
+                        Spacer(Modifier.height(EBookTheme.spacing.xs))
                         Text("点击右上角 + 导入你的第一本书",
                             color = EBookTheme.colors.textTertiary, fontSize = 14.sp)
                     }
@@ -445,9 +515,14 @@ fun BookshelfScreen(
                 Box(Modifier.weight(1f)) {
                     LazyVerticalGrid(
                         columns = GridCells.Fixed(3),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        contentPadding = PaddingValues(
+                            start = EBookTheme.spacing.lg,
+                            end = EBookTheme.spacing.lg,
+                            top = EBookTheme.spacing.sm,
+                            bottom = EBookTheme.spacing.xl,
+                        ),
+                        horizontalArrangement = Arrangement.spacedBy(EBookTheme.spacing.lg),
+                        verticalArrangement = Arrangement.spacedBy(20.dp),
                         modifier = Modifier.fillMaxSize(),
                         state = gridState,
                     ) {
@@ -634,90 +709,127 @@ internal fun BookCard(
     onClick: () -> Unit,
     onLongClick: () -> Unit,
 ) {
-    Card(
-        modifier = Modifier.fillMaxWidth().combinedClickable(onClick = onClick, onLongClick = onLongClick),
-        shape = RoundedCornerShape(EBookTheme.radius.card),
-        colors = CardDefaults.cardColors(
-            containerColor = if (isSelected) EBookTheme.colors.accentContainer
-            else EBookTheme.colors.surfacePrimary
-        ),
-        elevation = CardDefaults.cardElevation(defaultElevation = if (isSelected) 2.dp else 1.dp),
+    val hasStarted = book.currentPage > 0 || book.lastReadTimestamp > 0L || !book.currentLocator.isNullOrEmpty()
+    val progressFraction = if (showProgress) {
+        computeCoverProgressFraction(
+            currentPage = book.currentPage,
+            totalPages = book.totalPages,
+            hasStarted = hasStarted,
+        )
+    } else null
+
+    val coverShape = RoundedCornerShape(EBookTheme.radius.bookCover)
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(EBookTheme.radius.small))
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick),
     ) {
-        Box {
-            Column(modifier = Modifier.padding(6.dp)) {
-                Box(
-                    Modifier
-                        .fillMaxWidth()
-                        .aspectRatio(0.75f)
-                        .clip(RoundedCornerShape(EBookTheme.radius.bookCover))
-                        .background(EBookTheme.colors.surfaceElevated),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (book.coverPath != null) {
-                        AsyncImage(model = book.coverPath, contentDescription = book.title,
-                            modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                    } else {
-                        Icon(Icons.AutoMirrored.Filled.MenuBook, null, Modifier.size(36.dp),
-                            tint = EBookTheme.colors.accent.copy(alpha = 0.5f))
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(0.72f)
+                .alpha(if (isSelectionMode && !isSelected) 0.80f else 1f),
+        ) {
+            BookCover(
+                title = book.title,
+                author = book.author,
+                format = book.format,
+                coverModel = book.coverPath,
+                progressFraction = progressFraction,
+                elevation = if (isSelected) 5.dp else 3.dp,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(
+                        if (isSelected) {
+                            Modifier.border(2.dp, EBookTheme.colors.accent, coverShape)
+                        } else Modifier
+                    ),
+            )
+            if (isSelectionMode) {
+                if (isSelected) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(6.dp)
+                            .size(22.dp)
+                            .background(EBookTheme.colors.surfacePrimary, CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            Icons.Default.CheckCircle,
+                            contentDescription = "已选中",
+                            modifier = Modifier.size(22.dp),
+                            tint = EBookTheme.colors.accent,
+                        )
                     }
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(6.dp)
+                            .size(20.dp)
+                            .background(Color.Black.copy(alpha = 0.18f), CircleShape)
+                            .border(1.5.dp, Color.White.copy(alpha = 0.85f), CircleShape),
+                    )
                 }
-                Spacer(Modifier.height(EBookTheme.spacing.xs))
-                Text(book.title, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    style = EBookTheme.typography.bookCardTitle,
-                    color = EBookTheme.colors.textPrimary, textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth())
-                if (book.author.isNotEmpty()) {
-                    Text(book.author, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        style = EBookTheme.typography.caption,
-                        color = EBookTheme.colors.textSecondary,
-                        textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
-                }
-                // 始终显示 / 始终不显示由设置页控制：两种状态下所有卡片高度一致。
-                // 未读过的书 totalPages 还是 0，按 0% 显示（与「始终显示」选项说明一致）。
-                if (showProgress) {
-                    val percent = if (book.totalPages > 0)
-                        (book.currentPage + 1).coerceAtMost(book.totalPages) * 100 / book.totalPages
-                    else 0
-                    Text("$percent%",
-                        style = EBookTheme.typography.numericCaption,
-                        color = EBookTheme.colors.accent.copy(alpha = 0.8f),
-                        textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
-                }
-            }
-            if (isSelectionMode && isSelected) {
-                Icon(Icons.Default.CheckCircle, null,
-                    modifier = Modifier.align(Alignment.TopEnd).padding(EBookTheme.spacing.xs),
-                    tint = EBookTheme.colors.accent)
             }
         }
+        Spacer(Modifier.height(EBookTheme.spacing.sm))
+        Text(
+            text = book.title,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            style = EBookTheme.typography.bookCardTitle,
+            color = EBookTheme.colors.textPrimary,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Text(
+            text = book.author.ifBlank { " " },
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            style = EBookTheme.typography.caption,
+            color = EBookTheme.colors.textSecondary,
+            modifier = Modifier.fillMaxWidth(),
+        )
     }
 }
 
 @Composable
 private fun ImportingCard(progress: Pair<Int, Int>?) {
-    Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(EBookTheme.radius.card),
-        colors = CardDefaults.cardColors(containerColor = EBookTheme.colors.surfaceElevated)) {
-        Column(
-            Modifier.fillMaxWidth().aspectRatio(0.75f).padding(EBookTheme.spacing.md),
-            verticalArrangement = Arrangement.Center,
-            horizontalAlignment = Alignment.CenterHorizontally,
+    Column(Modifier.fillMaxWidth()) {
+        Card(
+            modifier = Modifier.fillMaxWidth().aspectRatio(0.72f),
+            shape = RoundedCornerShape(EBookTheme.radius.bookCover),
+            colors = CardDefaults.cardColors(containerColor = EBookTheme.colors.surfaceElevated),
+            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
         ) {
-            Text("导入中…", style = EBookTheme.typography.bookCardTitle)
-            Spacer(Modifier.height(EBookTheme.spacing.sm))
-            if (progress != null && progress.second > 0) {
-                LinearProgressIndicator(
-                    progress = { progress.first.toFloat() / progress.second },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    "${progress.first} / ${progress.second}",
-                    style = EBookTheme.typography.numericCaption,
-                    color = EBookTheme.colors.textSecondary,
-                )
-            } else {
-                CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 3.dp)
+            Column(
+                Modifier.fillMaxSize().padding(EBookTheme.spacing.md),
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text("导入中…", style = EBookTheme.typography.bookCardTitle, color = EBookTheme.colors.textPrimary)
+                Spacer(Modifier.height(EBookTheme.spacing.sm))
+                if (progress != null && progress.second > 0) {
+                    LinearProgressIndicator(
+                        progress = { progress.first.toFloat() / progress.second },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "${progress.first} / ${progress.second}",
+                        style = EBookTheme.typography.numericCaption,
+                        color = EBookTheme.colors.textSecondary,
+                    )
+                } else {
+                    CircularProgressIndicator(Modifier.size(26.dp), strokeWidth = 2.5.dp)
+                }
             }
         }
+        Spacer(Modifier.height(EBookTheme.spacing.sm))
+        Text("正在解析书籍", style = EBookTheme.typography.bookCardTitle, color = EBookTheme.colors.textSecondary, maxLines = 1)
+        Text(" ", style = EBookTheme.typography.caption)
     }
 }

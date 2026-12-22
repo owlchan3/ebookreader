@@ -75,10 +75,11 @@ flowchart TD
 
 ## 三、书库卡片显示、文本搜索、排序与批量操作
 
-### 1. 书库 3 列网格卡片与导入进度首格（[BookshelfScreen.kt](../../app/src/main/java/com/ebookreader/ui/bookshelf/BookshelfScreen.kt)）
-- **卡片信息**：3 列固定网格；封面区宽高比 `0.75`（无封面显示占位图标）；书名居中单行省略，作者仅在非空时显示；
-- **阅读进度开关**：实时监听 `ai_plugin_prefs` 的 `bookshelf_show_progress`（默认开启）。开启时底部显示居中百分比 `(currentPage + 1).coerceAtMost(totalPages) * 100 / totalPages`（总页数为 0 时显示 `0%`）；关闭时整行隐藏；
-- **导入进度首格卡片**：正在导入时在网格第 1 格插入「导入中…」卡片，批量导入显示确定进度条与 `已处理 / 总数`，单本导入显示旋转指示器。
+### 1. 书库 3 列网格卡片与导入进度首格（[BookshelfScreen.kt](../../app/src/main/java/com/ebookreader/ui/bookshelf/BookshelfScreen.kt) & [BookCover.kt](../../app/src/main/java/com/ebookreader/ui/common/BookCover.kt)）
+- **无框立体书封与素雅自动书封**：3 列呼吸感网格（左右边距与列间距 `16.dp`、行距 `20.dp`），去除外层白色卡片套框；封面区宽高比 `0.72`，叠加左侧精装书脊折痕微高光与自然投影。无封面（或封面加载失败）时根据书名 FNV-1a 哈希从 `DesignTokens.kt` 的 6 套莫兰迪/宣纸色板自动生成带细内框装帧线、衬线体书名与作者落款的素雅书封；下方左对齐单行书名与单行作者（空作者保留单行占位，保证整行等高以维持 `VerticalScrollbar` 比例精度）；
+- **封面底边极细阅读进度条**：实时监听 `ai_plugin_prefs` 的 `bookshelf_show_progress`（默认开启）。开启且已开始阅读时，在封面底边内嵌一条 `2.5.dp` 极细品牌色进度条（未开卷新书保持封面干净，不占卡片额外文字行高）；
+- **无框命名书架胶囊栏**：顶部快捷书架筛选栏采用无描边圆角胶囊，左右边距与下方网格严格对齐；
+- **导入进度首格卡片**：正在导入时在网格第 1 格插入同比例「导入中…」卡片，批量导入显示确定进度条与 `已处理 / 总数`，单本导入显示旋转指示器。
 
 ### 2. 文本搜索、排序与多选批量操作
 - **文本搜索（`SearchMode.TEXT`）**：将输入框按空白切分为多个关键词，执行**多词 AND 匹配**（每个词都必须命中，忽略大小写），匹配字段为：`书名 (title)`、`作者 (author)`、`格式 (format)`（例如输入 `刘慈欣 epub` 可精准筛出该作者的 EPUB 书）。

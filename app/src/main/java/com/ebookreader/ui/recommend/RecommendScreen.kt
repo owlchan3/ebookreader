@@ -43,14 +43,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
-import coil.compose.AsyncImage
+import com.ebookreader.ui.common.BookCover
+import com.ebookreader.ui.theme.EBookTheme
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -154,28 +154,19 @@ private fun RecommendCard(
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        shape = RoundedCornerShape(EBookTheme.radius.card),
+        colors = CardDefaults.cardColors(containerColor = EBookTheme.colors.surfacePrimary),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
     ) {
-        Row(Modifier.fillMaxWidth().clickable { onClick() }.padding(12.dp)) {
-            // 封面
-            Box(
-                Modifier.width(72.dp).aspectRatio(0.7f).clip(RoundedCornerShape(6.dp)),
-                contentAlignment = Alignment.Center,
-            ) {
-                if (item.cover != null) {
-                    AsyncImage(
-                        model = item.cover,
-                        contentDescription = item.title,
-                        modifier = Modifier.fillMaxSize(),
-                        contentScale = ContentScale.Crop,
-                    )
-                } else {
-                    Icon(Icons.AutoMirrored.Filled.MenuBook, null, Modifier.size(32.dp),
-                        tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.5f))
-                }
-            }
-            Spacer(Modifier.width(12.dp))
+        Row(Modifier.fillMaxWidth().clickable { onClick() }.padding(EBookTheme.spacing.md)) {
+            BookCover(
+                title = item.title,
+                author = item.author,
+                coverModel = item.cover,
+                elevation = 2.dp,
+                modifier = Modifier.width(68.dp).aspectRatio(0.72f),
+            )
+            Spacer(Modifier.width(EBookTheme.spacing.md))
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.Top) {
                     Text(

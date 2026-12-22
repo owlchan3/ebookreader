@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -41,7 +42,10 @@ import com.ebookreader.ui.bookshelf.BookCard
 import com.ebookreader.ui.bookshelf.TagTokenChip
 import com.ebookreader.ui.bookshelf.TokenEditor
 import com.ebookreader.ui.chat.MessageBubble
+import com.ebookreader.ui.common.BookCover
+import com.ebookreader.ui.detail.BookDescriptionSection
 import com.ebookreader.ui.detail.BookDetailHeaderSection
+import com.ebookreader.ui.detail.DetailSegmentedPill
 import com.ebookreader.ui.reader.SelectionFloatingMenu
 import com.ebookreader.ui.settings.PluginItem
 import com.ebookreader.ui.settings.SettingsItem
@@ -155,7 +159,46 @@ private fun ColorSwatch(label: String, color: Color, modifier: Modifier = Modifi
     }
 }
 
-/** 2. 书库书籍卡片（3 列网格态）与布尔标签检索栏预览 */
+/** 2. 无封面书籍「素雅纸感装帧书封」6 色莫兰迪/宣纸画廊预览 */
+@LightDarkPreview
+@Composable
+fun PaperBookCoversGalleryPreview() {
+    val showcase = listOf(
+        Triple("红楼梦", "曹雪芹", 0.42f),
+        Triple("瓦尔登湖", "亨利·戴维·梭罗", 0.78f),
+        Triple("人类群星闪耀时", "斯蒂芬·茨威格", 0f),
+        Triple("宋词三百首笺注", "唐圭璋 笺注", 1.0f),
+        Triple("银河帝国：基地三部曲", "艾萨克·阿西莫夫", 0.18f),
+        Triple("陶庵梦忆", "张岱", 0f),
+    )
+    PreviewCanvas {
+        Text("素雅纸感书封（自动哈希配色）", style = EBookTheme.typography.sectionTitle)
+        Spacer(Modifier.height(EBookTheme.spacing.xs))
+        Text("书脊微高光 + 古籍细内框线 + 底边 2.5dp 极细阅读进度条", style = EBookTheme.typography.caption, color = EBookTheme.colors.textSecondary)
+        Spacer(Modifier.height(EBookTheme.spacing.md))
+        for (rowItems in showcase.chunked(3)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(EBookTheme.spacing.md),
+            ) {
+                rowItems.forEach { (title, author, progress) ->
+                    BookCover(
+                        title = title,
+                        author = author,
+                        format = "EPUB",
+                        progressFraction = progress.takeIf { it > 0f },
+                        modifier = Modifier
+                            .weight(1f)
+                            .aspectRatio(0.72f),
+                    )
+                }
+            }
+            Spacer(Modifier.height(EBookTheme.spacing.md))
+        }
+    }
+}
+
+/** 3. 书库书籍卡片（3 列去白框呼吸网格态）与布尔标签检索栏预览 */
 @LightDarkPreview
 @Composable
 fun BookshelfComponentsPreview() {
@@ -224,7 +267,7 @@ fun BookshelfComponentsPreview() {
     }
 }
 
-/** 3. 书籍详情页头部信息、阅读进度与特殊标签胶囊预览 */
+/** 4. 书籍详情页氛围头图、呼吸感分段与无框胶囊标签预览 */
 @OptIn(ExperimentalLayoutApi::class)
 @LightDarkPreview
 @Composable
@@ -233,7 +276,7 @@ fun BookDetailHeaderPreview() {
         id = 1,
         title = "百年孤独",
         author = "加西亚·马尔克斯",
-        description = "多年以后，面对行刑队，奥雷里亚诺·布恩迪亚上校将会回想起父亲带他去见识冰块的那个遥远的下午。",
+        description = "多年以后，面对行刑队，奥雷里亚诺·布恩迪亚上校将会回想起父亲带他去见识冰块的那个遥远的下午。那时的马孔多是一个二十户人家的村落，泥巴和芦苇盖成的屋子沿河岸排开。",
         filePath = "/books/solitude.epub",
         format = "EPUB",
         totalPages = 420,
@@ -241,47 +284,80 @@ fun BookDetailHeaderPreview() {
         totalReadingTime = 19_800L,
         fileSize = 2_621_440L,
     )
-    PreviewCanvas {
-        BookDetailHeaderSection(
-            book = sampleBook,
-            aiEnabled = true,
-            decomposeStatus = "done",
-            onEnlargeCover = {},
-            onReadClick = {},
-            onDecomposeAction = {},
-        )
-        Spacer(Modifier.height(EBookTheme.spacing.md))
-        HorizontalDivider(color = EBookTheme.colors.divider)
-        Spacer(Modifier.height(EBookTheme.spacing.sm))
-        val specialColors = readTagChipColors()
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(EBookTheme.spacing.sm)) {
-            FilterChip(
-                selected = true,
-                onClick = {},
-                label = { Text(PIN_TAG_NAME) },
-                colors = FilterChipDefaults.filterChipColors(
-                    containerColor = specialColors.container,
-                    labelColor = specialColors.label,
-                    selectedContainerColor = specialColors.selectedContainer,
-                    selectedLabelColor = specialColors.selectedLabel,
-                ),
-            )
-            FilterChip(
-                selected = false,
-                onClick = {},
-                label = { Text(READ_TAG_NAME) },
-                colors = FilterChipDefaults.filterChipColors(
-                    containerColor = specialColors.container,
-                    labelColor = specialColors.label,
-                    selectedContainerColor = specialColors.selectedContainer,
-                    selectedLabelColor = specialColors.selectedLabel,
-                ),
-            )
-            FilterChip(
-                selected = true,
-                onClick = {},
-                label = { Text("魔幻现实主义") },
-            )
+    EBookReaderTheme {
+        Surface(modifier = Modifier.fillMaxWidth(), color = EBookTheme.colors.background) {
+            Column(Modifier.fillMaxWidth()) {
+                BookDetailHeaderSection(
+                    book = sampleBook,
+                    aiEnabled = true,
+                    decomposeStatus = "done",
+                    onEnlargeCover = {},
+                    onReadClick = {},
+                    onDecomposeAction = {},
+                )
+                Column(Modifier.padding(horizontal = EBookTheme.spacing.lg, vertical = EBookTheme.spacing.sm)) {
+                    HorizontalDivider(thickness = 0.5.dp, color = EBookTheme.colors.divider)
+                    Spacer(Modifier.height(EBookTheme.spacing.md))
+                    BookDescriptionSection(description = sampleBook.description)
+                    Spacer(Modifier.height(EBookTheme.spacing.lg))
+                    HorizontalDivider(thickness = 0.5.dp, color = EBookTheme.colors.divider)
+                    Spacer(Modifier.height(EBookTheme.spacing.md))
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text("标签", style = EBookTheme.typography.sectionTitle)
+                        Spacer(Modifier.weight(1f))
+                        DetailSegmentedPill(
+                            firstLabel = "标签",
+                            secondLabel = "关键词",
+                            isSecondSelected = false,
+                            onSelectSecond = {},
+                        )
+                    }
+                    Spacer(Modifier.height(EBookTheme.spacing.sm))
+                    val specialColors = readTagChipColors()
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(EBookTheme.spacing.sm)) {
+                        FilterChip(
+                            selected = true,
+                            onClick = {},
+                            shape = RoundedCornerShape(EBookTheme.radius.pill),
+                            border = null,
+                            label = { Text(PIN_TAG_NAME) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                containerColor = specialColors.container,
+                                labelColor = specialColors.label,
+                                selectedContainerColor = specialColors.selectedContainer,
+                                selectedLabelColor = specialColors.selectedLabel,
+                            ),
+                        )
+                        FilterChip(
+                            selected = false,
+                            onClick = {},
+                            shape = RoundedCornerShape(EBookTheme.radius.pill),
+                            border = null,
+                            label = { Text(READ_TAG_NAME) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                containerColor = specialColors.container,
+                                labelColor = specialColors.label,
+                                selectedContainerColor = specialColors.selectedContainer,
+                                selectedLabelColor = specialColors.selectedLabel,
+                            ),
+                        )
+                        FilterChip(
+                            selected = true,
+                            onClick = {},
+                            shape = RoundedCornerShape(EBookTheme.radius.pill),
+                            border = null,
+                            label = { Text("魔幻现实主义") },
+                            colors = FilterChipDefaults.filterChipColors(
+                                containerColor = EBookTheme.colors.surfaceElevated,
+                                labelColor = EBookTheme.colors.textSecondary,
+                                selectedContainerColor = EBookTheme.colors.accentContainer,
+                                selectedLabelColor = EBookTheme.colors.onAccentContainer,
+                            ),
+                        )
+                    }
+                    Spacer(Modifier.height(EBookTheme.spacing.md))
+                }
+            }
         }
     }
 }

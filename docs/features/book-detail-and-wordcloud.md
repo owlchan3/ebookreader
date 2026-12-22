@@ -2,13 +2,14 @@
 
 本文档说明从书库点击某本书进入「书籍详情页」后的全部功能实现、数据联动规则以及文件清理边界。
 
-> 核心源码：[BookDetailScreen.kt](../../app/src/main/java/com/ebookreader/ui/detail/BookDetailScreen.kt)、[BookDetailViewModel.kt](../../app/src/main/java/com/ebookreader/ui/detail/BookDetailViewModel.kt)、[WordCloud.kt](../../app/src/main/java/com/ebookreader/ui/detail/WordCloud.kt)、[AddRelatedBookDialog.kt](../../app/src/main/java/com/ebookreader/ui/detail/AddRelatedBookDialog.kt)。
+> 核心源码：[BookDetailScreen.kt](../../app/src/main/java/com/ebookreader/ui/detail/BookDetailScreen.kt)、[BookDetailComponents.kt](../../app/src/main/java/com/ebookreader/ui/detail/BookDetailComponents.kt)、[BookDetailViewModel.kt](../../app/src/main/java/com/ebookreader/ui/detail/BookDetailViewModel.kt)、[WordCloud.kt](../../app/src/main/java/com/ebookreader/ui/detail/WordCloud.kt)、[AddRelatedBookDialog.kt](../../app/src/main/java/com/ebookreader/ui/detail/AddRelatedBookDialog.kt)、[BookCover.kt](../../app/src/main/java/com/ebookreader/ui/common/BookCover.kt)。
 
 ---
 
-## 一、封面展示、保存与更换
+## 一、氛围头图、封面展示、保存与更换
 
-- **封面放大预览**：点击详情页封面（`120.dp` 宽、宽高比 `0.7`）弹出 `Dialog` 大图预览（无封面时显示占位图标，当前不支持双指缩放），底部提供「保存到相册」与「更换封面」两个按钮。
+- **全宽封面氛围渐变头图（`BookDetailHeaderSection`）**：有实体封面时底层铺设 `28.dp` 模糊封面图并叠加纵向背景渐变遮罩；无实体封面时提取该书莫兰迪/宣纸书封主色晕染渐变，底部无缝融入页面底色。左侧展示立体装帧 `BookCover`，右侧展示衬线体大书名、作者、格式/体积/阅读时长与内嵌轻量阅读进度条，下方并排呈现「继续阅读 / 开始阅读」主按钮与「AI 拆书」温润次按钮（顶栏书名仅在向下滚动越过头图后才浮现，避免首屏重复）。
+- **封面放大预览**：点击详情页封面弹出 `Dialog` 大图预览（无实体封面时同样高清渲染自动生成的素雅纸感书封），底部提供「保存到相册」（仅在存在实体封面文件时可点）与「更换封面」两个按钮。
 - **保存到相册（`saveCoverToGallery()`）**：
   - 通过 `MediaStore.Images.Media.EXTERNAL_CONTENT_URI` 写入相册（文件名 `cover_${book.title}.jpg`，Android 10+ 附加 `RELATIVE_PATH = Pictures`，已按 `Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q` 做低版本兼容隔离）。
 - **从相册更换封面（`updateCover()`）**：
@@ -21,9 +22,10 @@
 
 - **编辑书籍信息**：顶栏编辑按钮弹窗修改书名、作者、简介；点击「保存」时，如果作者字段有变化，会自动调用 `syncAutoRelationsForBook()` 重建同作者自动关联。
 - **AI 生成简介**：开启 AI 插件时编辑弹窗出现该按钮，取全书前 `1,000` 字调用主模型生成 ≤100 字中文简介并**仅回填到输入框**（需点「保存」才落库）。
-- **标签与关键词双视图切换**：
-  - 详情页中「标签」与「关键词」共享区块，点右上角切换图标互换；
-  - 标签态用 `FlowRow` 展示全库标签（本书已绑定的排在最前），点击即实时增删绑定；「已阅」「置顶」使用专属高亮色；点 `+` 可原地新建并直接绑定标签。
+- **呼吸感简介与分段胶囊切换**：
+  - 简介超过 4 行时支持点击「展开全文 / 收起」平滑过渡；
+  - 详情页中「标签 | 关键词」与「相关 | 推荐」均使用 `DetailSegmentedPill` 二选一分段胶囊直观切换；
+  - 标签态用无描边圆角 `FlowRow` 展示全库标签（本书已绑定的排在最前），点击即实时增删绑定；「已阅」「置顶」使用专属高亮色；点 `+` 可原地新建并直接绑定标签。
 
 ---
 

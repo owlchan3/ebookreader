@@ -53,6 +53,38 @@ data class AppColorPalette(
     val tokenNoText: Color,
     val tokenParenBase: Color,
     val tokenParenText: Color,
+    // ── 无封面书籍自动生成「素雅纸感书封」莫兰迪/宣纸色板（6 套低饱和配色） ──
+    val paperCoverPalettes: List<PaperCoverSwatch>,
+)
+
+/** 单套素雅纸感书封配色：纸面主色、纸面渐变次色、书名墨色与装帧细框线色 */
+@Immutable
+data class PaperCoverSwatch(
+    val paperTop: Color,
+    val paperBottom: Color,
+    val inkPrimary: Color,
+    val inkSecondary: Color,
+    val frameLine: Color,
+)
+
+/** 浅色模式书封色板：素宣米白、竹青豆绿、天青烟蓝、藕荷灰粉、赭石茶褐、松烟银灰 */
+val LightPaperCoverPalettes = listOf(
+    PaperCoverSwatch(Color(0xFFF4EDE1), Color(0xFFE9DFCE), Color(0xFF3A2B20), Color(0xAD3A2B20), Color(0x385B4636)),
+    PaperCoverSwatch(Color(0xFFE6ECE4), Color(0xFFD7E1D5), Color(0xFF26382B), Color(0xAD26382B), Color(0x363A5440)),
+    PaperCoverSwatch(Color(0xFFE4EBEF), Color(0xFFD4DFE7), Color(0xFF233442), Color(0xAD233442), Color(0x36364F63)),
+    PaperCoverSwatch(Color(0xFFEFE6E5), Color(0xFFE3D6D4), Color(0xFF3F2A2C), Color(0xAD3F2A2C), Color(0x36614043)),
+    PaperCoverSwatch(Color(0xFFEFE5D6), Color(0xFFE2D3BE), Color(0xFF3E2B19), Color(0xAD3E2B19), Color(0x3866482B)),
+    PaperCoverSwatch(Color(0xFFEBEBE8), Color(0xFFDEDEDA), Color(0xFF2E3032), Color(0xAD2E3032), Color(0x364A4D50)),
+)
+
+/** 深色模式书封色板：暗宣檀棕、暗竹墨绿、暗夜黛蓝、暗绯紫檀、暗茶古铜、暗砚玄灰 */
+val DarkPaperCoverPalettes = listOf(
+    PaperCoverSwatch(Color(0xFF352E26), Color(0xFF2A241E), Color(0xFFE6DCCE), Color(0xB3E6DCCE), Color(0x38E6DCCE)),
+    PaperCoverSwatch(Color(0xFF27322A), Color(0xFF1F2822), Color(0xFFD3E0D6), Color(0xB3D3E0D6), Color(0x36D3E0D6)),
+    PaperCoverSwatch(Color(0xFF262F38), Color(0xFF1E262E), Color(0xFFD1DEE9), Color(0xB3D1DEE9), Color(0x36D1DEE9)),
+    PaperCoverSwatch(Color(0xFF36292B), Color(0xFF2B2123), Color(0xFFE7D6D8), Color(0xB3E7D6D8), Color(0x36E7D6D8)),
+    PaperCoverSwatch(Color(0xFF372E23), Color(0xFF2C251C), Color(0xFFE7DBC9), Color(0xB3E7DBC9), Color(0x38E7DBC9)),
+    PaperCoverSwatch(Color(0xFF2F3032), Color(0xFF252628), Color(0xFFDDDDDF), Color(0xB3DDDDDF), Color(0x36DDDDDF)),
 )
 
 /** 浅色模式调色盘：宣纸暖米白底 + 书卷深棕墨字 */
@@ -83,6 +115,7 @@ val LightColorTokens = AppColorPalette(
     tokenNoText = Color(0xFFC62828),
     tokenParenBase = Color(0xFF90CAF9),
     tokenParenText = Color(0xFF0D47A1),
+    paperCoverPalettes = LightPaperCoverPalettes,
 )
 
 /** 深色模式调色盘：静谧墨黑底 + 微暖炭卡片 + 暖砂金强调 */
@@ -113,6 +146,7 @@ val DarkColorTokens = AppColorPalette(
     tokenNoText = Color(0xFFFFB4AB),
     tokenParenBase = Color(0xFF4A78A8),
     tokenParenText = Color(0xFFC5E2FA),
+    paperCoverPalettes = DarkPaperCoverPalettes,
 )
 
 /** 圆角规范：真书封面克制微圆角 vs 交互浮层温润圆角 */

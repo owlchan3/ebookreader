@@ -39,8 +39,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.AsyncImage
 import com.ebookreader.domain.model.Book
+import com.ebookreader.ui.common.BookCover
 import com.ebookreader.ui.theme.EBookTheme
 
 @Composable
@@ -104,21 +104,14 @@ fun AddRelatedBookDialog(
                                     .padding(vertical = 6.dp, horizontal = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(width = 36.dp, height = 52.dp)
-                                        .clip(RoundedCornerShape(EBookTheme.radius.bookCover)),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    if (book.coverPath != null)
-                                        AsyncImage(model = book.coverPath, contentDescription = null)
-                                    else
-                                        Icon(
-                                            Icons.AutoMirrored.Filled.MenuBook, null,
-                                            Modifier.size(24.dp),
-                                            tint = EBookTheme.colors.accent.copy(alpha = 0.6f),
-                                        )
-                                }
+                                BookCover(
+                                    title = book.title,
+                                    author = book.author,
+                                    format = book.format,
+                                    coverModel = book.coverPath,
+                                    elevation = 1.dp,
+                                    modifier = Modifier.size(width = 38.dp, height = 54.dp),
+                                )
                                 Spacer(Modifier.width(EBookTheme.spacing.md))
                                 Column(Modifier.weight(1f)) {
                                     Text(
