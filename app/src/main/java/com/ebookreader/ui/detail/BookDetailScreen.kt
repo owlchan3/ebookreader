@@ -89,6 +89,7 @@ import com.ebookreader.ui.common.AppDropdownMenu
 import com.ebookreader.ui.common.AppDropdownMenuItem
 import com.ebookreader.ui.common.ArcaneDivider
 import com.ebookreader.ui.common.ArcaneIcons
+import com.ebookreader.ui.common.LiquidFillChip
 import com.ebookreader.ui.common.archivalPaperBackground
 import com.ebookreader.ui.common.BookCover
 import com.ebookreader.ui.common.EditorialTopBar
@@ -305,41 +306,38 @@ fun BookDetailScreen(
                         }
                     }
                 } else {
+                    val tagHaptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+                    // 仅在首次加载时按选中态排序，避免点击切换标签时胶囊立刻跳位打断液面升降动画
+                    var initialSelectedTagIds by remember(bookId) { mutableStateOf<Set<Long>?>(null) }
+                    LaunchedEffect(tags, allTags) {
+                        if (initialSelectedTagIds == null && (tags.isNotEmpty() || allTags.isNotEmpty())) {
+                            initialSelectedTagIds = tags.map { it.id }.toSet()
+                        }
+                    }
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(EBookTheme.spacing.sm),
-                        verticalArrangement = Arrangement.spacedBy(EBookTheme.spacing.xs),
+                        verticalArrangement = Arrangement.spacedBy(EBookTheme.spacing.sm),
                     ) {
-                        val sortedTags = allTags.sortedByDescending { tags.any { selected -> selected.id == it.id } }
+                        val orderSet = initialSelectedTagIds ?: tags.map { it.id }.toSet()
+                        val sortedTags = allTags.sortedByDescending { it.id in orderSet }
                         sortedTags.forEach { tag ->
                             key(tag.id) {
                                 val isSelected = tags.any { it.id == tag.id }
-                                FilterChip(
+                                val isSpecial = tag.isReadTag || tag.isPinTag
+                                LiquidFillChip(
+                                    label = tag.name,
                                     selected = isSelected,
                                     onClick = {
+                                        tagHaptic.performHapticFeedback(
+                                            androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove,
+                                        )
                                         if (isSelected) viewModel.removeTag(tag.id)
                                         else viewModel.addTag(tag.id)
                                     },
-                                    shape = RoundedCornerShape(EBookTheme.radius.pill),
-                                    border = null,
-                                    label = {
-                                        Text(
-                                            tag.name,
-                                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                                        )
-                                    },
-                                    colors = if (tag.isReadTag || tag.isPinTag) {
-                                        FilterChipDefaults.filterChipColors(
-                                            containerColor = readTagColors.container,
-                                            labelColor = readTagColors.label,
-                                            selectedContainerColor = readTagColors.selectedContainer,
-                                            selectedLabelColor = readTagColors.selectedLabel,
-                                        )
-                                    } else FilterChipDefaults.filterChipColors(
-                                        containerColor = EBookTheme.colors.surfaceElevated,
-                                        labelColor = EBookTheme.colors.textSecondary,
-                                        selectedContainerColor = EBookTheme.colors.accentContainer,
-                                        selectedLabelColor = EBookTheme.colors.onAccentContainer,
-                                    ),
+                                    unselectedContainerColor = if (isSpecial) readTagColors.container else EBookTheme.colors.surfaceElevated,
+                                    selectedContainerColor = if (isSpecial) readTagColors.selectedContainer else EBookTheme.colors.accentContainer,
+                                    unselectedLabelColor = if (isSpecial) readTagColors.label else EBookTheme.colors.textSecondary,
+                                    selectedLabelColor = if (isSpecial) readTagColors.selectedLabel else EBookTheme.colors.onAccentContainer,
                                 )
                             }
                         }

@@ -4,6 +4,8 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -13,6 +15,8 @@ import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.runtime.mutableIntStateOf
+import kotlinx.coroutines.coroutineScope
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
@@ -121,6 +125,7 @@ import com.ebookreader.ui.common.ArcaneDivider
 import com.ebookreader.ui.common.ArcaneIcons
 import com.ebookreader.ui.common.BookCover
 import com.ebookreader.ui.common.EditorialTopBar
+import com.ebookreader.ui.common.LiquidFillChip
 import com.ebookreader.ui.common.VerticalScrollbar
 import com.ebookreader.ui.common.archivalPaperBackground
 import com.ebookreader.ui.common.computeCoverProgressFraction
@@ -175,15 +180,42 @@ fun BookshelfScreen(
     val gridState = rememberLazyGridState()
     val readTagColors = readTagChipColors()
 
-    // 切换排序或标签分组时回到列表顶部。首次组合（含从阅读器返回重新组合）时跳过，
-    // 避免把 LazyGridState 从导航保存状态恢复的滚动位置又重置回顶部。
-    var skipFirstScrollToTop by remember { mutableStateOf(true) }
-    LaunchedEffect(sortMode, selectedTagGroupId) {
-        if (skipFirstScrollToTop) {
-            skipFirstScrollToTop = false
-            return@LaunchedEffect
+    // 切换排序或标签分组时：
+    // 1) 记录切入方向与切换前的书籍集合，覆盖「有相同书」与「完全无重叠」两类动效；
+    // 2) 在切换触发与异步 Room 数据返回后都强制 scrollToItem(0)，彻底消除锚定滞留不回顶问题。
+    val shelfOrder = remember(tagGroups) { listOf<Long?>(null) + tagGroups.map { it.id } }
+    var lastScrollKey by remember { mutableStateOf(sortMode to selectedTagGroupId) }
+    var lastShelfId by remember { mutableStateOf(selectedTagGroupId) }
+    var pendingResetToTop by remember { mutableStateOf(false) }
+    var transitionDir by remember { mutableIntStateOf(1) }
+    var transitionNonce by remember { mutableIntStateOf(0) }
+    var previousBookIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+
+    val currentScrollKey = sortMode to selectedTagGroupId
+    if (currentScrollKey != lastScrollKey) {
+        val oldIdx = shelfOrder.indexOf(lastShelfId)
+        val newIdx = shelfOrder.indexOf(selectedTagGroupId)
+        transitionDir = when {
+            oldIdx >= 0 && newIdx >= 0 && oldIdx != newIdx -> if (newIdx > oldIdx) 1 else -1
+            else -> 1
         }
-        gridState.scrollToItem(0)
+        previousBookIds = books.map { it.id }.toSet()
+        lastScrollKey = currentScrollKey
+        lastShelfId = selectedTagGroupId
+        pendingResetToTop = true
+        transitionNonce++
+    }
+
+    LaunchedEffect(transitionNonce) {
+        if (transitionNonce > 0) {
+            gridState.scrollToItem(0)
+        }
+    }
+    LaunchedEffect(books) {
+        if (pendingResetToTop) {
+            gridState.scrollToItem(0)
+            pendingResetToTop = false
+        }
     }
 
     var showSortMenu by remember { mutableStateOf(false) }
@@ -492,48 +524,35 @@ fun BookshelfScreen(
                         .padding(horizontal = EBookTheme.spacing.lg, vertical = EBookTheme.spacing.xs),
                     horizontalArrangement = Arrangement.spacedBy(EBookTheme.spacing.sm),
                 ) {
-                    val shelfChipColors = FilterChipDefaults.filterChipColors(
-                        containerColor = EBookTheme.colors.surfaceElevated,
-                        labelColor = EBookTheme.colors.textSecondary,
-                        selectedContainerColor = EBookTheme.colors.accentContainer,
-                        selectedLabelColor = EBookTheme.colors.onAccentContainer,
-                    )
-                    FilterChip(
+                    LiquidFillChip(
+                        label = "全部",
                         selected = selectedTagGroupId == null,
                         onClick = {
                             haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
                             viewModel.clearTagGroup()
                         },
-                        shape = RoundedCornerShape(EBookTheme.radius.pill),
-                        border = null,
-                        colors = shelfChipColors,
-                        label = {
-                            Text(
-                                "全部",
-                                fontWeight = if (selectedTagGroupId == null) FontWeight.SemiBold else FontWeight.Normal,
-                            )
-                        },
+                        unselectedContainerColor = EBookTheme.colors.surfaceElevated,
+                        selectedContainerColor = EBookTheme.colors.accentContainer,
+                        unselectedLabelColor = EBookTheme.colors.textSecondary,
+                        selectedLabelColor = EBookTheme.colors.onAccentContainer,
                     )
                     tagGroups.forEach { group ->
-                        val isActive = selectedTagGroupId == group.id
-                        FilterChip(
-                            selected = isActive,
-                            onClick = {
-                                haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
-                                if (isActive) viewModel.clearTagGroup()
-                                else viewModel.selectTagGroup(group)
-                            },
-                            shape = RoundedCornerShape(EBookTheme.radius.pill),
-                            border = null,
-                            colors = shelfChipColors,
-                            label = {
-                                Text(
-                                    group.name,
-                                    maxLines = 1,
-                                    fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal,
-                                )
-                            },
-                        )
+                        key(group.id) {
+                            val isActive = selectedTagGroupId == group.id
+                            LiquidFillChip(
+                                label = group.name,
+                                selected = isActive,
+                                onClick = {
+                                    haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                                    if (isActive) viewModel.clearTagGroup()
+                                    else viewModel.selectTagGroup(group)
+                                },
+                                unselectedContainerColor = EBookTheme.colors.surfaceElevated,
+                                selectedContainerColor = EBookTheme.colors.accentContainer,
+                                unselectedLabelColor = EBookTheme.colors.textSecondary,
+                                selectedLabelColor = EBookTheme.colors.onAccentContainer,
+                            )
+                        }
                     }
                 }
                 Spacer(Modifier.height(EBookTheme.spacing.xs))
@@ -604,12 +623,18 @@ fun BookshelfScreen(
                         state = gridState,
                     ) {
                         if (isImporting) item { ImportingCard(importProgress) }
-                        items(books, key = { it.id }) { book ->
+                        items(books.size, key = { idx -> books[idx].id }) { idx ->
+                            val book = books[idx]
+                            val isEntering = transitionNonce > 0 && book.id !in previousBookIds
                             BookCard(
                                 book = book,
                                 isSelected = book.id in selectedIds,
                                 isSelectionMode = isSelectionMode,
                                 showProgress = showProgress,
+                                transitionNonce = transitionNonce,
+                                transitionDir = transitionDir,
+                                isEntering = isEntering,
+                                staggerIndex = idx,
                                 onClick = {
                                     if (isSelectionMode) viewModel.toggleSelection(book.id)
                                     else onBookClick(book.id)
@@ -619,9 +644,12 @@ fun BookshelfScreen(
                                     viewModel.enterSelectionMode(book.id)
                                 },
                                 modifier = Modifier.animateItem(
-                                    fadeInSpec = tween(200),
-                                    fadeOutSpec = tween(160),
-                                    placementSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                                    fadeInSpec = tween(240),
+                                    fadeOutSpec = tween(180),
+                                    placementSpec = spring(
+                                        dampingRatio = 0.85f,
+                                        stiffness = Spring.StiffnessMediumLow,
+                                    ),
                                 ),
                             )
                         }
@@ -828,6 +856,10 @@ internal fun BookCard(
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     modifier: Modifier = Modifier,
+    transitionNonce: Int = 0,
+    transitionDir: Int = 1,
+    isEntering: Boolean = false,
+    staggerIndex: Int = 0,
 ) {
     val hasStarted = book.currentPage > 0 || book.lastReadTimestamp > 0L || !book.currentLocator.isNullOrEmpty()
     val progressFraction = if (showProgress) {
@@ -850,12 +882,31 @@ internal fun BookCard(
         label = "book_card_press",
     )
 
+    // 切入新书架时，非重叠书籍按方向柔和错峰滑入；重叠书籍保持纯 animateItem 位移不闪烁
+    val enterProgress = remember(book.id) { Animatable(if (isEntering) 0f else 1f) }
+    LaunchedEffect(transitionNonce, isEntering) {
+        if (isEntering) {
+            enterProgress.snapTo(0f)
+            delay((staggerIndex.coerceAtMost(8) * 24L))
+            enterProgress.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
+            )
+        } else {
+            enterProgress.snapTo(1f)
+        }
+    }
+    val ep = enterProgress.value
+
     Column(
         modifier = modifier
             .fillMaxWidth()
             .graphicsLayer {
-                scaleX = pressScale
-                scaleY = pressScale
+                scaleX = pressScale * (0.94f + 0.06f * ep)
+                scaleY = pressScale * (0.94f + 0.06f * ep)
+                alpha = ep
+                translationX = transitionDir * (1f - ep) * 24.dp.toPx()
+                translationY = (1f - ep) * 10.dp.toPx()
             }
             .clip(RoundedCornerShape(EBookTheme.radius.small))
             .combinedClickable(

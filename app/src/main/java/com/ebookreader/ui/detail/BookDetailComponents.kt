@@ -63,6 +63,7 @@ import coil.compose.AsyncImage
 import com.ebookreader.domain.model.Book
 import com.ebookreader.ui.common.ArcaneIcons
 import com.ebookreader.ui.common.BookCover
+import com.ebookreader.ui.common.LiquidDropletSegmentedPill
 import com.ebookreader.ui.common.rememberPaperCoverSwatch
 import com.ebookreader.ui.recommend.RecommendationItem
 import com.ebookreader.ui.theme.EBookTheme
@@ -380,7 +381,7 @@ internal fun BookDescriptionSection(description: String) {
     }
 }
 
-/** 轻量二选一分段胶囊切换器（用于「标签 | 关键词」、「相关书籍 | 推荐书籍」直观切换） */
+/** 轻量二选一分段胶囊切换器（多液滴流向切换动效，用于「标签 | 关键词」、「相关 | 推荐」） */
 @Composable
 internal fun DetailSegmentedPill(
     firstLabel: String,
@@ -388,67 +389,12 @@ internal fun DetailSegmentedPill(
     isSecondSelected: Boolean,
     onSelectSecond: (Boolean) -> Unit,
 ) {
-    val haptic = LocalHapticFeedback.current
-    Row(
-        modifier = Modifier
-            .clip(RoundedCornerShape(EBookTheme.radius.pill))
-            .background(EBookTheme.colors.surfaceElevated)
-            .padding(3.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        SegmentItem(
-            label = firstLabel,
-            selected = !isSecondSelected,
-            onClick = {
-                if (isSecondSelected) {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onSelectSecond(false)
-                }
-            },
-        )
-        SegmentItem(
-            label = secondLabel,
-            selected = isSecondSelected,
-            onClick = {
-                if (!isSecondSelected) {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onSelectSecond(true)
-                }
-            },
-        )
-    }
-}
-
-@Composable
-private fun SegmentItem(
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-) {
-    val bgColor by animateColorAsState(
-        targetValue = if (selected) EBookTheme.colors.surfacePrimary else Color.Transparent,
-        animationSpec = tween(200),
-        label = "segment_bg",
+    LiquidDropletSegmentedPill(
+        firstLabel = firstLabel,
+        secondLabel = secondLabel,
+        isSecondSelected = isSecondSelected,
+        onSelectSecond = onSelectSecond,
     )
-    val textColor by animateColorAsState(
-        targetValue = if (selected) EBookTheme.colors.textPrimary else EBookTheme.colors.textSecondary,
-        animationSpec = tween(180),
-        label = "segment_text",
-    )
-    Box(
-        modifier = Modifier
-            .clip(RoundedCornerShape(EBookTheme.radius.pill))
-            .background(bgColor)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 11.dp, vertical = 4.dp),
-    ) {
-        Text(
-            text = label,
-            fontSize = 12.sp,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-            color = textColor,
-        )
-    }
 }
 
 @Composable
