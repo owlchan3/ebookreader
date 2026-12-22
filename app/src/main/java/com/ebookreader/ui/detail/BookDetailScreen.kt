@@ -89,6 +89,7 @@ import com.ebookreader.ui.common.AppConfirmDialog
 import com.ebookreader.ui.common.AppDropdownMenu
 import com.ebookreader.ui.common.AppDropdownMenuItem
 import com.ebookreader.ui.common.ArcaneDivider
+import com.ebookreader.ui.common.AnimatedFlowItem
 import com.ebookreader.ui.common.ArcaneIcons
 import com.ebookreader.ui.common.LiquidFillChip
 import com.ebookreader.ui.common.archivalPaperBackground
@@ -308,43 +309,46 @@ fun BookDetailScreen(
                     }
                 } else {
                     val tagHaptic = androidx.compose.ui.platform.LocalHapticFeedback.current
-                    // 先让液面升降动画（480ms）在原地完整播放，再延时自动将已选标签排到前列 / 未选标签归回原位
-                    var displaySelectedIds by remember(bookId) { mutableStateOf<Set<Long>?>(null) }
-                    LaunchedEffect(tags, allTags) {
-                        val currentIds = tags.map { it.id }.toSet()
-                        if (displaySelectedIds == null && (tags.isNotEmpty() || allTags.isNotEmpty())) {
-                            displaySelectedIds = currentIds
-                        } else if (displaySelectedIds != null && displaySelectedIds != currentIds) {
-                            kotlinx.coroutines.delay(500L)
-                            displaySelectedIds = currentIds
-                        }
-                    }
+                    val selectedIds = tags.map { it.id }.toSet()
+                    val sortedTags = allTags.sortedByDescending { it.id in selectedIds }
+                    // 先让标签 2D FLIP 飞移归位（280ms），落地后再触发液面升降动画（220ms 延迟）；若位置未变则立即升降
+                    var lastTappedTagId by remember(bookId) { mutableStateOf<Long?>(null) }
+                    var lastTappedMoved by remember(bookId) { mutableStateOf(false) }
+
                     FlowRow(
                         modifier = Modifier.animateContentSize(animationSpec = tween(260)),
                         horizontalArrangement = Arrangement.spacedBy(EBookTheme.spacing.sm),
                         verticalArrangement = Arrangement.spacedBy(EBookTheme.spacing.sm),
                     ) {
-                        val orderSet = displaySelectedIds ?: tags.map { it.id }.toSet()
-                        val sortedTags = allTags.sortedByDescending { it.id in orderSet }
-                        sortedTags.forEach { tag ->
+                        sortedTags.forEachIndexed { currentIdx, tag ->
                             key(tag.id) {
-                                val isSelected = tags.any { it.id == tag.id }
+                                val isSelected = tag.id in selectedIds
                                 val isSpecial = tag.isReadTag || tag.isPinTag
-                                LiquidFillChip(
-                                    label = tag.name,
-                                    selected = isSelected,
-                                    onClick = {
-                                        tagHaptic.performHapticFeedback(
-                                            androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove,
-                                        )
-                                        if (isSelected) viewModel.removeTag(tag.id)
-                                        else viewModel.addTag(tag.id)
-                                    },
-                                    unselectedContainerColor = if (isSpecial) readTagColors.container else EBookTheme.colors.surfaceElevated,
-                                    selectedContainerColor = if (isSpecial) readTagColors.selectedContainer else EBookTheme.colors.accentContainer,
-                                    unselectedLabelColor = if (isSpecial) readTagColors.label else EBookTheme.colors.textSecondary,
-                                    selectedLabelColor = if (isSpecial) readTagColors.selectedLabel else EBookTheme.colors.onAccentContainer,
-                                )
+                                val fillDelay = if (tag.id == lastTappedTagId && lastTappedMoved) 220L else 0L
+                                AnimatedFlowItem(itemKey = tag.id) {
+                                    LiquidFillChip(
+                                        label = tag.name,
+                                        selected = isSelected,
+                                        fillDelayMillis = fillDelay,
+                                        onClick = {
+                                            tagHaptic.performHapticFeedback(
+                                                androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove,
+                                            )
+                                            val nextSelectedIds = if (isSelected) selectedIds - tag.id else selectedIds + tag.id
+                                            val nextIdx = allTags
+                                                .sortedByDescending { it.id in nextSelectedIds }
+                                                .indexOfFirst { it.id == tag.id }
+                                            lastTappedTagId = tag.id
+                                            lastTappedMoved = nextIdx != currentIdx
+                                            if (isSelected) viewModel.removeTag(tag.id)
+                                            else viewModel.addTag(tag.id)
+                                        },
+                                        unselectedContainerColor = if (isSpecial) readTagColors.container else EBookTheme.colors.surfaceElevated,
+                                        selectedContainerColor = if (isSpecial) readTagColors.selectedContainer else EBookTheme.colors.accentContainer,
+                                        unselectedLabelColor = if (isSpecial) readTagColors.label else EBookTheme.colors.textSecondary,
+                                        selectedLabelColor = if (isSpecial) readTagColors.selectedLabel else EBookTheme.colors.onAccentContainer,
+                                    )
+                                }
                             }
                         }
                     }

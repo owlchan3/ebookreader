@@ -4,6 +4,7 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -23,6 +24,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -34,17 +36,23 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.round
 import androidx.compose.ui.unit.sp
 import com.ebookreader.ui.theme.EBookTheme
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.sin
@@ -67,6 +75,7 @@ fun LiquidFillChip(
     modifier: Modifier = Modifier,
     minHeight: Dp = 32.dp,
     horizontalPadding: Dp = 14.dp,
+    fillDelayMillis: Long = 0L,
 ) {
     val fillLevel = remember { Animatable(if (selected) 1f else 0f) }
     val wavePhase = remember { Animatable(0f) }
@@ -77,6 +86,9 @@ fun LiquidFillChip(
             initialized = true
             fillLevel.snapTo(if (selected) 1f else 0f)
             return@LaunchedEffect
+        }
+        if (fillDelayMillis > 0L) {
+            delay(fillDelayMillis)
         }
         coroutineScope {
             launch {
@@ -381,5 +393,50 @@ fun LiquidDropletSegmentedPill(
                 )
             }
         }
+    }
+}
+
+/**
+ * FlowRow 2D FLIP 平滑飞移容器：
+ * 当子项在父级 FlowRow 中因排序或换行发生位置变化时，通过 `onPlaced` 计算相对位移并在 GPU 层平滑滑向新位置
+ * （基于 `positionInParent`，页面滚动不会误触发动画）。
+ */
+@Composable
+fun AnimatedFlowItem(
+    itemKey: Any,
+    modifier: Modifier = Modifier,
+    durationMillis: Int = 280,
+    content: @Composable () -> Unit,
+) {
+    var lastPos by remember(itemKey) { mutableStateOf<IntOffset?>(null) }
+    val animOffset = remember(itemKey) { Animatable(IntOffset.Zero, IntOffset.VectorConverter) }
+    val scope = rememberCoroutineScope()
+
+    Box(
+        modifier = modifier
+            .onPlaced { coordinates ->
+                val newPos = coordinates.positionInParent().round()
+                val prevPos = lastPos
+                if (prevPos != null && prevPos != newPos) {
+                    val currentVisual = prevPos + animOffset.value
+                    val delta = currentVisual - newPos
+                    lastPos = newPos
+                    scope.launch {
+                        animOffset.snapTo(delta)
+                        animOffset.animateTo(
+                            targetValue = IntOffset.Zero,
+                            animationSpec = tween(durationMillis = durationMillis, easing = FastOutSlowInEasing),
+                        )
+                    }
+                } else {
+                    lastPos = newPos
+                }
+            }
+            .graphicsLayer {
+                translationX = animOffset.value.x.toFloat()
+                translationY = animOffset.value.y.toFloat()
+            },
+    ) {
+        content()
     }
 }
