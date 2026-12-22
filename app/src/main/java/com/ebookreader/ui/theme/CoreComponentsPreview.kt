@@ -53,9 +53,11 @@ import com.ebookreader.ui.detail.DetailSegmentedPill
 import com.ebookreader.ui.navigation.bottomNavItems
 import com.ebookreader.ui.navigation.recommendNavItem
 import com.ebookreader.ui.reader.SelectionFloatingMenu
-import com.ebookreader.ui.settings.PluginItem
-import com.ebookreader.ui.settings.SettingsItem
-import com.ebookreader.ui.settings.SettingsSection
+import com.ebookreader.ui.settings.SettingsGroupCard
+import com.ebookreader.ui.settings.SettingsGroupHeader
+import com.ebookreader.ui.settings.SettingsHairlineDivider
+import com.ebookreader.ui.settings.SettingsNavigationRow
+import com.ebookreader.ui.settings.SettingsSwitchRow
 import com.ebookreader.ui.stats.StatCard
 
 /**
@@ -482,27 +484,25 @@ fun ChatAndSettingsPreview() {
             onToggleReasoning = null,
         )
         Spacer(Modifier.height(EBookTheme.spacing.md))
-        SettingsSection("数据与插件")
-        Card(
-            colors = CardDefaults.cardColors(containerColor = EBookTheme.colors.surfacePrimary),
-            elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-        ) {
-            PluginItem(
+        SettingsGroupHeader("拓展功能", "02")
+        SettingsGroupCard {
+            SettingsSwitchRow(
                 icon = ArcaneIcons.ArcaneStar,
-                name = "AI 智能助手",
-                description = "全书检索问答与章节深度拆解",
-                version = "1.0",
-                enabled = true,
-                onToggle = {},
+                title = "AI 智能助手",
+                subtitle = "全书问答、智能简介与 AI 分析",
+                checked = true,
+                onCheckedChange = {},
+                onClick = {},
+            )
+            SettingsHairlineDivider()
+            SettingsNavigationRow(
+                icon = ArcaneIcons.ArchiveCoffer,
+                title = "存储与检索索引",
+                subtitle = "空间详情、清理副本与管理索引",
+                valueText = "186 MB",
+                onClick = {},
             )
         }
-        Spacer(Modifier.height(EBookTheme.spacing.sm))
-        SettingsItem(
-            icon = ArcaneIcons.ArchiveCoffer,
-            title = "导出全库备份",
-            subtitle = "连接成功 · 最近备份于今日 21:30",
-            onClick = {},
-        )
         Spacer(Modifier.height(EBookTheme.spacing.sm))
         Row(horizontalArrangement = Arrangement.spacedBy(EBookTheme.spacing.sm)) {
             StatCard("藏书总量", "128 本", Modifier.weight(1f))

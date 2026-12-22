@@ -14,6 +14,10 @@ sealed class Screen(val route: String) {
     }
     data object Tags : Screen("tags")
     data object Settings : Screen("settings")
+    data object SettingsAi : Screen("settings/ai")
+    data object SettingsTts : Screen("settings/tts")
+    data object SettingsRecommend : Screen("settings/recommend")
+    data object SettingsStorage : Screen("settings/storage")
     data object Chat : Screen("chat/{bookId}") {
         fun createRoute(bookId: Long) = "chat/$bookId"
     }
