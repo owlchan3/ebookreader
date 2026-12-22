@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -103,7 +104,10 @@ import com.ebookreader.di.Injector
 import com.ebookreader.domain.model.Book
 import com.ebookreader.domain.model.Tag
 import com.ebookreader.domain.model.TagGroup
+import com.ebookreader.ui.common.ArcaneDivider
+import com.ebookreader.ui.common.ArcaneIcons
 import com.ebookreader.ui.common.BookCover
+import com.ebookreader.ui.common.EditorialTopBar
 import com.ebookreader.ui.common.VerticalScrollbar
 import com.ebookreader.ui.common.computeCoverProgressFraction
 import com.ebookreader.ui.common.computeScrollFraction
@@ -209,31 +213,33 @@ fun BookshelfScreen(
     }
 
     Scaffold(
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        containerColor = EBookTheme.colors.background,
         topBar = {
             when {
                 isSelectionMode -> {
-                    TopAppBar(
-                        title = { Text("已选 ${selectedIds.size} 本") },
-                        colors = TopAppBarDefaults.topAppBarColors(
-                            containerColor = MaterialTheme.colorScheme.primaryContainer,
-                        ),
+                    EditorialTopBar(
+                        title = "已选 ${selectedIds.size} 本",
+                        archiveCode = "SELECT",
+                        containerColor = EBookTheme.colors.accentContainer,
+                        showBottomRule = true,
                         navigationIcon = {
                             IconButton(onClick = { viewModel.exitSelectionMode() }) {
-                                Icon(Icons.Default.Close, "取消")
+                                Icon(ArcaneIcons.CloseCross, "取消", Modifier.size(20.dp))
                             }
                         },
                         actions = {
                             IconButton(onClick = { viewModel.selectAll() }) {
-                                Icon(Icons.Default.SelectAll, "全选")
+                                Icon(ArcaneIcons.SelectFrame, "全选", Modifier.size(20.dp))
                             }
                             IconButton(onClick = { showBatchTagDialog = true }) {
-                                Icon(Icons.Default.Sell, "标签")
+                                Icon(ArcaneIcons.ArchivalTag, "标签", Modifier.size(20.dp))
                             }
                             IconButton(onClick = { viewModel.associateSelected() }) {
-                                Icon(Icons.Default.Link, "关联")
+                                Icon(ArcaneIcons.ChainLink, "关联", Modifier.size(20.dp))
                             }
                             IconButton(onClick = { showDeleteDialog = true }) {
-                                Icon(Icons.Default.Delete, "删除", tint = MaterialTheme.colorScheme.error)
+                                Icon(ArcaneIcons.TrashCanister, "删除", Modifier.size(20.dp), tint = EBookTheme.colors.danger)
                             }
                         },
                     )
@@ -301,7 +307,7 @@ fun BookshelfScreen(
                                     Text("删除", fontSize = 12.sp)
                                 }
                                 TextButton(onClick = { viewModel.clearTokens() }) {
-                                    Icon(Icons.Default.Delete, null, Modifier.size(16.dp),
+                                    Icon(ArcaneIcons.TrashCanister, null, Modifier.size(15.dp),
                                         tint = MaterialTheme.colorScheme.error)
                                     Spacer(Modifier.width(4.dp))
                                     Text("清空", fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
@@ -352,7 +358,7 @@ fun BookshelfScreen(
                                     modifier = Modifier.height(28.dp),
                                     contentPadding = PaddingValues(horizontal = 6.dp),
                                 ) {
-                                    Icon(Icons.AutoMirrored.Filled.LibraryBooks, null, Modifier.size(16.dp))
+                                    Icon(ArcaneIcons.BookmarkCatalogue, null, Modifier.size(15.dp))
                                     Spacer(Modifier.width(2.dp))
                                     Text("保存", fontSize = 11.sp)
                                 }
@@ -398,36 +404,35 @@ fun BookshelfScreen(
                                 }
                             }
                         }
-                        HorizontalDivider(color = EBookTheme.colors.divider)
+                        ArcaneDivider(Modifier.padding(horizontal = EBookTheme.spacing.lg))
                     }
                 }
                 else -> {
-                    TopAppBar(
-                        title = { Text("我的书架", style = MaterialTheme.typography.titleLarge) },
-                        colors = TopAppBarDefaults.topAppBarColors(
-                            containerColor = EBookTheme.colors.background,
-                            titleContentColor = EBookTheme.colors.textPrimary,
-                        ),
+                    EditorialTopBar(
+                        title = "我的书架",
+                        archiveCode = "ARCHIVE",
                         actions = {
                             IconButton(onClick = { viewModel.openSearch() }) {
-                                Icon(Icons.Default.Search, "搜索")
+                                Icon(ArcaneIcons.SearchLens, "搜索", Modifier.size(20.dp), tint = EBookTheme.colors.textPrimary)
                             }
-                            IconButton(onClick = { showSortMenu = !showSortMenu }) {
-                                Icon(Icons.AutoMirrored.Filled.Sort, "排序")
-                            }
-                            DropdownMenu(expanded = showSortMenu, onDismissRequest = { showSortMenu = false }) {
-                                DropdownMenuItem(
-                                    text = { Text("最近阅读") },
-                                    onClick = { viewModel.setSortMode(SortMode.RECENT); showSortMenu = false })
-                                DropdownMenuItem(
-                                    text = { Text("按书名") },
-                                    onClick = { viewModel.setSortMode(SortMode.TITLE); showSortMenu = false })
-                                DropdownMenuItem(
-                                    text = { Text("按作者") },
-                                    onClick = { viewModel.setSortMode(SortMode.AUTHOR); showSortMenu = false })
-                                DropdownMenuItem(
-                                    text = { Text("按添加时间") },
-                                    onClick = { viewModel.setSortMode(SortMode.DATE_ADDED); showSortMenu = false })
+                            Box {
+                                IconButton(onClick = { showSortMenu = !showSortMenu }) {
+                                    Icon(ArcaneIcons.EditorialSort, "排序", Modifier.size(20.dp), tint = EBookTheme.colors.textPrimary)
+                                }
+                                DropdownMenu(expanded = showSortMenu, onDismissRequest = { showSortMenu = false }) {
+                                    DropdownMenuItem(
+                                        text = { Text("最近阅读") },
+                                        onClick = { viewModel.setSortMode(SortMode.RECENT); showSortMenu = false })
+                                    DropdownMenuItem(
+                                        text = { Text("按书名") },
+                                        onClick = { viewModel.setSortMode(SortMode.TITLE); showSortMenu = false })
+                                    DropdownMenuItem(
+                                        text = { Text("按作者") },
+                                        onClick = { viewModel.setSortMode(SortMode.AUTHOR); showSortMenu = false })
+                                    DropdownMenuItem(
+                                        text = { Text("按添加时间") },
+                                        onClick = { viewModel.setSortMode(SortMode.DATE_ADDED); showSortMenu = false })
+                                }
                             }
                             IconButton(onClick = {
                                 filePickerLauncher.launch(arrayOf(
@@ -435,7 +440,7 @@ fun BookshelfScreen(
                                     "application/x-mobipocket-ebook", "text/plain", "*/*"
                                 ))
                             }) {
-                                Icon(Icons.Default.Add, "导入")
+                                Icon(ArcaneIcons.CrossPlus, "导入", Modifier.size(20.dp), tint = EBookTheme.colors.textPrimary)
                             }
                         },
                     )
@@ -502,8 +507,8 @@ fun BookshelfScreen(
             if (books.isEmpty() && !isImporting) {
                 Box(Modifier.fillMaxSize().weight(1f), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Icon(Icons.AutoMirrored.Filled.MenuBook, null, Modifier.size(64.dp),
-                            tint = EBookTheme.colors.accent.copy(alpha = 0.4f))
+                        Icon(ArcaneIcons.LibraryArchive, null, Modifier.size(56.dp),
+                            tint = EBookTheme.colors.accent.copy(alpha = 0.5f))
                         Spacer(Modifier.height(EBookTheme.spacing.lg))
                         Text("书架空空如也", style = EBookTheme.typography.sectionTitle, color = EBookTheme.colors.textSecondary)
                         Spacer(Modifier.height(EBookTheme.spacing.xs))

@@ -1,7 +1,9 @@
 package com.ebookreader.ui.licenses
 
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
@@ -19,6 +21,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.ebookreader.ui.common.ArcaneIcons
+import com.ebookreader.ui.common.EditorialTopBar
+import com.ebookreader.ui.theme.EBookTheme
 
 // 开源许可：纯文本展示（可长按选中复制），无卡片、无分割线。
 
@@ -107,15 +112,17 @@ private val licensePlainText = licenseListing + "\n\n" + licenseAppendix
 @Composable
 fun LicensesScreen(onBack: () -> Unit) {
     Scaffold(
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        containerColor = EBookTheme.colors.background,
         topBar = {
-            TopAppBar(
-                title = { Text("开源许可") },
+            EditorialTopBar(
+                title = "开源许可",
+                archiveCode = "CODEX",
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回")
+                        Icon(ArcaneIcons.ArrowBack, "返回", Modifier.size(21.dp))
                     }
                 },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
             )
         },
     ) { padding ->

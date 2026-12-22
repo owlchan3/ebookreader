@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -74,10 +75,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.graphics.Color
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.ebookreader.ui.common.ArcaneDivider
+import com.ebookreader.ui.common.ArcaneIcons
 import com.ebookreader.ui.common.BookCover
+import com.ebookreader.ui.common.EditorialTopBar
 import com.ebookreader.ui.theme.EBookTheme
 import com.ebookreader.ui.theme.readTagChipColors
 
@@ -168,114 +173,79 @@ fun BookDetailScreen(
     }
 
     Scaffold(
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         snackbarHost = { SnackbarHost(snackbarHostState) },
         containerColor = EBookTheme.colors.background,
-        topBar = {
-            TopAppBar(
-                title = {
-                    // 首屏头图已展示大书名，仅当向下滚动越过头图标题后才在顶栏浮现书名，消除重复堆砌
-                    if (scrollState.value > 180) {
-                        Text(
-                            text = book?.title ?: "书籍详情",
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            style = EBookTheme.typography.sectionTitle,
-                        )
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = EBookTheme.colors.background),
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
-                    }
-                },
-                actions = {
-                    IconButton(onClick = { showEditDialog = true }) {
-                        Icon(Icons.Default.Edit, contentDescription = "编辑")
-                    }
-                    Box {
-                        IconButton(onClick = { showMenu = true }) {
-                            Icon(Icons.Default.Menu, contentDescription = "更多")
-                        }
-                        DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
-                            DropdownMenuItem(
-                                text = { Text("更新") },
-                                onClick = { showMenu = false; updateFilePicker.launch(arrayOf("*/*")) },
-                                enabled = !isUpdating,
-                            )
-                            DropdownMenuItem(
-                                text = { Text("删除") },
-                                onClick = { showMenu = false; showDeleteDialog = true },
-                            )
-                        }
-                    }
-                },
-            )
-        },
     ) { padding ->
         val currentBook = book ?: return@Scaffold
-        Column(
+        val showCollapsedTitle = scrollState.value > 150
+        Box(
             Modifier
                 .fillMaxSize()
-                .padding(padding)
-                .verticalScroll(scrollState),
+                .padding(padding),
         ) {
-            // 1. 全宽氛围渐变头图 + 立体书封 + 主次行动栏
-            BookDetailHeaderSection(
-                book = currentBook,
-                aiEnabled = viewModel.isAiEnabled(),
-                decomposeStatus = decomposeStatus,
-                onEnlargeCover = { showEnlargeCover = true },
-                onReadClick = onReadClick,
-                onDecomposeAction = {
-                    if (hasDecomposition) {
-                        onDecomposeClick(existingDecomposeBookType)
-                    } else {
-                        showDecomposeDialog = true
-                    }
-                },
-            )
-
-            // 2. 下方无套娃呼吸感分段区
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = EBookTheme.spacing.lg, vertical = EBookTheme.spacing.sm),
+                Modifier
+                    .fillMaxSize()
+                    .verticalScroll(scrollState),
             ) {
-                // ── 简介 ──
-                if (currentBook.description.isNotEmpty()) {
-                    HorizontalDivider(thickness = 0.5.dp, color = EBookTheme.colors.divider)
-                    Spacer(Modifier.height(EBookTheme.spacing.lg))
-                    BookDescriptionSection(description = currentBook.description)
-                    Spacer(Modifier.height(EBookTheme.spacing.xl))
-                }
+                // 1. 全宽沉浸氛围渐变头图（直抵顶部，消除顶栏上方大片空白）
+                BookDetailHeaderSection(
+                    book = currentBook,
+                    aiEnabled = viewModel.isAiEnabled(),
+                    decomposeStatus = decomposeStatus,
+                    onEnlargeCover = { showEnlargeCover = true },
+                    onReadClick = onReadClick,
+                    onDecomposeAction = {
+                        if (hasDecomposition) {
+                            onDecomposeClick(existingDecomposeBookType)
+                        } else {
+                            showDecomposeDialog = true
+                        }
+                    },
+                    topBarClearance = true,
+                )
 
-                // ── 标签 / 关键词 ──
-                HorizontalDivider(thickness = 0.5.dp, color = EBookTheme.colors.divider)
-                Spacer(Modifier.height(EBookTheme.spacing.lg))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
+                // 2. 下方无套娃呼吸感分段区（采用 Art Deco 细丝菱形分割线）
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = EBookTheme.spacing.lg, vertical = EBookTheme.spacing.xs),
                 ) {
-                    Text(
-                        text = if (showKeywords) "关键词" else "标签",
-                        style = EBookTheme.typography.sectionTitle,
-                        color = EBookTheme.colors.textPrimary,
-                    )
-                    Spacer(Modifier.weight(1f))
-                    DetailSegmentedPill(
-                        firstLabel = "标签",
-                        secondLabel = "关键词",
-                        isSecondSelected = showKeywords,
-                        onSelectSecond = { showKeywords = it },
-                    )
-                    if (!showKeywords) {
-                        Spacer(Modifier.width(EBookTheme.spacing.xs))
-                        IconButton(onClick = { showNewTagDialog = true }, modifier = Modifier.size(32.dp)) {
-                            Icon(Icons.Default.Add, "新建标签", Modifier.size(20.dp), tint = EBookTheme.colors.accent)
+                    // ── 简介 ──
+                    if (currentBook.description.isNotEmpty()) {
+                        ArcaneDivider()
+                        Spacer(Modifier.height(EBookTheme.spacing.md))
+                        BookDescriptionSection(description = currentBook.description)
+                        Spacer(Modifier.height(EBookTheme.spacing.lg))
+                    }
+
+                    // ── 标签 / 关键词 ──
+                    ArcaneDivider()
+                    Spacer(Modifier.height(EBookTheme.spacing.md))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = if (showKeywords) "关键词" else "标签",
+                            style = EBookTheme.typography.sectionTitle,
+                            color = EBookTheme.colors.textPrimary,
+                        )
+                        Spacer(Modifier.weight(1f))
+                        DetailSegmentedPill(
+                            firstLabel = "标签",
+                            secondLabel = "关键词",
+                            isSecondSelected = showKeywords,
+                            onSelectSecond = { showKeywords = it },
+                        )
+                        if (!showKeywords) {
+                            Spacer(Modifier.width(EBookTheme.spacing.xs))
+                            IconButton(onClick = { showNewTagDialog = true }, modifier = Modifier.size(32.dp)) {
+                                Icon(ArcaneIcons.CrossPlus, "新建标签", Modifier.size(19.dp), tint = EBookTheme.colors.accent)
+                            }
                         }
                     }
-                }
                 Spacer(Modifier.height(EBookTheme.spacing.md))
                 if (showKeywords) {
                     when {
@@ -312,7 +282,7 @@ fun BookDetailScreen(
                             WordCloud(keywords = keywords)
                             Spacer(Modifier.height(EBookTheme.spacing.xs))
                             TextButton(onClick = { viewModel.generateKeywords() }) {
-                                Icon(Icons.Default.Refresh, null, Modifier.size(16.dp))
+                                Icon(ArcaneIcons.TimeRewind, null, Modifier.size(16.dp))
                                 Spacer(Modifier.width(EBookTheme.spacing.xs))
                                 Text("重新生成")
                             }
@@ -364,9 +334,9 @@ fun BookDetailScreen(
                 }
 
                 // ── 相关书籍 / 推荐书籍 ──
-                Spacer(Modifier.height(EBookTheme.spacing.xl))
-                HorizontalDivider(thickness = 0.5.dp, color = EBookTheme.colors.divider)
                 Spacer(Modifier.height(EBookTheme.spacing.lg))
+                ArcaneDivider()
+                Spacer(Modifier.height(EBookTheme.spacing.md))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -391,7 +361,7 @@ fun BookDetailScreen(
                     if (!showRecommend) {
                         Spacer(Modifier.width(EBookTheme.spacing.xs))
                         IconButton(onClick = { viewModel.showAddRelatedDialog() }, modifier = Modifier.size(32.dp)) {
-                            Icon(Icons.Default.Add, "添加相关书籍", Modifier.size(20.dp), tint = EBookTheme.colors.accent)
+                            Icon(ArcaneIcons.CrossPlus, "添加相关书籍", Modifier.size(19.dp), tint = EBookTheme.colors.accent)
                         }
                     }
                 }
@@ -457,6 +427,44 @@ fun BookDetailScreen(
                 }
                 Spacer(Modifier.height(EBookTheme.spacing.xxl))
             }
+            }
+
+            // 悬浮沉浸式顶栏：首屏完全透明叠于氛围头图之上，向下滚动后平滑浮现底色与书名
+            EditorialTopBar(
+                title = if (showCollapsedTitle) currentBook.title else "",
+                containerColor = if (showCollapsedTitle) {
+                    EBookTheme.colors.background.copy(alpha = 0.96f)
+                } else {
+                    Color.Transparent
+                },
+                showBottomRule = showCollapsedTitle,
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(ArcaneIcons.ArrowBack, contentDescription = "返回", Modifier.size(21.dp))
+                    }
+                },
+                actions = {
+                    IconButton(onClick = { showEditDialog = true }) {
+                        Icon(ArcaneIcons.QuillNib, contentDescription = "编辑", Modifier.size(19.dp))
+                    }
+                    Box {
+                        IconButton(onClick = { showMenu = true }) {
+                            Icon(ArcaneIcons.DiamondMore, contentDescription = "更多", Modifier.size(19.dp))
+                        }
+                        DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+                            DropdownMenuItem(
+                                text = { Text("更新") },
+                                onClick = { showMenu = false; updateFilePicker.launch(arrayOf("*/*")) },
+                                enabled = !isUpdating,
+                            )
+                            DropdownMenuItem(
+                                text = { Text("删除") },
+                                onClick = { showMenu = false; showDeleteDialog = true },
+                            )
+                        }
+                    }
+                },
+            )
         }
     }
 
@@ -567,7 +575,7 @@ fun BookDetailScreen(
                                 Spacer(Modifier.width(8.dp))
                                 Text("AI 正在生成…")
                             } else {
-                                Icon(Icons.Default.AutoAwesome, null, Modifier.size(18.dp))
+                                Icon(ArcaneIcons.ArcaneStar, null, Modifier.size(18.dp))
                                 Spacer(Modifier.width(8.dp))
                                 Text("AI 生成简介")
                             }

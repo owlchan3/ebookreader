@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -53,6 +54,8 @@ import com.ebookreader.domain.model.TagGroup
 import com.ebookreader.domain.model.TagToken
 import com.ebookreader.domain.model.TokenType
 import com.ebookreader.ui.bookshelf.TagTokenChip
+import com.ebookreader.ui.common.ArcaneIcons
+import com.ebookreader.ui.common.EditorialTopBar
 import com.ebookreader.ui.theme.EBookTheme
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -65,12 +68,12 @@ fun TagManagementScreen(viewModel: TagManagementViewModel = viewModel()) {
     var showDeleteShelfDialog by remember { mutableStateOf<TagGroup?>(null) }
 
     Scaffold(
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        containerColor = EBookTheme.colors.background,
         topBar = {
-            TopAppBar(
-                title = { Text("书架管理") },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background,
-                ),
+            EditorialTopBar(
+                title = "书架管理",
+                archiveCode = "CATALOGUE",
             )
         },
     ) { padding ->
@@ -80,10 +83,10 @@ fun TagManagementScreen(viewModel: TagManagementViewModel = viewModel()) {
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
             ) {
-                Icon(Icons.Default.Sell, null, Modifier.size(48.dp),
-                    tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.4f))
+                Icon(ArcaneIcons.BookmarkCatalogue, null, Modifier.size(52.dp),
+                    tint = EBookTheme.colors.accent.copy(alpha = 0.5f))
                 Spacer(Modifier.height(12.dp))
-                Text("还没有书架", style = MaterialTheme.typography.bodyLarge)
+                Text("还没有书架", style = EBookTheme.typography.sectionTitle)
                 Text(
                     "在书库页面的标签搜索模式中可将筛选条件保存为书架",
                     color = EBookTheme.colors.textSecondary,
@@ -140,8 +143,8 @@ private fun ShelfCard(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(Icons.Default.Sell, null, Modifier.size(20.dp),
-                    tint = MaterialTheme.colorScheme.primary)
+                Icon(ArcaneIcons.ArchivalTag, null, Modifier.size(20.dp),
+                    tint = EBookTheme.colors.accent)
                 Spacer(Modifier.width(8.dp))
                 Text(
                     text = group.name,
@@ -149,7 +152,7 @@ private fun ShelfCard(
                     modifier = Modifier.weight(1f),
                 )
                 IconButton(onClick = onDelete) {
-                    Icon(Icons.Default.Delete, contentDescription = "删除", tint = MaterialTheme.colorScheme.error)
+                    Icon(ArcaneIcons.TrashCanister, contentDescription = "删除", Modifier.size(19.dp), tint = EBookTheme.colors.danger)
                 }
             }
             Spacer(Modifier.height(8.dp))

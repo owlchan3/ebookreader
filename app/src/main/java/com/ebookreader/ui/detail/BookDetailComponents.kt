@@ -49,6 +49,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.ebookreader.domain.model.Book
+import com.ebookreader.ui.common.ArcaneIcons
 import com.ebookreader.ui.common.BookCover
 import com.ebookreader.ui.common.rememberPaperCoverSwatch
 import com.ebookreader.ui.recommend.RecommendationItem
@@ -66,6 +67,7 @@ internal fun BookDetailHeaderSection(
     onEnlargeCover: () -> Unit,
     onReadClick: () -> Unit,
     onDecomposeAction: () -> Unit,
+    topBarClearance: Boolean = false,
 ) {
     val bg = EBookTheme.colors.background
     val swatch = rememberPaperCoverSwatch(book.title)
@@ -127,7 +129,7 @@ internal fun BookDetailHeaderSection(
                 .padding(
                     start = EBookTheme.spacing.lg,
                     end = EBookTheme.spacing.lg,
-                    top = EBookTheme.spacing.sm,
+                    top = if (topBarClearance) 46.dp else EBookTheme.spacing.md,
                     bottom = EBookTheme.spacing.md,
                 ),
         ) {
@@ -256,8 +258,8 @@ internal fun BookDetailHeaderSection(
                         contentColor = EBookTheme.colors.onAccent,
                     ),
                 ) {
-                    Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(20.dp))
-                    Spacer(Modifier.width(6.dp))
+                    Icon(ArcaneIcons.OpenTome, contentDescription = null, modifier = Modifier.size(19.dp))
+                    Spacer(Modifier.width(8.dp))
                     Text(
                         text = if (hasStarted && book.totalPages > 0) {
                             "继续阅读 (${(progressFraction * 100).toInt()}%)"
@@ -281,7 +283,7 @@ internal fun BookDetailHeaderSection(
                         contentPadding = PaddingValues(horizontal = 14.dp),
                     ) {
                         Icon(
-                            Icons.Default.AutoStories,
+                            ArcaneIcons.ArcaneStar,
                             contentDescription = null,
                             modifier = Modifier.size(17.dp),
                             tint = EBookTheme.colors.accent,
@@ -448,7 +450,7 @@ internal fun RelatedBookCard(
             contentAlignment = Alignment.Center,
         ) {
             Icon(
-                Icons.Default.Close,
+                ArcaneIcons.CloseCross,
                 contentDescription = "移除关联",
                 modifier = Modifier.size(12.dp),
                 tint = Color.White,

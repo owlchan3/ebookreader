@@ -14,15 +14,15 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Backup
-import androidx.compose.material.icons.filled.SmartToy
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -42,10 +42,16 @@ import com.ebookreader.ui.bookshelf.BookCard
 import com.ebookreader.ui.bookshelf.TagTokenChip
 import com.ebookreader.ui.bookshelf.TokenEditor
 import com.ebookreader.ui.chat.MessageBubble
+import com.ebookreader.ui.common.ArcaneDivider
+import com.ebookreader.ui.common.ArcaneIcons
 import com.ebookreader.ui.common.BookCover
+import com.ebookreader.ui.common.EditorialBottomBar
+import com.ebookreader.ui.common.EditorialTopBar
 import com.ebookreader.ui.detail.BookDescriptionSection
 import com.ebookreader.ui.detail.BookDetailHeaderSection
 import com.ebookreader.ui.detail.DetailSegmentedPill
+import com.ebookreader.ui.navigation.bottomNavItems
+import com.ebookreader.ui.navigation.recommendNavItem
 import com.ebookreader.ui.reader.SelectionFloatingMenu
 import com.ebookreader.ui.settings.PluginItem
 import com.ebookreader.ui.settings.SettingsItem
@@ -84,6 +90,55 @@ private fun PreviewCanvas(content: @Composable () -> Unit) {
                     .padding(EBookTheme.spacing.lg),
             ) {
                 content()
+            }
+        }
+    }
+}
+
+/** 0. 1999 馆藏杂志风刊头、复古底栏、菱形分割线与 ArcaneIcons 细线几何图标集预览 */
+@LightDarkPreview
+@Composable
+fun ArcaneEditorialShellPreview() {
+    EBookReaderTheme {
+        Surface(modifier = Modifier.fillMaxWidth(), color = EBookTheme.colors.background) {
+            Column(Modifier.fillMaxWidth()) {
+                EditorialTopBar(
+                    title = "我的书架",
+                    archiveCode = "ARCHIVE",
+                    showBottomRule = true,
+                    actions = {
+                        IconButton(onClick = {}) { Icon(ArcaneIcons.SearchLens, null, Modifier.size(20.dp)) }
+                        IconButton(onClick = {}) { Icon(ArcaneIcons.EditorialSort, null, Modifier.size(20.dp)) }
+                        IconButton(onClick = {}) { Icon(ArcaneIcons.CrossPlus, null, Modifier.size(20.dp)) }
+                    },
+                )
+                Column(Modifier.padding(EBookTheme.spacing.lg), verticalArrangement = Arrangement.spacedBy(EBookTheme.spacing.md)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        listOf(
+                            ArcaneIcons.OpenTome to "开卷",
+                            ArcaneIcons.QuillNib to "执笔",
+                            ArcaneIcons.ArcaneStar to "星轨",
+                            ArcaneIcons.ArchivalTag to "藏签",
+                            ArcaneIcons.Hourglass to "沙漏",
+                            ArcaneIcons.ArchiveCoffer to "典匣",
+                        ).forEach { (icon, label) ->
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Icon(icon, null, Modifier.size(22.dp), tint = EBookTheme.colors.accent)
+                                Spacer(Modifier.height(4.dp))
+                                Text(label, style = EBookTheme.typography.caption, color = EBookTheme.colors.textSecondary)
+                            }
+                        }
+                    }
+                    ArcaneDivider()
+                }
+                EditorialBottomBar(
+                    items = listOf(recommendNavItem) + bottomNavItems,
+                    currentRoute = "bookshelf",
+                    onSelect = {},
+                )
             }
         }
     }
@@ -433,7 +488,7 @@ fun ChatAndSettingsPreview() {
             elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
         ) {
             PluginItem(
-                icon = Icons.Default.SmartToy,
+                icon = ArcaneIcons.ArcaneStar,
                 name = "AI 智能助手",
                 description = "全书检索问答与章节深度拆解",
                 version = "1.0",
@@ -443,7 +498,7 @@ fun ChatAndSettingsPreview() {
         }
         Spacer(Modifier.height(EBookTheme.spacing.sm))
         SettingsItem(
-            icon = Icons.Default.Backup,
+            icon = ArcaneIcons.ArchiveCoffer,
             title = "导出全库备份",
             subtitle = "连接成功 · 最近备份于今日 21:30",
             onClick = {},

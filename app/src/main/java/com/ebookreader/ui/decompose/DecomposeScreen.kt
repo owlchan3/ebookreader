@@ -14,12 +14,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
@@ -74,6 +76,8 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.ebookreader.domain.model.BookDecomposition
 import com.ebookreader.domain.model.DecomposedChapter
 import com.ebookreader.domain.model.OutlineNode
+import com.ebookreader.ui.common.ArcaneIcons
+import com.ebookreader.ui.common.EditorialTopBar
 import com.ebookreader.ui.common.VerticalScrollbar
 import com.ebookreader.ui.common.computeScrollFraction
 import com.ebookreader.ui.common.fractionToScrollPosition
@@ -95,19 +99,21 @@ fun DecomposeScreen(
     }
 
     Scaffold(
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        containerColor = com.ebookreader.ui.theme.EBookTheme.colors.background,
         topBar = {
-            TopAppBar(
-                title = { Text("AI 拆书") },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
+            EditorialTopBar(
+                title = "AI 拆书",
+                archiveCode = "ANALYSIS",
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回")
+                        Icon(ArcaneIcons.ArrowBack, "返回", Modifier.size(21.dp))
                     }
                 },
                 actions = {
                     if (state is DecomposeState.Done || state is DecomposeState.Generating) {
                         IconButton(onClick = { showDeleteDialog = true }) {
-                            Icon(Icons.Default.Delete, "删除", tint = MaterialTheme.colorScheme.error)
+                            Icon(ArcaneIcons.TrashCanister, "删除", Modifier.size(19.dp), tint = MaterialTheme.colorScheme.error)
                         }
                     }
                 },

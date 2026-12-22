@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -49,7 +50,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.ebookreader.ui.common.ArcaneIcons
 import com.ebookreader.ui.common.BookCover
+import com.ebookreader.ui.common.EditorialTopBar
 import com.ebookreader.ui.theme.EBookTheme
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -63,13 +66,15 @@ fun RecommendScreen(
     val context = LocalContext.current
 
     Scaffold(
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        containerColor = EBookTheme.colors.background,
         topBar = {
-            TopAppBar(
-                title = { Text("推荐", fontWeight = FontWeight.Bold) },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
+            EditorialTopBar(
+                title = "推荐",
+                archiveCode = "CURATION",
                 actions = {
                     IconButton(onClick = { viewModel.refresh() }) {
-                        Icon(Icons.Default.Refresh, "刷新")
+                        Icon(ArcaneIcons.TimeRewind, "刷新", Modifier.size(20.dp))
                     }
                 },
             )
@@ -105,12 +110,12 @@ fun RecommendScreen(
                                 Modifier.align(Alignment.Center),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                             ) {
-                                Icon(Icons.Default.AutoAwesome, null, Modifier.size(48.dp),
-                                    tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.4f))
+                                Icon(ArcaneIcons.AstrolabeCompass, null, Modifier.size(52.dp),
+                                    tint = EBookTheme.colors.accent.copy(alpha = 0.5f))
                                 Spacer(Modifier.height(12.dp))
-                                Text("暂无推荐", color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f))
+                                Text("暂无推荐", style = EBookTheme.typography.sectionTitle, color = EBookTheme.colors.textSecondary)
                                 Text("多读几本书或添加标签后，推荐会更准",
-                                    fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.3f))
+                                    fontSize = 12.sp, color = EBookTheme.colors.textTertiary)
                             }
                         }
                     } else {
@@ -186,8 +191,8 @@ private fun RecommendCard(
                         onClick = onDismiss,
                         modifier = Modifier.size(24.dp),
                     ) {
-                        Icon(Icons.Default.Close, "不感兴趣", Modifier.size(16.dp),
-                            tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f))
+                        Icon(ArcaneIcons.CloseCross, "不感兴趣", Modifier.size(15.dp),
+                            tint = EBookTheme.colors.textTertiary)
                     }
                 }
                 if (item.author.isNotBlank()) {

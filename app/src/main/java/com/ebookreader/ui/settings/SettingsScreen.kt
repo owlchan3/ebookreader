@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -59,6 +60,8 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import com.ebookreader.ui.common.ArcaneIcons
+import com.ebookreader.ui.common.EditorialTopBar
 import com.ebookreader.ui.theme.EBookTheme
 import com.ebookreader.ui.theme.readTagChipColors
 import androidx.compose.material3.TopAppBar
@@ -192,14 +195,16 @@ fun SettingsScreen(
     }
 
     Scaffold(
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        containerColor = EBookTheme.colors.background,
         topBar = {
-            TopAppBar(
-                title = { Text("设置") },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
+            EditorialTopBar(
+                title = "设置",
+                archiveCode = "ATELIER",
             )
         },
     ) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp)) {
+        Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp)) {
             // ── 插件仓库 ──────────────────────────────────────────────
             SettingsSection("插件仓库")
             var repoExpanded by remember { mutableStateOf(false) }
@@ -214,7 +219,7 @@ fun SettingsScreen(
                         Modifier.fillMaxWidth().clickable { repoExpanded = !repoExpanded }.padding(16.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Icon(Icons.Default.Extension, null, Modifier.size(24.dp),
+                        Icon(ArcaneIcons.ArchiveCoffer, null, Modifier.size(22.dp),
                             tint = MaterialTheme.colorScheme.primary)
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
@@ -240,7 +245,7 @@ fun SettingsScreen(
                             HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = EBookTheme.colors.divider)
                             // AI Chat Plugin
                             PluginItem(
-                                icon = Icons.Default.SmartToy,
+                                icon = ArcaneIcons.ArcaneStar,
                                 name = "AI 智能助手",
                                 description = "AI 对话、智能简介生成等功能",
                                 version = "1.0",
@@ -266,7 +271,7 @@ fun SettingsScreen(
                             HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = EBookTheme.colors.divider)
                             // TTS Plugin
                             PluginItem(
-                                icon = Icons.AutoMirrored.Filled.VolumeUp,
+                                icon = ArcaneIcons.ResonanceWave,
                                 name = "语音朗读 (TTS)",
                                 description = "系统引擎或云端 TTS 朗读",
                                 version = "3.0",
@@ -315,7 +320,7 @@ fun SettingsScreen(
                             HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = EBookTheme.colors.divider)
                             // 推荐 Plugin
                             PluginItem(
-                                icon = Icons.Default.AutoAwesome,
+                                icon = ArcaneIcons.AstrolabeCompass,
                                 name = "智能推荐",
                                 description = "根据阅读喜好推荐书库内外的书籍",
                                 version = "1.0",
@@ -362,7 +367,7 @@ fun SettingsScreen(
                                 fontSize = 12.sp, color = EBookTheme.colors.textSecondary)
                         }
                         IconButton(onClick = { showAddPatternDialog = true }, modifier = Modifier.size(32.dp)) {
-                            Icon(Icons.Default.Add, "添加规则", Modifier.size(20.dp),
+                            Icon(ArcaneIcons.CrossPlus, "添加规则", Modifier.size(20.dp),
                                 tint = MaterialTheme.colorScheme.primary)
                         }
                     }
@@ -513,17 +518,17 @@ fun SettingsScreen(
 
             Spacer(Modifier.height(20.dp))
             SettingsSection("数据管理")
-            SettingsItem(Icons.AutoMirrored.Filled.List, "书籍统计", "查看阅读统计信息",
+            SettingsItem(ArcaneIcons.ChronicleStats, "书籍统计", "查看阅读统计信息",
                 onClick = onNavigateToStats)
-            SettingsItem(Icons.Default.Storage, "存储详情", "查看各部分占用空间",
+            SettingsItem(ArcaneIcons.ArchiveCoffer, "存储详情", "查看各部分占用空间",
                 onClick = { viewModel.refreshStorageDetail(); showStorageDetailDialog = true })
-            SettingsItem(Icons.Default.CleaningServices, "清理存储", "删除重复文件释放空间",
+            SettingsItem(ArcaneIcons.Hourglass, "清理存储", "删除重复文件释放空间",
                 onClick = { viewModel.cleanupStorage() })
-            SettingsItem(Icons.Default.Delete, "删除某本书的索引", "选择一本书删除其检索索引",
+            SettingsItem(ArcaneIcons.TrashCanister, "删除某本书的索引", "选择一本书删除其检索索引",
                 onClick = { viewModel.refreshBookIndexCounts(); showDeleteIndexDialog = true })
-            SettingsItem(Icons.Default.DeleteSweep, "清空全部索引", "删除所有书的检索索引并回收空间",
+            SettingsItem(ArcaneIcons.TrashCanister, "清空全部索引", "删除所有书的检索索引并回收空间",
                 onClick = { showClearAllIndexDialog = true })
-            SettingsItem(Icons.Default.Backup, "导出备份", "把书库、书签、设置打包保存为一个文件",
+            SettingsItem(ArcaneIcons.ArchiveCoffer, "导出备份", "把书库、书签、设置打包保存为一个文件",
                 onClick = {
                     val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
                         addCategory(Intent.CATEGORY_OPENABLE)
@@ -539,15 +544,15 @@ fun SettingsScreen(
                     { CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) }
                 } else null,
             )
-            SettingsItem(Icons.Default.Restore, "导入备份", "从备份文件恢复（会覆盖当前所有数据）",
+            SettingsItem(ArcaneIcons.TimeRewind, "导入备份", "从备份文件恢复（会覆盖当前所有数据）",
                 onClick = { importLauncher.launch(arrayOf("*/*")) })
 
             Spacer(Modifier.height(20.dp))
             SettingsSection("关于")
-            SettingsItem(Icons.Default.Info, "EBookReader", "版本 ${com.ebookreader.BuildConfig.VERSION_NAME}")
-            SettingsItem(Icons.Default.Description, "开源许可", "查看使用的开源组件许可",
+            SettingsItem(ArcaneIcons.EmblemInfo, "EBookReader", "版本 ${com.ebookreader.BuildConfig.VERSION_NAME}")
+            SettingsItem(ArcaneIcons.ScrollSheet, "开源许可", "查看使用的开源组件许可",
                 onClick = onNavigateToLicenses)
-            SettingsItem(Icons.AutoMirrored.Filled.Help, "使用帮助", "了解如何使用 EBookReader",
+            SettingsItem(ArcaneIcons.CompassHelp, "使用帮助", "了解如何使用 EBookReader",
                 onClick = onNavigateToHelp)
         }
     }

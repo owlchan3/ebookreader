@@ -29,6 +29,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
@@ -176,29 +177,41 @@ private fun PaperGeneratedCoverContent(
         val isMicro = w < 68.dp
         val isLarge = w >= 132.dp
 
-        // 细内框装帧线与四角微内凹雅致刻线
+        // Art Deco 四角内凹斜切装帧线框 + 中心细菱形刻饰
         Canvas(modifier = Modifier.fillMaxSize()) {
-            val inset = if (isMicro) 4.dp.toPx() else if (isLarge) 12.dp.toPx() else 8.dp.toPx()
+            val inset = if (isMicro) 4.dp.toPx() else if (isLarge) 12.dp.toPx() else 7.5.dp.toPx()
+            val cut = if (isMicro) 2.5.dp.toPx() else if (isLarge) 7.dp.toPx() else 4.5.dp.toPx()
             val strokePx = if (isMicro) 0.6.dp.toPx() else 0.85.dp.toPx()
-            if (size.width > inset * 2.5f && size.height > inset * 2.5f) {
-                val rectW = size.width - inset * 2
-                val rectH = size.height - inset * 2
-                drawRect(
-                    color = swatch.frameLine,
-                    topLeft = Offset(inset, inset),
-                    size = Size(rectW, rectH),
-                    style = Stroke(width = strokePx),
-                )
+            if (size.width > (inset + cut) * 2.2f && size.height > (inset + cut) * 2.2f) {
+                val l = inset
+                val t = inset
+                val r = size.width - inset
+                val b = size.height - inset
+                // 四角 45° 折角八边古典线框
+                val framePath = Path().apply {
+                    moveTo(l + cut, t)
+                    lineTo(r - cut, t)
+                    lineTo(r, t + cut)
+                    lineTo(r, b - cut)
+                    lineTo(r - cut, b)
+                    lineTo(l + cut, b)
+                    lineTo(l, b - cut)
+                    lineTo(l, t + cut)
+                    close()
+                }
+                drawPath(framePath, color = swatch.frameLine, style = Stroke(width = strokePx))
+
                 if (!isMicro) {
-                    val innerGap = if (isLarge) 3.5.dp.toPx() else 2.5.dp.toPx()
-                    val headerY = inset + rectH * 0.12f
-                    // 顶部天头藏书细横栏线
-                    drawLine(
-                        color = swatch.frameLine,
-                        start = Offset(inset + innerGap, headerY),
-                        end = Offset(size.width - inset - innerGap, headerY),
-                        strokeWidth = strokePx * 0.8f,
-                    )
+                    // 四角外侧点缀微小几何角标线
+                    val cornerTick = cut * 0.55f
+                    drawLine(swatch.frameLine, Offset(l, t), Offset(l + cornerTick, t), strokePx * 0.8f)
+                    drawLine(swatch.frameLine, Offset(l, t), Offset(l, t + cornerTick), strokePx * 0.8f)
+                    drawLine(swatch.frameLine, Offset(r, t), Offset(r - cornerTick, t), strokePx * 0.8f)
+                    drawLine(swatch.frameLine, Offset(r, t), Offset(r, t + cornerTick), strokePx * 0.8f)
+                    drawLine(swatch.frameLine, Offset(l, b), Offset(l + cornerTick, b), strokePx * 0.8f)
+                    drawLine(swatch.frameLine, Offset(l, b), Offset(l, b - cornerTick), strokePx * 0.8f)
+                    drawLine(swatch.frameLine, Offset(r, b), Offset(r - cornerTick, b), strokePx * 0.8f)
+                    drawLine(swatch.frameLine, Offset(r, b), Offset(r, b - cornerTick), strokePx * 0.8f)
                 }
             }
         }
@@ -224,9 +237,9 @@ private fun PaperGeneratedCoverContent(
                 )
             }
         } else {
-            val hPad = if (isLarge) 20.dp else 14.dp
-            val topPad = if (isLarge) 30.dp else 20.dp
-            val bottomPad = if (isLarge) 18.dp else 13.dp
+            val hPad = if (isLarge) 20.dp else 13.dp
+            val topPad = if (isLarge) 24.dp else 15.dp
+            val bottomPad = if (isLarge) 18.dp else 12.dp
             val titleSize = if (isLarge) 18.sp else 12.5.sp
             val titleLineHeight = if (isLarge) 25.sp else 17.sp
             val metaSize = if (isLarge) 11.sp else 9.sp
@@ -239,6 +252,11 @@ private fun PaperGeneratedCoverContent(
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        text = "✦",
+                        fontSize = if (isLarge) 9.sp else 7.sp,
+                        color = swatch.inkSecondary.copy(alpha = 0.65f),
+                    )
                     Spacer(Modifier.height(if (isLarge) 8.dp else 4.dp))
                     Text(
                         text = displayTitle,
@@ -253,13 +271,23 @@ private fun PaperGeneratedCoverContent(
                         textAlign = TextAlign.Center,
                     )
                     Spacer(Modifier.height(if (isLarge) 10.dp else 6.dp))
-                    // 书名下方雅致短横装饰线
-                    Box(
+                    // 书名下方 Art Deco 细线夹菱形刻饰
+                    val ornamentColor = swatch.frameLine
+                    Canvas(
                         modifier = Modifier
-                            .width(if (isLarge) 24.dp else 16.dp)
-                            .height(0.8.dp)
-                            .background(swatch.frameLine),
-                    )
+                            .width(if (isLarge) 44.dp else 28.dp)
+                            .height(6.dp),
+                    ) {
+                        val cy = size.height / 2f
+                        val cx = size.width / 2f
+                        val dr = 2.dp.toPx()
+                        drawLine(ornamentColor, Offset(0f, cy), Offset(cx - dr * 1.8f, cy), 0.75.dp.toPx())
+                        drawLine(ornamentColor, Offset(cx + dr * 1.8f, cy), Offset(size.width, cy), 0.75.dp.toPx())
+                        val dp = Path().apply {
+                            moveTo(cx, cy - dr); lineTo(cx + dr, cy); lineTo(cx, cy + dr); lineTo(cx - dr, cy); close()
+                        }
+                        drawPath(dp, ornamentColor, style = Stroke(width = 0.8.dp.toPx()))
+                    }
                 }
 
                 val footerText = when {

@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -51,6 +52,8 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.ebookreader.data.local.entity.DailyReadingSessionEntity
 import com.ebookreader.domain.model.Book
+import com.ebookreader.ui.common.ArcaneIcons
+import com.ebookreader.ui.common.EditorialTopBar
 import com.ebookreader.ui.theme.EBookTheme
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -74,15 +77,17 @@ fun StatsScreen(
     val readBookIds by viewModel.readBookIds.collectAsState()
 
     Scaffold(
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        containerColor = EBookTheme.colors.background,
         topBar = {
-            TopAppBar(
-                title = { Text("书籍统计") },
+            EditorialTopBar(
+                title = "书籍统计",
+                archiveCode = "CHRONICLE",
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回")
+                        Icon(ArcaneIcons.ArrowBack, "返回", Modifier.size(21.dp))
                     }
                 },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
             )
         },
     ) { padding ->

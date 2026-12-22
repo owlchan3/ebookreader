@@ -47,6 +47,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ebookreader.domain.model.TagToken
 import com.ebookreader.domain.model.TokenType
+import com.ebookreader.ui.common.ArcaneIcons
 import com.ebookreader.ui.theme.EBookTheme
 import kotlinx.coroutines.delay
 
@@ -88,7 +89,7 @@ fun TokenEditor(
                     onClick = onClearAll,
                     modifier = Modifier.align(Alignment.CenterEnd),
                 ) {
-                    Icon(Icons.Default.Close, "关闭", Modifier.size(24.dp),
+                    Icon(ArcaneIcons.CloseCross, "关闭", Modifier.size(20.dp),
                         tint = EBookTheme.colors.textSecondary)
                 }
             }
@@ -126,7 +127,7 @@ fun TokenEditor(
                     onClick = onClearAll,
                     modifier = Modifier.align(Alignment.CenterEnd),
                 ) {
-                    Icon(Icons.Default.Close, "关闭", Modifier.size(24.dp),
+                    Icon(ArcaneIcons.CloseCross, "关闭", Modifier.size(20.dp),
                         tint = EBookTheme.colors.textSecondary)
                 }
             }
@@ -146,11 +147,11 @@ fun TokenEditor(
                 maxLines = 4,
                 placeholder = { Text("搜索书名 / 作者 / 格式（空格多词）") },
                 leadingIcon = {
-                    Icon(Icons.Default.Search, "搜索")
+                    Icon(ArcaneIcons.SearchLens, "搜索", Modifier.size(20.dp))
                 },
                 trailingIcon = {
                     IconButton(onClick = onClearAll) {
-                        Icon(Icons.Default.Close, "关闭")
+                        Icon(ArcaneIcons.CloseCross, "关闭", Modifier.size(20.dp))
                     }
                 },
             )

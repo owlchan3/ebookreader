@@ -2,7 +2,7 @@
 
 本文档说明 EBookReader 的应用启动壳、11 个页面的路由拓扑与插件守卫、全局视觉配色、通用滚动条组件，以及内置的「使用帮助」与「开源许可」页面。
 
-> 核心源码：[EBookReaderApp.kt](../../app/src/main/java/com/ebookreader/EBookReaderApp.kt)、[MainActivity.kt](../../app/src/main/java/com/ebookreader/MainActivity.kt)、[AppNavGraph.kt](../../app/src/main/java/com/ebookreader/ui/navigation/AppNavGraph.kt)、[NavRoutes.kt](../../app/src/main/java/com/ebookreader/ui/navigation/NavRoutes.kt)、[DesignTokens.kt](../../app/src/main/java/com/ebookreader/ui/theme/DesignTokens.kt)、[Theme.kt](../../app/src/main/java/com/ebookreader/ui/theme/Theme.kt)、[CoreComponentsPreview.kt](../../app/src/main/java/com/ebookreader/ui/theme/CoreComponentsPreview.kt)、[HelpScreen.kt](../../app/src/main/java/com/ebookreader/ui/help/HelpScreen.kt)、[LicensesScreen.kt](../../app/src/main/java/com/ebookreader/ui/licenses/LicensesScreen.kt)、[VerticalScrollbar.kt](../../app/src/main/java/com/ebookreader/ui/common/VerticalScrollbar.kt)。
+> 核心源码：[EBookReaderApp.kt](../../app/src/main/java/com/ebookreader/EBookReaderApp.kt)、[MainActivity.kt](../../app/src/main/java/com/ebookreader/MainActivity.kt)、[AppNavGraph.kt](../../app/src/main/java/com/ebookreader/ui/navigation/AppNavGraph.kt)、[NavRoutes.kt](../../app/src/main/java/com/ebookreader/ui/navigation/NavRoutes.kt)、[DesignTokens.kt](../../app/src/main/java/com/ebookreader/ui/theme/DesignTokens.kt)、[Theme.kt](../../app/src/main/java/com/ebookreader/ui/theme/Theme.kt)、[ArcaneIcons.kt](../../app/src/main/java/com/ebookreader/ui/common/ArcaneIcons.kt)、[EditorialComponents.kt](../../app/src/main/java/com/ebookreader/ui/common/EditorialComponents.kt)、[CoreComponentsPreview.kt](../../app/src/main/java/com/ebookreader/ui/theme/CoreComponentsPreview.kt)、[HelpScreen.kt](../../app/src/main/java/com/ebookreader/ui/help/HelpScreen.kt)、[LicensesScreen.kt](../../app/src/main/java/com/ebookreader/ui/licenses/LicensesScreen.kt)、[VerticalScrollbar.kt](../../app/src/main/java/com/ebookreader/ui/common/VerticalScrollbar.kt)。
 
 ---
 
@@ -13,11 +13,11 @@
 - 实现 Coil `ImageLoaderFactory`，内置 OkHttp 拦截器：凡请求 `*.pximg.net`（Pixiv 封面图服务器）自动附加 `Referer: https://www.pixiv.net/`，防止封面加载报 403。
 
 ### 2. `MainActivity`（单 Activity 架构，`launchMode = "singleTop"`）
-- 启用 `enableEdgeToEdge()` 沉浸式边到边布局；
+- **沉浸状态栏与消除双层留白**：`enableEdgeToEdge()` 开启边到边布局；外层 `MainScreen` `Scaffold` 对 `AppNavGraph` 同时应用 `Modifier.padding(padding).consumeWindowInsets(padding)`，子页面统一使用 `50.dp` 紧凑型杂志刊头 `EditorialTopBar`（书籍详情页采用悬浮叠加顶栏），避免双层状态栏 Inset 叠加造成顶部空带。
 - 统一在 `onCreate()` 与 `onNewIntent()` 消费两类外部 Intent：
   1. **拆书通知回跳**：读取 `decompose_book_id` / `decompose_book_type` 存入 `pendingDecompose`，`MainScreen` 启动时直接导航至 `DecomposeScreen`；
   2. **系统「打开方式」导入**：捕获 `Intent.ACTION_VIEW` 的文件 `Uri` 推入 `MainActivity.importRequests: MutableStateFlow<Uri?>`，由 `BookshelfScreen` 消费触发批量导入流程。
-- **动态底部导航栏**：监听 `ai_plugin_prefs` 的 `recommend_enabled` 变化；仅在顶层 Tab 页显示底栏，默认 3 项（书库 / 书架 / 设置），开启推荐插件后头部动态插入「推荐」第 1 项。
+- **复古馆藏底部导航栏（`EditorialBottomBar`）**：监听 `ai_plugin_prefs` 的 `recommend_enabled` 变化；仅在顶层 Tab 页显示底栏，去除 M3 默认圆角药丸选中背景，改用古铜细顶边线 + 顶部实心小菱形指示标 + `ArcaneIcons` 细线几何图标。默认 3 项（书库 / 书架 / 设置），开启推荐插件后头部动态插入「推荐」第 1 项。
 
 ---
 

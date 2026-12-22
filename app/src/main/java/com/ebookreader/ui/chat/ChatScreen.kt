@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -75,6 +76,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.ebookreader.domain.model.Book
+import com.ebookreader.ui.common.ArcaneIcons
+import com.ebookreader.ui.common.EditorialTopBar
 import com.ebookreader.ui.theme.EBookTheme
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -144,31 +147,24 @@ fun ChatScreen(
     }
 
     Scaffold(
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        containerColor = EBookTheme.colors.background,
         topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Text(book?.title ?: "AI 对话", maxLines = 1, fontSize = 16.sp)
-                        if (selectedConvId != null) {
-                            Text("已选择对话", fontSize = 11.sp,
-                                color = EBookTheme.colors.textSecondary)
-                        }
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background
-                ),
+            EditorialTopBar(
+                title = book?.title ?: "AI 对话",
+                archiveCode = "DIALOGUE",
+                showBottomRule = true,
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回")
+                        Icon(ArcaneIcons.ArrowBack, "返回", Modifier.size(21.dp))
                     }
                 },
                 actions = {
                     IconButton(onClick = { showDiagnostic = !showDiagnostic }) {
                         Icon(
-                            Icons.Default.Build,
+                            ArcaneIcons.TuningScale,
                             contentDescription = "诊断信息",
-                            modifier = Modifier.size(20.dp),
+                            modifier = Modifier.size(19.dp),
                             tint = if (showDiagnostic)
                                 EBookTheme.colors.accent
                             else
@@ -176,10 +172,10 @@ fun ChatScreen(
                         )
                     }
                     IconButton(onClick = { viewModel.createNewConversation() }) {
-                        Icon(Icons.Default.Add, "新建对话")
+                        Icon(ArcaneIcons.CrossPlus, "新建对话", Modifier.size(20.dp))
                     }
                     IconButton(onClick = { viewModel.toggleConversationDrawer() }) {
-                        Icon(Icons.AutoMirrored.Filled.Message, "对话列表", Modifier.size(22.dp))
+                        Icon(ArcaneIcons.DialogueScroll, "对话列表", Modifier.size(20.dp))
                     }
                     if (selectedConvId != null) {
                         IconButton(onClick = {
@@ -193,7 +189,7 @@ fun ChatScreen(
                                 context.startActivity(Intent.createChooser(sendIntent, "导出对话"))
                             }
                         }) {
-                            Icon(Icons.Default.Share, "导出", Modifier.size(22.dp))
+                            Icon(Icons.Default.Share, "导出", Modifier.size(19.dp))
                         }
                     }
                 },
@@ -269,8 +265,8 @@ fun ChatScreen(
                                     Text("正在加载《${book?.title ?: "…"}》…", fontSize = 14.sp,
                                         color = EBookTheme.colors.textSecondary)
                                 } else {
-                                    Icon(Icons.AutoMirrored.Filled.Message, null, Modifier.size(64.dp),
-                                        tint = EBookTheme.colors.accent.copy(alpha = 0.35f))
+                                    Icon(ArcaneIcons.DialogueScroll, null, Modifier.size(56.dp),
+                                        tint = EBookTheme.colors.accent.copy(alpha = 0.4f))
                                     Spacer(Modifier.height(EBookTheme.spacing.lg))
                                     if (loadError != null) {
                                         Text("⚠ 书籍导入异常", fontWeight = FontWeight.Medium, color = EBookTheme.colors.danger)
@@ -290,7 +286,7 @@ fun ChatScreen(
                                     Spacer(Modifier.height(EBookTheme.spacing.xs))
                                     TextButton(onClick = { showDiagnostic = !showDiagnostic }) {
                                         Icon(
-                                            Icons.Default.Build,
+                                            ArcaneIcons.TuningScale,
                                             contentDescription = null,
                                             modifier = Modifier.size(16.dp),
                                         )
@@ -592,8 +588,8 @@ fun ChatScreen(
                                 onClick = { viewModel.showImportDialog() },
                                 modifier = Modifier.size(40.dp),
                             ) {
-                                Icon(Icons.AutoMirrored.Filled.MenuBook, "导入书籍", Modifier.size(22.dp),
-                                    tint = MaterialTheme.colorScheme.primary)
+                                Icon(ArcaneIcons.OpenTome, "导入书籍", Modifier.size(21.dp),
+                                    tint = EBookTheme.colors.accent)
                             }
                             OutlinedTextField(
                                 value = inputText,
@@ -614,7 +610,7 @@ fun ChatScreen(
                                 modifier = Modifier.size(40.dp),
                                 enabled = inputText.isNotBlank() && !isStreaming,
                             ) {
-                                Icon(Icons.AutoMirrored.Filled.Send, "发送", Modifier.size(22.dp),
+                                Icon(ArcaneIcons.SendQuill, "发送", Modifier.size(20.dp),
                                     tint = if (inputText.isNotBlank() && !isStreaming)
                                         EBookTheme.colors.accent
                                     else EBookTheme.colors.textTertiary)
@@ -780,7 +776,7 @@ internal fun MessageBubble(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Icon(
-                            Icons.Default.Psychology,
+                            ArcaneIcons.ArcaneStar,
                             contentDescription = null,
                             modifier = Modifier.size(14.dp),
                             tint = EBookTheme.colors.accent,
@@ -860,7 +856,7 @@ internal fun StreamingBubble(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Icon(
-                            Icons.Default.Psychology,
+                            ArcaneIcons.ArcaneStar,
                             contentDescription = null,
                             modifier = Modifier.size(14.dp),
                             tint = EBookTheme.colors.accent,
@@ -917,7 +913,7 @@ internal fun StreamingBubble(
             modifier = Modifier.padding(start = EBookTheme.spacing.sm, top = 2.dp),
         ) {
             Icon(
-                Icons.Default.Psychology,
+                ArcaneIcons.ArcaneStar,
                 contentDescription = null,
                 modifier = Modifier.size(12.dp),
                 tint = EBookTheme.colors.accent,
