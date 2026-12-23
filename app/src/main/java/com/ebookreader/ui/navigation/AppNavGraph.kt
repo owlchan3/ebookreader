@@ -133,7 +133,13 @@ fun AppNavGraph(navController: NavHostController, modifier: Modifier = Modifier)
         }
         composable(
             route = Screen.Reader.route,
-            arguments = listOf(navArgument("bookId") { type = NavType.LongType }),
+            arguments = listOf(
+                navArgument("bookId") { type = NavType.LongType },
+                navArgument("targetChapter") {
+                    type = NavType.StringType
+                    defaultValue = ""
+                },
+            ),
             enterTransition = {
                 fadeIn(tween(260)) +
                     scaleIn(initialScale = 0.96f, animationSpec = tween(280, easing = FastOutSlowInEasing)) +
@@ -146,8 +152,10 @@ fun AppNavGraph(navController: NavHostController, modifier: Modifier = Modifier)
             },
         ) { backStackEntry ->
             val bookId = backStackEntry.arguments?.getLong("bookId") ?: return@composable
+            val targetChapter = backStackEntry.arguments?.getString("targetChapter").orEmpty()
             ReaderScreen(
                 bookId = bookId,
+                targetChapter = targetChapter,
                 onBack = { navController.popBackStack() },
                 onChatClick = {
                     navController.navigate(Screen.Chat.createRoute(bookId))
@@ -186,6 +194,9 @@ fun AppNavGraph(navController: NavHostController, modifier: Modifier = Modifier)
                 bookId = bookId,
                 bookType = bookType,
                 onBack = { navController.popBackStack() },
+                onJumpToChapter = { chapterTitle ->
+                    navController.navigate(Screen.Reader.createRoute(bookId, chapterTitle))
+                },
             )
         }
         composable(

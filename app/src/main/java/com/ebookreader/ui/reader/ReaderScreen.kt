@@ -101,6 +101,7 @@ fun ReaderScreen(
     bookId: Long,
     onBack: () -> Unit,
     onChatClick: () -> Unit = {},
+    targetChapter: String = "",
     viewModel: ReaderViewModel = viewModel(),
 ) {
     LaunchedEffect(bookId) { viewModel.loadBook(bookId) }
@@ -114,6 +115,29 @@ fun ReaderScreen(
 
     val book by viewModel.book.collectAsState()
     val uiState by viewModel.uiState.collectAsState()
+    val context = LocalContext.current
+
+    // P2-b: 从拆书大纲树/思维导图节点点击跳转至指定章节（待控制器就绪后触发一次，并保留「返回原阅读处」锚点）
+    var handledInitialChapterJump by remember(bookId, targetChapter) { mutableStateOf(false) }
+    LaunchedEffect(uiState, targetChapter, handledInitialChapterJump) {
+        if (targetChapter.isBlank() || handledInitialChapterJump) return@LaunchedEffect
+        val readyForJump = (uiState is ReaderUiState.Ready && (uiState as ReaderUiState.Ready).controller != null) ||
+            uiState is ReaderUiState.PdfReady
+        if (readyForJump) {
+            handledInitialChapterJump = true
+            viewModel.jumpToCitation(
+                target = com.ebookreader.domain.rag.CitationTarget(
+                    label = targetChapter,
+                    chapterTitle = targetChapter,
+                    excerpt = "",
+                    chunkIndex = -1,
+                ),
+                onFeedback = { msg ->
+                    android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
+                },
+            )
+        }
+    }
     val bookmarks by viewModel.bookmarks.collectAsState()
     val annotations by viewModel.annotations.collectAsState()
     val pendingHighlight by viewModel.pendingHighlight.collectAsState()
@@ -139,7 +163,6 @@ fun ReaderScreen(
     val ttsState by viewModel.ttsState.collectAsState()
     val ttsSynthesisProgress by viewModel.ttsSynthesisProgress.collectAsState()
     val returnReadingAnchor by viewModel.returnReadingAnchor.collectAsState()
-    val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
     val aiEnabled = remember { Injector.apiKeyManager().isEnabled() }

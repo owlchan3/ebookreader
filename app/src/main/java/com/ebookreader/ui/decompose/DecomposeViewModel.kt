@@ -21,8 +21,15 @@ import kotlinx.coroutines.launch
 class DecomposeViewModel(application: Application) : AndroidViewModel(application) {
 
     private val promptPresetRepository = Injector.promptPresetRepository()
+    private val bookRepository = Injector.bookRepository()
 
     val state: StateFlow<DecomposeState> = DecomposeEngine.state
+
+    private val _bookTitle = MutableStateFlow("")
+    val bookTitle: StateFlow<String> = _bookTitle.asStateFlow()
+
+    private val _bookAuthor = MutableStateFlow("")
+    val bookAuthor: StateFlow<String> = _bookAuthor.asStateFlow()
 
     private val _detectedModality = MutableStateFlow(BookModality.NARRATIVE)
     val detectedModality: StateFlow<BookModality> = _detectedModality.asStateFlow()
@@ -44,6 +51,12 @@ class DecomposeViewModel(application: Application) : AndroidViewModel(applicatio
         _showCreateNewSetup.value = false
         DecomposeEngine.load(bookId)
         viewModelScope.launch {
+            try {
+                bookRepository.getBookById(bookId)?.let { book ->
+                    _bookTitle.value = book.title
+                    _bookAuthor.value = book.author
+                }
+            } catch (_: Exception) { }
             _detectedModality.value = try {
                 DecomposeEngine.previewModality(bookId, hintBookType)
             } catch (_: Exception) {

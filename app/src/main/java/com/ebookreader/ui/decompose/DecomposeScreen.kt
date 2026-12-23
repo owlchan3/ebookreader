@@ -23,9 +23,12 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoStories
+import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -58,6 +61,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.ebookreader.domain.decompose.MindmapLayoutEngine
+import com.ebookreader.domain.decompose.OutlineExporter
 import com.ebookreader.domain.model.BookDecomposition
 import com.ebookreader.domain.model.BookModality
 import com.ebookreader.domain.model.DecomposedChapter
@@ -69,10 +74,16 @@ import com.ebookreader.ui.common.ArcaneIcons
 import com.ebookreader.ui.common.EditorialTopBar
 import com.ebookreader.ui.common.VerticalScrollbar
 import com.ebookreader.ui.common.archivalPaperBackground
-import com.ebookreader.ui.common.computeScrollFraction
-import com.ebookreader.ui.common.fractionToScrollPosition
+import com.ebookreader.ui.common.computeLazyListScrollFraction
+import com.ebookreader.ui.common.scrollLazyListToFraction
 import com.ebookreader.ui.theme.EBookTheme
 import kotlinx.coroutines.launch
+
+private enum class DecomposeViewMode(val label: String) {
+    REPORT("完整报告"),
+    OUTLINE_TREE("大纲树"),
+    MINDMAP("思维导图"),
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -80,14 +91,19 @@ fun DecomposeScreen(
     bookId: Long,
     bookType: String,
     onBack: () -> Unit,
+    onJumpToChapter: (String) -> Unit = {},
     viewModel: DecomposeViewModel = viewModel(),
 ) {
     val state by viewModel.state.collectAsState()
+    val bookTitle by viewModel.bookTitle.collectAsState()
+    val bookAuthor by viewModel.bookAuthor.collectAsState()
     val detectedModality by viewModel.detectedModality.collectAsState()
     val modalityPresets by viewModel.modalityPresets.collectAsState()
     val defaultTier by viewModel.defaultTier.collectAsState()
     val showCreateNewSetup by viewModel.showCreateNewSetup.collectAsState()
     var showDeleteDialog by remember { mutableStateOf(false) }
+    var showExportSheet by remember { mutableStateOf(false) }
+    var collapsedNodeIds by remember(bookId) { mutableStateOf<Set<String>>(emptySet()) }
 
     LaunchedEffect(bookId, bookType) {
         viewModel.initialize(bookId, bookType)
@@ -108,6 +124,9 @@ fun DecomposeScreen(
                 },
                 actions = {
                     if (state is DecomposeState.Done && !showCreateNewSetup) {
+                        IconButton(onClick = { showExportSheet = true }) {
+                            Icon(Icons.Default.FileDownload, "导出大纲与思维导图", Modifier.size(20.dp))
+                        }
                         IconButton(onClick = { viewModel.openNewReportSetup() }) {
                             Icon(Icons.Default.Add, "新建视角报告", Modifier.size(20.dp))
                         }
@@ -199,9 +218,17 @@ fun DecomposeScreen(
                         DecomposeResult(
                             decomposition = s.decomposition,
                             allReports = s.allReports,
+                            bookTitle = bookTitle,
                             typeLabel = viewModel.bookTypeLabel(s.decomposition.bookType),
-                            onSelectReport = { reportId -> viewModel.selectReport(bookId, reportId) },
+                            collapsedNodeIds = collapsedNodeIds,
+                            onCollapsedIdsChange = { collapsedNodeIds = it },
+                            onSelectReport = { reportId ->
+                                collapsedNodeIds = emptySet()
+                                viewModel.selectReport(bookId, reportId)
+                            },
                             onCreateNewReport = { viewModel.openNewReportSetup() },
+                            onJumpToChapter = onJumpToChapter,
+                            onOpenExport = { showExportSheet = true },
                         )
                     }
                     is DecomposeState.Error -> {
@@ -222,6 +249,17 @@ fun DecomposeScreen(
         }
     }
 
+    val doneState = state as? DecomposeState.Done
+    if (showExportSheet && doneState != null) {
+        DecomposeExportSheet(
+            decomposition = doneState.decomposition,
+            bookTitle = bookTitle.ifBlank { "AI 分析报告" },
+            bookAuthor = bookAuthor,
+            collapsedIds = collapsedNodeIds,
+            onDismiss = { showExportSheet = false },
+        )
+    }
+
     if (showDeleteDialog) {
         val currentState = state
         val isDone = currentState is DecomposeState.Done
@@ -239,7 +277,7 @@ fun DecomposeScreen(
                 showDeleteDialog = false
                 if (currentState is DecomposeState.Done) {
                     viewModel.deleteReport(bookId, currentState.decomposition.id) {
-                        // 删除最后一份后留在配置页，方便用户直接重跑，不强退页面
+                        // 删除最后一份后留在配置页，方便用户直接重跑
                     }
                 } else {
                     viewModel.deleteProgressAndRestart(bookId, bookType)
@@ -270,163 +308,221 @@ private sealed interface RowItem {
 private fun DecomposeResult(
     decomposition: BookDecomposition,
     allReports: List<BookDecomposition>,
+    bookTitle: String,
     typeLabel: String,
+    collapsedNodeIds: Set<String>,
+    onCollapsedIdsChange: (Set<String>) -> Unit,
     onSelectReport: (Long) -> Unit,
     onCreateNewReport: () -> Unit,
+    onJumpToChapter: (String) -> Unit,
+    onOpenExport: () -> Unit,
 ) {
     val listState = rememberLazyListState()
     val tocListState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     var query by remember { mutableStateOf("") }
     var showToc by remember { mutableStateOf(false) }
+    var viewMode by remember(decomposition.id) { mutableStateOf(DecomposeViewMode.REPORT) }
 
-    val rows = buildRows(decomposition)
-    val visibleRows = if (query.isBlank()) rows
-    else rows.filter { it is RowItem.ChapterRow && it.chapter.matches(query) }
+    val effectiveOutline = remember(decomposition, bookTitle) {
+        OutlineExporter.resolveEffectiveOutline(decomposition, bookTitle)
+    }
 
-    Box(Modifier.fillMaxSize()) {
-        Column(Modifier.fillMaxSize()) {
-            // 多报告切换条 + 模态/档位元信息
-            ReportSwitcherBar(
-                active = decomposition,
-                allReports = allReports,
-                typeLabel = typeLabel,
-                onSelectReport = onSelectReport,
-                onCreateNewReport = onCreateNewReport,
-            )
+    fun toggleCollapse(nodeId: String) {
+        onCollapsedIdsChange(
+            if (nodeId in collapsedNodeIds) collapsedNodeIds - nodeId else collapsedNodeIds + nodeId
+        )
+    }
 
-            // 搜索框
-            OutlinedTextField(
-                value = query,
-                onValueChange = { query = it },
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
-                placeholder = { Text("搜索章节标题、梗概、事件或实体…", fontSize = 13.sp) },
-                leadingIcon = { Icon(Icons.Default.Search, null, Modifier.height(18.dp)) },
-                singleLine = true,
-            )
+    fun expandAll() = onCollapsedIdsChange(emptySet())
+    fun collapseToVolumes() = onCollapsedIdsChange(MindmapLayoutEngine.collectCollapsibleBranchIds(effectiveOutline, minDepth = 1))
 
-            LazyColumn(
-                state = listState,
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                itemsIndexed(visibleRows, key = { i, r -> "${r.key()}_$i" }) { _, row ->
-                    when (row) {
-                        is RowItem.Section -> {
-                            if (row.body.isBlank()) {
-                                Text(
-                                    row.sectionTitle,
-                                    fontSize = 16.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
-                                )
-                            } else {
-                                SectionCard(row.sectionTitle, row.highlight) {
-                                    Text(row.body, fontSize = 14.sp, lineHeight = 22.sp)
+    Column(Modifier.fillMaxSize()) {
+        // 多报告切换条 + 模态/档位元信息
+        ReportSwitcherBar(
+            active = decomposition,
+            allReports = allReports,
+            typeLabel = typeLabel,
+            onSelectReport = onSelectReport,
+            onCreateNewReport = onCreateNewReport,
+        )
+
+        // 双层视图切换栏（完整报告 / 彩色折叠大纲树 / 缩放 Canvas 思维导图）
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            DecomposeViewMode.entries.forEach { mode ->
+                FilterChip(
+                    selected = viewMode == mode,
+                    onClick = { viewMode = mode },
+                    label = { Text(mode.label, fontSize = 12.sp) },
+                )
+            }
+        }
+
+        when (viewMode) {
+            DecomposeViewMode.MINDMAP -> {
+                MindmapCanvasView(
+                    root = effectiveOutline,
+                    collapsedIds = collapsedNodeIds,
+                    onToggleCollapse = ::toggleCollapse,
+                    onExpandAll = ::expandAll,
+                    onCollapseToVolumes = ::collapseToVolumes,
+                    onJumpToChapter = onJumpToChapter,
+                    onOpenExport = onOpenExport,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+
+            DecomposeViewMode.OUTLINE_TREE -> {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                ) {
+                    CollapsibleOutlineTree(
+                        root = effectiveOutline,
+                        collapsedIds = collapsedNodeIds,
+                        onToggleCollapse = ::toggleCollapse,
+                        onExpandAll = ::expandAll,
+                        onCollapseToVolumes = ::collapseToVolumes,
+                        onOpenMindmap = { viewMode = DecomposeViewMode.MINDMAP },
+                        onJumpToChapter = onJumpToChapter,
+                    )
+                    Spacer(Modifier.height(24.dp))
+                }
+            }
+
+            DecomposeViewMode.REPORT -> {
+                val rows = buildRows(decomposition, effectiveOutline)
+                val visibleRows = if (query.isBlank()) rows
+                else rows.filter { it is RowItem.ChapterRow && it.chapter.matches(query) }
+
+                Column(Modifier.weight(1f).fillMaxWidth()) {
+                    OutlinedTextField(
+                        value = query,
+                        onValueChange = { query = it },
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                        placeholder = { Text("搜索章节标题、梗概、事件或实体…", fontSize = 13.sp) },
+                        leadingIcon = { Icon(Icons.Default.Search, null, Modifier.height(18.dp)) },
+                        singleLine = true,
+                    )
+
+                    Box(Modifier.weight(1f).fillMaxWidth()) {
+                        LazyColumn(
+                            state = listState,
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            itemsIndexed(visibleRows, key = { i, r -> "${r.key()}_$i" }) { _, row ->
+                                when (row) {
+                                    is RowItem.Section -> {
+                                        if (row.body.isBlank()) {
+                                            Text(
+                                                row.sectionTitle,
+                                                fontSize = 16.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
+                                            )
+                                        } else {
+                                            SectionCard(row.sectionTitle, row.highlight) {
+                                                Text(row.body, fontSize = 14.sp, lineHeight = 22.sp)
+                                            }
+                                        }
+                                    }
+                                    is RowItem.VerificationRow -> VerificationCard(row.report)
+                                    is RowItem.OutlineRow -> SectionCard("全书结构大纲（可折叠）", highlight = false) {
+                                        CollapsibleOutlineTree(
+                                            root = row.node,
+                                            collapsedIds = collapsedNodeIds,
+                                            onToggleCollapse = ::toggleCollapse,
+                                            onExpandAll = ::expandAll,
+                                            onCollapseToVolumes = ::collapseToVolumes,
+                                            onOpenMindmap = { viewMode = DecomposeViewMode.MINDMAP },
+                                            onJumpToChapter = onJumpToChapter,
+                                        )
+                                    }
+                                    is RowItem.ChapterRow -> ChapterRow(row.chapter, onJumpToChapter)
                                 }
                             }
                         }
-                        is RowItem.VerificationRow -> VerificationCard(row.report)
-                        is RowItem.OutlineRow -> SectionCard("全书结构大纲", highlight = false) {
-                            OutlineTree(row.node)
-                        }
-                        is RowItem.ChapterRow -> ChapterRow(row.chapter)
-                    }
-                }
-            }
-        }
 
-        // 右侧滑条
-        val listLayoutInfo = listState.layoutInfo
-        val firstItem = listLayoutInfo.visibleItemsInfo.firstOrNull()
-        val itemExtent = firstItem?.size?.toFloat() ?: 0f
-        val viewportExtent = (listLayoutInfo.viewportEndOffset - listLayoutInfo.viewportStartOffset).toFloat()
-        VerticalScrollbar(
-            fraction = computeScrollFraction(
-                firstVisibleIndex = listState.firstVisibleItemIndex,
-                firstVisibleScrollOffset = listState.firstVisibleItemScrollOffset,
-                itemExtent = itemExtent,
-                totalItems = listLayoutInfo.totalItemsCount,
-                columns = 1,
-                viewportExtent = viewportExtent,
-            ),
-            onScrollFraction = { frac ->
-                val (index, offset) = fractionToScrollPosition(frac, itemExtent, listLayoutInfo.totalItemsCount, 1, viewportExtent)
-                scope.launch { listState.scrollToItem(index, offset) }
-            },
-            modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(vertical = 8.dp),
-            canScroll = listLayoutInfo.totalItemsCount > listLayoutInfo.visibleItemsInfo.size,
-        )
+                        // 右侧滑条（仅包裹列表区域，支持不等高卡片平滑定位）
+                        VerticalScrollbar(
+                            fraction = computeLazyListScrollFraction(listState),
+                            onScrollFraction = { frac ->
+                                scope.launch { scrollLazyListToFraction(listState, frac) }
+                            },
+                            modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(vertical = 8.dp),
+                            canScroll = listState.canScrollForward || listState.canScrollBackward,
+                        )
 
-        // 目录按钮
-        Box(Modifier.align(Alignment.BottomEnd).padding(16.dp)) {
-            FloatingActionButton(
-                onClick = { showToc = true },
-                containerColor = EBookTheme.colors.surfacePrimary.copy(alpha = 0.95f),
-                contentColor = MaterialTheme.colorScheme.primary,
-                elevation = FloatingActionButtonDefaults.elevation(0.dp, 0.dp, 0.dp, 0.dp),
-                modifier = Modifier.border(0.75.dp, EBookTheme.colors.divider, RoundedCornerShape(16.dp)),
-            ) {
-                Icon(ArcaneIcons.TableOfContents, "目录", Modifier.size(22.dp))
-            }
-        }
-    }
-
-    if (showToc) {
-        AppBottomSheet(
-            title = "分析目录",
-            archiveCode = "INDEX",
-            lockGestures = true,
-            onDismissRequest = { showToc = false },
-            content = {
-                Box(Modifier.fillMaxWidth().height(400.dp)) {
-                    LazyColumn(state = tocListState, modifier = Modifier.fillMaxSize()) {
-                        itemsIndexed(visibleRows, key = { i, r -> "toc_${r.key()}_$i" }) { index, row ->
-                            Row(
-                                Modifier.fillMaxWidth()
-                                    .clickable {
-                                        scope.launch { listState.animateScrollToItem(index) }
-                                        showToc = false
-                                    }
-                                    .padding(vertical = 8.dp),
+                        // 目录按钮
+                        Box(Modifier.align(Alignment.BottomEnd).padding(16.dp)) {
+                            FloatingActionButton(
+                                onClick = { showToc = true },
+                                containerColor = EBookTheme.colors.surfacePrimary.copy(alpha = 0.95f),
+                                contentColor = MaterialTheme.colorScheme.primary,
+                                elevation = FloatingActionButtonDefaults.elevation(0.dp, 0.dp, 0.dp, 0.dp),
+                                modifier = Modifier.border(0.75.dp, EBookTheme.colors.divider, RoundedCornerShape(16.dp)),
                             ) {
-                                Text(
-                                    when (row) {
-                                        is RowItem.ChapterRow -> row.chapter.title
-                                        else -> row.title
-                                    },
-                                    fontSize = 14.sp,
-                                    color = if (row is RowItem.ChapterRow) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f)
-                                    else MaterialTheme.colorScheme.primary,
-                                    fontWeight = if (row is RowItem.ChapterRow) FontWeight.Normal else FontWeight.SemiBold,
-                                )
+                                Icon(ArcaneIcons.TableOfContents, "目录", Modifier.size(22.dp))
                             }
                         }
                     }
-                    val tocLayoutInfo = tocListState.layoutInfo
-                    val tocFirstItem = tocLayoutInfo.visibleItemsInfo.firstOrNull()
-                    val tocItemExtent = tocFirstItem?.size?.toFloat() ?: 0f
-                    val tocViewportExtent = (tocLayoutInfo.viewportEndOffset - tocLayoutInfo.viewportStartOffset).toFloat()
-                    VerticalScrollbar(
-                        fraction = computeScrollFraction(
-                            firstVisibleIndex = tocListState.firstVisibleItemIndex,
-                            firstVisibleScrollOffset = tocListState.firstVisibleItemScrollOffset,
-                            itemExtent = tocItemExtent,
-                            totalItems = tocLayoutInfo.totalItemsCount,
-                            columns = 1,
-                            viewportExtent = tocViewportExtent,
-                        ),
-                        onScrollFraction = { frac ->
-                            val (index, offset) = fractionToScrollPosition(frac, tocItemExtent, tocLayoutInfo.totalItemsCount, 1, tocViewportExtent)
-                            scope.launch { tocListState.scrollToItem(index, offset) }
+                }
+
+                if (showToc) {
+                    AppBottomSheet(
+                        title = "分析目录",
+                        archiveCode = "INDEX",
+                        lockGestures = true,
+                        onDismissRequest = { showToc = false },
+                        content = {
+                            Box(Modifier.fillMaxWidth().height(400.dp)) {
+                                LazyColumn(state = tocListState, modifier = Modifier.fillMaxSize()) {
+                                    itemsIndexed(visibleRows, key = { i, r -> "toc_${r.key()}_$i" }) { index, row ->
+                                        Row(
+                                            Modifier.fillMaxWidth()
+                                                .clickable {
+                                                    scope.launch { listState.animateScrollToItem(index) }
+                                                    showToc = false
+                                                }
+                                                .padding(vertical = 8.dp),
+                                        ) {
+                                            Text(
+                                                when (row) {
+                                                    is RowItem.ChapterRow -> row.chapter.title
+                                                    else -> row.title
+                                                },
+                                                fontSize = 14.sp,
+                                                color = if (row is RowItem.ChapterRow) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f)
+                                                else MaterialTheme.colorScheme.primary,
+                                                fontWeight = if (row is RowItem.ChapterRow) FontWeight.Normal else FontWeight.SemiBold,
+                                            )
+                                        }
+                                    }
+                                }
+                                VerticalScrollbar(
+                                    fraction = computeLazyListScrollFraction(tocListState),
+                                    onScrollFraction = { frac ->
+                                        scope.launch { scrollLazyListToFraction(tocListState, frac) }
+                                    },
+                                    modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight(),
+                                    canScroll = tocListState.canScrollForward || tocListState.canScrollBackward,
+                                )
+                            }
                         },
-                        modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight(),
-                        canScroll = tocLayoutInfo.totalItemsCount > tocLayoutInfo.visibleItemsInfo.size,
                     )
                 }
-            },
-        )
+            }
+        }
     }
 }
 
@@ -507,7 +603,7 @@ private fun DecomposedChapter.matches(q: String): Boolean =
     title.contains(q, true) || summary.contains(q, true) ||
         events.contains(q, true) || characters.contains(q, true)
 
-private fun buildRows(d: BookDecomposition): List<RowItem> {
+private fun buildRows(d: BookDecomposition, effectiveOutline: OutlineNode): List<RowItem> {
     val rows = mutableListOf<RowItem>()
     if (d.bookSummary.isNotBlank()) {
         val header = if (d.focusPrompt.isNotBlank()) "定向分析总结" else if (d.tier == "compact") "全书极速导读" else "全书总结"
@@ -516,8 +612,8 @@ private fun buildRows(d: BookDecomposition): List<RowItem> {
 
     d.verification?.let { rows.add(RowItem.VerificationRow(it)) }
 
-    if (d.outline != null && d.outline.children.isNotEmpty()) {
-        rows.add(RowItem.OutlineRow(d.outline))
+    if (effectiveOutline.children.isNotEmpty()) {
+        rows.add(RowItem.OutlineRow(effectiveOutline))
     }
 
     val titles = DecomposePrompts.deepModules(d.bookType, d.modality).associateBy { it.key }
@@ -544,42 +640,34 @@ private fun buildRows(d: BookDecomposition): List<RowItem> {
     return rows
 }
 
-@Composable
-private fun OutlineTree(root: OutlineNode) {
-    val flat = flattenOutline(root)
-    Column {
-        flat.forEach { (depth, node) ->
-            Row(Modifier.fillMaxWidth().padding(start = (depth * 14).dp, top = 2.dp, bottom = 2.dp)) {
-                if (node.summary.isNotBlank()) {
-                    Column {
-                        Text(node.title, fontWeight = if (depth <= 1) FontWeight.SemiBold else FontWeight.Normal, fontSize = 13.sp)
-                        Text(node.summary, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
-                    }
-                } else {
-                    Text(node.title, fontWeight = if (depth <= 1) FontWeight.SemiBold else FontWeight.Normal, fontSize = 13.sp)
-                }
-            }
-        }
-    }
-}
-
-private fun flattenOutline(root: OutlineNode): List<Pair<Int, OutlineNode>> {
-    val out = mutableListOf<Pair<Int, OutlineNode>>()
-    fun walk(node: OutlineNode, depth: Int) {
-        out.add(depth to node)
-        node.children.forEach { walk(it, depth + 1) }
-    }
-    walk(root, 0)
-    return out
-}
-
 private fun shortTitle(title: String, max: Int = 30): String =
     if (title.length <= max) title else title.take(max) + "…"
 
 @Composable
-private fun ChapterRow(ch: DecomposedChapter) {
+private fun ChapterRow(ch: DecomposedChapter, onJumpToChapter: (String) -> Unit) {
     Column(Modifier.fillMaxWidth()) {
-        Text(ch.title, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                ch.title,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 14.sp,
+                modifier = Modifier.weight(1f),
+            )
+            IconButton(
+                onClick = { onJumpToChapter(ch.title) },
+                modifier = Modifier.size(30.dp),
+            ) {
+                Icon(
+                    Icons.AutoMirrored.Filled.MenuBook,
+                    contentDescription = "跳转到本章阅读",
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+        }
         Spacer(Modifier.height(4.dp))
         Text(ch.summary, fontSize = 13.sp, lineHeight = 20.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f))
         if (ch.events.isNotBlank()) {
