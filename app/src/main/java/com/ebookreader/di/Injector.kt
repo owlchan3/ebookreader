@@ -12,12 +12,16 @@ import com.ebookreader.data.repository.BookRepositoryImpl
 import com.ebookreader.data.repository.BookmarkRepositoryImpl
 import com.ebookreader.data.repository.ChatRepositoryImpl
 import com.ebookreader.data.repository.KeywordRepositoryImpl
+import com.ebookreader.data.repository.LorebookRepositoryImpl
+import com.ebookreader.data.repository.PromptPresetRepositoryImpl
 import com.ebookreader.data.repository.TagRepositoryImpl
 import com.ebookreader.domain.repository.AnnotationRepository
 import com.ebookreader.domain.repository.BookRepository
 import com.ebookreader.domain.repository.BookmarkRepository
 import com.ebookreader.domain.repository.ChatRepository
 import com.ebookreader.domain.repository.KeywordRepository
+import com.ebookreader.domain.repository.LorebookRepository
+import com.ebookreader.domain.repository.PromptPresetRepository
 import com.ebookreader.domain.repository.TagRepository
 
 object Injector {
@@ -29,6 +33,8 @@ object Injector {
     private var chatRepository: ChatRepository? = null
     private var keywordRepository: KeywordRepository? = null
     private var keywordExtractor: KeywordExtractor? = null
+    private var promptPresetRepository: PromptPresetRepository? = null
+    private var lorebookRepository: LorebookRepository? = null
     private var apiKeyManager: ApiKeyManager? = null
     private var deepSeekClient: DeepSeekClient? = null
     private var cloudTtsClient: CloudTtsClient? = null
@@ -41,7 +47,9 @@ object Injector {
         bookmarkRepository = BookmarkRepositoryImpl(database!!.bookmarkDao())
         annotationRepository = AnnotationRepositoryImpl(database!!.annotationDao())
         apiKeyManager = ApiKeyManager(context)
-        deepSeekClient = DeepSeekClient(apiKeyManager!!)
+        promptPresetRepository = PromptPresetRepositoryImpl(database!!.promptPresetDao(), database!!.promptProfileDao())
+        lorebookRepository = LorebookRepositoryImpl(database!!.lorebookDao())
+        deepSeekClient = DeepSeekClient(apiKeyManager!!, promptPresetRepository!!)
         cloudTtsClient = CloudTtsClient(apiKeyManager!!)
         chatRepository = ChatRepositoryImpl(database!!.chatDao(), database!!.bookChunkDao(), database!!.chunkEmbeddingDao(), context)
         keywordRepository = KeywordRepositoryImpl(database!!.bookKeywordDao())
@@ -83,5 +91,11 @@ object Injector {
         ?: throw IllegalStateException("Injector not initialized. Call Injector.init(context) first.")
 
     fun dictionaryService(): DictionaryService = dictionaryService
+        ?: throw IllegalStateException("Injector not initialized. Call Injector.init(context) first.")
+
+    fun promptPresetRepository(): PromptPresetRepository = promptPresetRepository
+        ?: throw IllegalStateException("Injector not initialized. Call Injector.init(context) first.")
+
+    fun lorebookRepository(): LorebookRepository = lorebookRepository
         ?: throw IllegalStateException("Injector not initialized. Call Injector.init(context) first.")
 }

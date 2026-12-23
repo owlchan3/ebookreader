@@ -1,5 +1,9 @@
 package com.ebookreader.ui.decompose
 
+import com.ebookreader.domain.prompt.DefaultPromptPresets
+import com.ebookreader.domain.prompt.PromptKeys
+import com.ebookreader.domain.prompt.PromptTemplateEngine
+
 /**
  * AI 拆书提示词与档位参数（集中存放，方便自行修改）。
  *
@@ -44,71 +48,77 @@ object DecomposePrompts {
 
     // ── 逐章摘要（Map）提示词 ─────────────────────────────────
 
-    fun mapPrompt(bookType: String, tier: String): String {
+    fun focusFor(bookType: String): String = when (bookType) {
+        "webnovel" -> "剧情发展、关键事件、出场人物、爽点与伏笔"
+        "fanfic" -> "剧情发展、关键事件、出场人物、与原作设定的关联（这是同人作品）"
+        "classic" -> "情节推进、人物塑造、主题思想、文学手法"
+        "shortstory" -> "故事梗概、人物、主题（这是一篇完整短篇小说，请概括整体情节，不要照抄原文）"
+        "collection" -> "本篇故事的梗概、人物、主题（这是短篇小说集，本章是一篇独立小说，请概括情节而非摘抄原文；若与前篇有联系可点明）"
+        "collection_fanfic" -> "本篇故事的梗概、人物、与原作设定的关联（这是短篇同人小说集，每篇独立，请概括情节而非摘抄原文）"
+        "history_novel" -> "剧情发展、关键事件、人物、历史背景与虚构改编之处（这是历史题材小说）"
+        "history_academic" -> "核心论点、史料依据、论证逻辑、学术结论（这是历史学术研究）"
+        "novel" -> "剧情发展、关键事件、出场人物、埋下的伏笔"
+        "history" -> "历史事件、涉及人物、年代、前因后果"
+        "stem" -> "核心概念、公式/原理、关键知识点"
+        "humanities" -> "核心论点、论证逻辑、重要概念、作者观点"
+        else -> "主要内容、关键要点"
+    }
+
+    fun mapPrompt(bookType: String, tier: String, templateOverride: String? = null): String {
         val cfg = tierConfig(tier)
-
-        // compact：抽样，只读开头，输出一句话粗纲
-        if (cfg.sampleChars > 0) {
-            return "请根据以下这一章的开头内容，用中文写一句话粗纲（大致概括本章内容）。控制在 ${cfg.summaryLen} 字以内，直接输出。"
+        val defaultKey = when {
+            cfg.sampleChars > 0 -> PromptKeys.DECOMPOSE_MAP_COMPACT
+            tier == "deep" -> PromptKeys.DECOMPOSE_MAP_DEEP
+            else -> PromptKeys.DECOMPOSE_MAP_STANDARD
         }
-
-        val focus = when (bookType) {
-            "webnovel" -> "剧情发展、关键事件、出场人物、爽点与伏笔"
-            "fanfic" -> "剧情发展、关键事件、出场人物、与原作设定的关联（这是同人作品）"
-            "classic" -> "情节推进、人物塑造、主题思想、文学手法"
-            "shortstory" -> "故事梗概、人物、主题（这是一篇完整短篇小说，请概括整体情节，不要照抄原文）"
-            "collection" -> "本篇故事的梗概、人物、主题（这是短篇小说集，本章是一篇独立小说，请概括情节而非摘抄原文；若与前篇有联系可点明）"
-            "collection_fanfic" -> "本篇故事的梗概、人物、与原作设定的关联（这是短篇同人小说集，每篇独立，请概括情节而非摘抄原文）"
-            "history_novel" -> "剧情发展、关键事件、人物、历史背景与虚构改编之处（这是历史题材小说）"
-            "history_academic" -> "核心论点、史料依据、论证逻辑、学术结论（这是历史学术研究）"
-            "novel" -> "剧情发展、关键事件、出场人物、埋下的伏笔"
-            "history" -> "历史事件、涉及人物、年代、前因后果"
-            "stem" -> "核心概念、公式/原理、关键知识点"
-            "humanities" -> "核心论点、论证逻辑、重要概念、作者观点"
-            else -> "主要内容、关键要点"
-        }
-
-        // deep：额外输出关键事件 + 人物
-        if (tier == "deep") {
-            return "请用中文概括以下这一章，重点是：$focus。请严格按下面三段输出（每段以【】标题开头），用自己的话概括、不要照抄原文：\n" +
-                "【梗概】控制在 ${cfg.summaryLen} 字以内；\n" +
-                "【关键事件】列出本章发生的 1-3 个关键事件；\n" +
-                "【人物】列出本章出场的主要人物。"
-        }
-
-        return "请用中文概括以下这一章的内容，重点是：$focus。控制在 ${cfg.summaryLen} 字以内，用自己的话概括，不要照抄原文，直接输出概括。"
+        val template = templateOverride?.takeIf { it.isNotBlank() }
+            ?: DefaultPromptPresets.findById(defaultKey)?.userPrompt.orEmpty()
+        return PromptTemplateEngine.render(
+            template,
+            mapOf(
+                "focus" to focusFor(bookType),
+                "summary_len" to cfg.summaryLen.toString(),
+            ),
+        )
     }
 
     // ── 全书大纲（Outline）提示词 ─────────────────────────────
 
-    fun outlinePrompt(bookType: String): String {
-        return "以下是这本书各章（节）的梗概。请先按情节/主题把它们归纳成 3-8 个部分（卷/部/部分），" +
-            "每个部分起一个概括性的标题（如「第一部分：初入江湖」），并写一句该部分的主线概括；" +
-            "再把各章归入对应部分作为子节点（只写章节标题 + 一句话要点）。" +
-            "注意：不要平铺罗列所有章节，重点是「部分」这一层的归纳概括。\n" +
-            "严格按以下 JSON 格式输出（不要输出任何其他文字、解释或代码块标记）：\n" +
-            """{"title":"全书大纲","children":[{"title":"第一部分：…","summary":"该部分主线概括","children":[{"title":"第一章标题","summary":"一句话要点"}]}]}"""
+    fun outlinePrompt(bookType: String, templateOverride: String? = null): String {
+        val template = templateOverride?.takeIf { it.isNotBlank() }
+            ?: DefaultPromptPresets.findById(PromptKeys.DECOMPOSE_OUTLINE_JSON)?.userPrompt.orEmpty()
+        return PromptTemplateEngine.render(template, mapOf("book_type" to bookType))
     }
 
     // ── 全书总结（Reduce）提示词 ──────────────────────────────
 
-    fun bookSummaryPrompt(bookType: String, tier: String): String {
+    fun bookSummaryGoalFor(bookType: String): String = when (bookType) {
+        "webnovel" -> "以下是这本书各章的梗概。请用中文总结全书：主线剧情、人物关系、时间线、爽点结构。"
+        "fanfic" -> "以下是这本同人作品各章的梗概。请用中文总结全书：主线剧情、人物关系、与原作设定的关联与改编之处。可结合你对原作的知识补充背景。"
+        "classic" -> "以下是这本书各章的梗概。请用中文总结全书：主旨、主线、人物关系、文学价值。"
+        "shortstory" -> "以下是这篇小说的梗概。请用中文总结：故事主旨、人物、主题。"
+        "collection" -> "以下是这本短篇小说集各篇的梗概。请用中文总结：各篇故事概要、共同主题、整体风格。"
+        "collection_fanfic" -> "以下是这本短篇同人小说集各篇的梗概。请用中文总结：各篇故事概要、共同主题、与原作设定的关联。可结合你对原作的知识补充背景。"
+        "history_novel" -> "以下是这本历史题材小说各章的梗概。请用中文总结全书：主线剧情、人物关系、历史背景与虚构改编之处。可结合相关历史背景知识补充。"
+        "history_academic" -> "以下是这本历史学术研究各章的梗概。请用中文总结全书：核心论点体系、史料依据、论证结构、学术贡献。可结合相关史学背景补充。"
+        "novel" -> "以下是这本书各章的梗概。请用中文总结全书：主旨、主线剧情、人物关系、时间线。"
+        "history" -> "以下是这本书各章的梗概。请用中文总结全书：历史脉络、关键事件时间线、核心结论。可结合相关历史背景知识补充。"
+        "stem" -> "以下是这本书各章的梗概。请用中文总结全书：知识框架、核心概念体系、学习方法。可结合相关学科背景知识补充。"
+        "humanities" -> "以下是这本书各章的梗概。请用中文总结全书：核心论点体系、论证结构、主要结论。可结合相关思想/学术背景补充。"
+        else -> "以下是这本书各章的梗概。请用中文总结全书核心内容。"
+    }
+
+    fun bookSummaryPrompt(bookType: String, tier: String, templateOverride: String? = null): String {
         val cfg = tierConfig(tier)
-        return when (bookType) {
-            "webnovel" -> "以下是这本书各章的梗概。请用中文总结全书：主线剧情、人物关系、时间线、爽点结构。控制在 ${cfg.bookSummaryLen} 字以内，直接输出总结。"
-            "fanfic" -> "以下是这本同人作品各章的梗概。请用中文总结全书：主线剧情、人物关系、与原作设定的关联与改编之处。可结合你对原作的知识补充背景。控制在 ${cfg.bookSummaryLen} 字以内，直接输出总结。"
-            "classic" -> "以下是这本书各章的梗概。请用中文总结全书：主旨、主线、人物关系、文学价值。控制在 ${cfg.bookSummaryLen} 字以内，直接输出总结。"
-            "shortstory" -> "以下是这篇小说的梗概。请用中文总结：故事主旨、人物、主题。控制在 ${cfg.bookSummaryLen} 字以内，直接输出总结。"
-            "collection" -> "以下是这本短篇小说集各篇的梗概。请用中文总结：各篇故事概要、共同主题、整体风格。控制在 ${cfg.bookSummaryLen} 字以内，直接输出总结。"
-            "collection_fanfic" -> "以下是这本短篇同人小说集各篇的梗概。请用中文总结：各篇故事概要、共同主题、与原作设定的关联。可结合你对原作的知识补充背景。控制在 ${cfg.bookSummaryLen} 字以内，直接输出总结。"
-            "history_novel" -> "以下是这本历史题材小说各章的梗概。请用中文总结全书：主线剧情、人物关系、历史背景与虚构改编之处。可结合相关历史背景知识补充。控制在 ${cfg.bookSummaryLen} 字以内，直接输出总结。"
-            "history_academic" -> "以下是这本历史学术研究各章的梗概。请用中文总结全书：核心论点体系、史料依据、论证结构、学术贡献。可结合相关史学背景补充。控制在 ${cfg.bookSummaryLen} 字以内，直接输出总结。"
-            "novel" -> "以下是这本书各章的梗概。请用中文总结全书：主旨、主线剧情、人物关系、时间线。控制在 ${cfg.bookSummaryLen} 字以内，直接输出总结。"
-            "history" -> "以下是这本书各章的梗概。请用中文总结全书：历史脉络、关键事件时间线、核心结论。可结合相关历史背景知识补充。控制在 ${cfg.bookSummaryLen} 字以内，直接输出总结。"
-            "stem" -> "以下是这本书各章的梗概。请用中文总结全书：知识框架、核心概念体系、学习方法。可结合相关学科背景知识补充。控制在 ${cfg.bookSummaryLen} 字以内，直接输出总结。"
-            "humanities" -> "以下是这本书各章的梗概。请用中文总结全书：核心论点体系、论证结构、主要结论。可结合相关思想/学术背景补充。控制在 ${cfg.bookSummaryLen} 字以内，直接输出总结。"
-            else -> "以下是这本书各章的梗概。请用中文总结全书核心内容。控制在 ${cfg.bookSummaryLen} 字以内，直接输出总结。"
-        }
+        val template = templateOverride?.takeIf { it.isNotBlank() }
+            ?: DefaultPromptPresets.findById(PromptKeys.DECOMPOSE_REDUCE_SUMMARY)?.userPrompt.orEmpty()
+        return PromptTemplateEngine.render(
+            template,
+            mapOf(
+                "book_type_goal" to bookSummaryGoalFor(bookType),
+                "book_summary_len" to cfg.bookSummaryLen.toString(),
+            ),
+        )
     }
 
     // ── deep 档模块清单（按书类型返回，逐模块生成） ─────────

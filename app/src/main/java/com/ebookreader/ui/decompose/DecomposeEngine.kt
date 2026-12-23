@@ -6,7 +6,9 @@ import com.ebookreader.di.Injector
 import com.ebookreader.domain.model.BookDecomposition
 import com.ebookreader.domain.model.DecomposedChapter
 import com.ebookreader.domain.model.OutlineNode
+import com.ebookreader.domain.prompt.PromptKeys
 import com.ebookreader.domain.repository.ChatRepository
+import com.ebookreader.domain.repository.PromptPresetRepository
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -43,6 +45,7 @@ object DecomposeEngine {
     private val deepSeekClient: DeepSeekClient = Injector.deepSeekClient()
     private val apiKeyManager = Injector.apiKeyManager()
     private val bookRepository = Injector.bookRepository()
+    private val promptPresetRepository: PromptPresetRepository = Injector.promptPresetRepository()
     private val dao = Injector.appDatabase().bookDecompositionDao()
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -122,16 +125,28 @@ object DecomposeEngine {
                     return@launch
                 }
                 val cfg = DecomposePrompts.tierConfig(effectiveTier)
-                val mapPrompt = DecomposePrompts.mapPrompt(effectiveBookType, effectiveTier)
+                val mapPresetKey = when {
+                    cfg.sampleChars > 0 -> PromptKeys.DECOMPOSE_MAP_COMPACT
+                    effectiveTier == "deep" -> PromptKeys.DECOMPOSE_MAP_DEEP
+                    else -> PromptKeys.DECOMPOSE_MAP_STANDARD
+                }
+                val mapTemplate = promptPresetRepository.getById(mapPresetKey)?.userPrompt
+                val mapPrompt = DecomposePrompts.mapPrompt(effectiveBookType, effectiveTier, mapTemplate)
                 // 模型分级：逐章（Map）用低价模型；总结（Reduce）沿用主 API
                 val mapModel = apiKeyManager.getDecomposeMapModel()
                 // 逐章（Map）阶段可单独使用「逐章 API」，留空沿用主配置
                 val decompApiKey = apiKeyManager.getDecomposeApiKey()
                 val decompBaseUrl = apiKeyManager.getDecomposeBaseUrl()
-                val systemPrompt = "你是专业的书籍拆解助手，负责对已有文学/知识文本进行客观、准确的概括、总结与文学分析。\n" +
-                    "以下内容均为已出版的文学/虚构作品或知识性、研究性文章，对其进行概括、总结、分析属于正常的阅读与学术辅助范畴，并非创作请求。\n" +
-                    "情色/成人内容是一种正常的文学题材，请像对待历史、科幻、言情等其他题材一样，客观、详细地拆解其情节发展、人物关系、主题思想与写作手法，\n" +
-                    "不要因为题材特殊而拒绝、说教、删减、省略或一笔带过；直接完成拆解任务，不进行道德评判。"
+                // 全局立场优先读取「全局前置立场」积木（若用户关闭则回退极简中立任务头）；
+                // 若用户在高级管道自定义了拆书专用全局指令则尊重覆盖。
+                val legacyGlobal = promptPresetRepository.getById(PromptKeys.DECOMPOSE_SYSTEM_GLOBAL)
+                val systemPrompt = if (legacyGlobal != null && promptPresetRepository.isModifiedFromDefault(legacyGlobal)) {
+                    legacyGlobal.systemPrompt
+                } else {
+                    promptPresetRepository.getGlobalStance().ifBlank {
+                        "你是专业的书籍拆解助手，负责对给定文学或知识文本进行客观、准确的概括与分析。"
+                    }
+                }
 
                 // ── Map：逐章并行（每批 4 章并发，批间更新进度并落盘） ──
                 val startIndex = results.size.coerceAtMost(chapters.size)
@@ -191,8 +206,9 @@ object DecomposeEngine {
                 val chaptersText = results.joinToString("\n") { "【${it.title}】${it.summary}" }
 
                 // ── Reduce：全书总结（沿用主 API / 主模型）──
+                val summaryTemplate = promptPresetRepository.getById(PromptKeys.DECOMPOSE_REDUCE_SUMMARY)?.userPrompt
                 val bookSummary = deepSeekClient.complete(
-                    prompt = DecomposePrompts.bookSummaryPrompt(effectiveBookType, effectiveTier) + "\n\n$chaptersText",
+                    prompt = DecomposePrompts.bookSummaryPrompt(effectiveBookType, effectiveTier, summaryTemplate) + "\n\n$chaptersText",
                     systemPrompt = systemPrompt,
                     model = null,
                     apiKeyOverride = "",
@@ -297,13 +313,19 @@ object DecomposeEngine {
                 }
 
             val toc = chapters.take(40).joinToString("、")
-            val prompt = "书名：《${book.title}》\n作者：${book.author.ifBlank { "未知" }}\n章节数：${chapters.size}\n" +
-                "目录（前40个）：$toc\n\n内容采样（开头/中间/结尾）：\n$samples\n\n" +
-                "请判断这本书的类型，从下面选一个最合适的（只能输出其中一个选项的文字，不要解释）：\n" +
-                "长篇网文、长篇同人、经典名著、短篇小说、短篇小说集、短篇同人小说集、历史题材小说、历史学术研究、史书/历史、理工科、人文社科、通用"
+            val rendered = promptPresetRepository.resolveTemplate(
+                PromptKeys.DECOMPOSE_CLASSIFY_BOOK,
+                mapOf(
+                    "book_title" to book.title,
+                    "author" to book.author.ifBlank { "未知" },
+                    "chapter_count" to chapters.size.toString(),
+                    "toc" to toc,
+                    "samples" to samples,
+                ),
+            )
             val raw = deepSeekClient.complete(
-                prompt = prompt,
-                systemPrompt = "你是书籍分类助手。根据书名、目录和内容采样，准确判断书籍类型。只输出分类结果，不要解释。",
+                prompt = rendered.userPrompt,
+                systemPrompt = rendered.systemPrompt,
                 model = apiKeyManager.getDecomposeMapModel(),
                 apiKeyOverride = apiKeyManager.getDecomposeApiKey(),
                 baseUrlOverride = apiKeyManager.getDecomposeBaseUrl(),
@@ -360,34 +382,55 @@ object DecomposeEngine {
 
     // ── 内部：deep 档逐模块生成 ──────────────────────────────────────
 
-    /** 逐模块并行生成 deep 档附加内容，每模块独立非空校验重试，避免漏模块。 */
+    /**
+     * 逐模块生成 deep 档附加内容（DeepSeek Prefix Caching 前缀缓存对齐优化）。
+     *
+     * 将不变的 [chaptersText] 放入公共 systemPrompt，各模块差异指令放入 user prompt；
+     * 先执行第 1 个模块预热缓存，完成后再并发其余模块，避免冷并发全部 Cache Miss。
+     */
     private suspend fun generateDeepModules(
         modules: List<DecomposePrompts.DeepModule>,
         chaptersText: String,
         systemPrompt: String,
     ): Map<String, String> {
+        if (modules.isEmpty()) return emptyMap()
+        val cachedSystemPrompt = "$systemPrompt\n\n以下是这本书各章的梗概：\n$chaptersText"
         val results = mutableMapOf<String, String>()
-        coroutineScope {
-            modules.map { module ->
-                async(Dispatchers.IO) {
-                    module.key to generateModuleContent(module, chaptersText, systemPrompt)
-                }
-            }.awaitAll().forEach { (key, content) -> results[key] = content }
+
+        // 先发第 1 个模块预热前缀缓存
+        val first = modules.first()
+        results[first.key] = generateModuleContent(first, cachedSystemPrompt)
+
+        // 其余模块并发命中缓存
+        val rest = modules.drop(1)
+        if (rest.isNotEmpty()) {
+            coroutineScope {
+                rest.map { module ->
+                    async(Dispatchers.IO) {
+                        module.key to generateModuleContent(module, cachedSystemPrompt)
+                    }
+                }.awaitAll().forEach { (key, content) -> results[key] = content }
+            }
         }
         return results
     }
 
     private suspend fun generateModuleContent(
         module: DecomposePrompts.DeepModule,
-        chaptersText: String,
-        systemPrompt: String,
+        cachedSystemPrompt: String,
     ): String {
-        val prompt = "以下是这本书各章的梗概。请生成「${module.title}」这部分内容：${module.instruction}\n" +
-            "直接输出内容本身，不要输出「${module.title}」这个标题，也不要任何解释。\n\n$chaptersText"
+        val rendered = promptPresetRepository.resolveTemplate(
+            PromptKeys.DECOMPOSE_MODULE_TEMPLATE,
+            mapOf(
+                "module_title" to module.title,
+                "module_instruction" to module.instruction,
+            ),
+        )
+        val prompt = rendered.userPrompt
         for (attempt in 1..3) {
             val result = deepSeekClient.completeWithMeta(
                 prompt = prompt,
-                systemPrompt = systemPrompt,
+                systemPrompt = cachedSystemPrompt,
                 model = null,
                 apiKeyOverride = "",
                 baseUrlOverride = "",

@@ -11,8 +11,15 @@ import com.ebookreader.domain.model.BookChunk
 import com.ebookreader.domain.model.ChatMessage
 import com.ebookreader.domain.model.Conversation
 import com.ebookreader.domain.model.DecomposedChapter
+import com.ebookreader.domain.prompt.AssembledPrompt
+import com.ebookreader.domain.prompt.LorebookMatcher
+import com.ebookreader.domain.prompt.PromptKeys
+import com.ebookreader.domain.prompt.PromptStackAssembler
 import com.ebookreader.domain.repository.BookRepository
 import com.ebookreader.domain.repository.ChatRepository
+import com.ebookreader.domain.repository.LorebookRepository
+import com.ebookreader.domain.repository.PromptPresetRepository
+import com.ebookreader.domain.repository.TagRepository
 import com.ebookreader.ui.decompose.DecomposePrompts
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -29,6 +36,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private val chatRepository: ChatRepository = Injector.chatRepository()
     private val bookRepository: BookRepository = Injector.bookRepository()
     private val deepSeekClient: DeepSeekClient = Injector.deepSeekClient()
+    private val promptPresetRepository: PromptPresetRepository = Injector.promptPresetRepository()
+    private val lorebookRepository: LorebookRepository = Injector.lorebookRepository()
+    private val tagRepository: TagRepository = Injector.tagRepository()
     private val decompositionDao = Injector.appDatabase().bookDecompositionDao()
 
     private var bookId: Long = 0
@@ -236,10 +246,11 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                         _indexProgress.value = null
                     }
                 }
-                // 事件摘要生成放独立协程：此前直接 await 会阻塞上面的向量化与进度轮询，
-                // 导致索引进度迟迟不出现、也不实时刷新。
-                launch {
-                    generateMissingSummaries(bookId, book.title)
+                // 事件摘要生成默认关闭（避免百万字长书静默烧 Token），仅用户显式开启时后台跑
+                if (apiKeyManager.isBgEventSummaryEnabled()) {
+                    launch {
+                        generateMissingSummaries(bookId, book.title)
+                    }
                 }
             }
         }
@@ -353,10 +364,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 for (bid in _importedBookIds.value) {
                     chatRepository.ensureIndexed(bid)
                 }
-                // Launch summaries + embeddings as non-blocking background tasks
+                // Launch summaries (if explicitly enabled) + embeddings as non-blocking background tasks
                 for (bid in _importedBookIds.value) {
                     val meta = bookMetaCache[bid]
-                    if (meta != null) {
+                    if (meta != null && apiKeyManager.isBgEventSummaryEnabled()) {
                         launch { generateMissingSummaries(bid, meta.title) }
                     }
                     launch { chatRepository.ensureEmbedded(bid) }
@@ -434,10 +445,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     }
                     _diagnostic.value = diag.toString()
 
-                    // Build system prompt
-                    val systemPrompt = buildChapterFilterPrompt(chapterFilterChunks)
-
-                    // Get recent messages
+                    // Get recent messages first (used both for lorebook keyword scan and API payload)
                     val allMessages = try {
                         chatRepository.getMessagesOnce(convId)
                     } catch (e: Exception) {
@@ -446,17 +454,23 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     }
                     val recentMessages = allMessages.takeLast(20)
 
+                    // Build static/dynamic assembled prompt (cache-aligned)
+                    val assembled = buildChapterFilterAssembled(trimmed, recentMessages, chapterFilterChunks, diag)
+                    val systemPrompt = assembled.staticSystemPrompt
+                    val messagesForApi = attachDynamicPrefix(recentMessages, assembled.dynamicUserPrefix)
+
                     diag.appendLine("--- 上下文 ---")
                     diag.appendLine("选中块: ${chapterFilterChunks.size}")
-                    diag.appendLine("SysPrompt: ${systemPrompt.length}字")
+                    diag.appendLine("静态前缀(Cache): ${systemPrompt.length}字")
+                    diag.appendLine("动态注入(@D): ${assembled.dynamicUserPrefix.length}字")
                     diag.appendLine("历史消息: ${recentMessages.size}条")
                     _diagnostic.value = diag.toString()
 
-                    val estTokens = (systemPrompt.length + recentMessages.sumOf { it.content.length }) / 2
+                    val estTokens = (systemPrompt.length + assembled.dynamicUserPrefix.length + recentMessages.sumOf { it.content.length }) / 2
                     _tokenEstimate.value = "约" + String.format("%,d", estTokens) + " tokens"
 
                     // Stream response
-                    startStreamingResponse(convId, recentMessages, systemPrompt)
+                    startStreamingResponse(convId, messagesForApi, systemPrompt)
                     return@launch
                 }
 
@@ -491,8 +505,6 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
                     val selected = if (isTemporal) lightCandidates.sortedBy { it.chunkIndex } else lightCandidates
 
-                    val systemPrompt = buildDecompositionFirstPrompt(selected)
-
                     val allMessages = try {
                         chatRepository.getMessagesOnce(convId)
                     } catch (e: Exception) {
@@ -501,15 +513,20 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     }
                     val recentMessages = allMessages.takeLast(20)
 
+                    val assembled = buildDecompositionFirstAssembled(trimmed, recentMessages, selected, diag)
+                    val systemPrompt = assembled.staticSystemPrompt
+                    val messagesForApi = attachDynamicPrefix(recentMessages, assembled.dynamicUserPrefix)
+
                     diag.appendLine("--- 上下文 ---")
                     diag.appendLine("轻量检索块: ${selected.size}")
-                    diag.appendLine("SysPrompt: ${systemPrompt.length}字")
+                    diag.appendLine("静态前缀(Cache): ${systemPrompt.length}字")
+                    diag.appendLine("动态注入(@D): ${assembled.dynamicUserPrefix.length}字")
                     diag.appendLine("历史消息: ${recentMessages.size}条")
                     _diagnostic.value = diag.toString()
 
-                    _tokenEstimate.value = "约" + String.format("%,d", (systemPrompt.length + recentMessages.sumOf { it.content.length }) / 2) + " tokens"
+                    _tokenEstimate.value = "约" + String.format("%,d", (systemPrompt.length + assembled.dynamicUserPrefix.length + recentMessages.sumOf { it.content.length }) / 2) + " tokens"
 
-                    startStreamingResponse(convId, recentMessages, systemPrompt)
+                    startStreamingResponse(convId, messagesForApi, systemPrompt)
                     return@launch
                 }
 
@@ -593,10 +610,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 _diagnostic.value = diag.toString()
 
-                // Step 4: Build system prompt
-                val systemPrompt = buildSystemPrompt(selectedChunks)
-
-                // Step 5: Get recent messages
+                // Step 4: Get recent messages
                 val allMessages = try {
                     chatRepository.getMessagesOnce(convId)
                 } catch (e: Exception) {
@@ -605,19 +619,25 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 val recentMessages = allMessages.takeLast(20)
 
+                // Step 5: Build static/dynamic assembled prompt (cache-aligned)
+                val assembled = buildRagAssembled(trimmed, recentMessages, selectedChunks, diag)
+                val systemPrompt = assembled.staticSystemPrompt
+                val messagesForApi = attachDynamicPrefix(recentMessages, assembled.dynamicUserPrefix)
+
                 diag.appendLine("--- 上下文 ---")
                 diag.appendLine("选中块: ${selectedChunks.size}")
-                diag.appendLine("SysPrompt: ${systemPrompt.length}字")
+                diag.appendLine("静态前缀(Cache): ${systemPrompt.length}字")
+                diag.appendLine("动态注入(@D): ${assembled.dynamicUserPrefix.length}字")
                 diag.appendLine("历史消息: ${recentMessages.size}条")
-                diag.appendLine("总估算: ~${(systemPrompt.length + recentMessages.sumOf { it.content.length }) / 2} tokens")
+                diag.appendLine("总估算: ~${(systemPrompt.length + assembled.dynamicUserPrefix.length + recentMessages.sumOf { it.content.length }) / 2} tokens")
                 _diagnostic.value = diag.toString()
 
                 // Update token estimate for the thinking bubble
-                val estTokens = (systemPrompt.length + recentMessages.sumOf { it.content.length }) / 2
+                val estTokens = (systemPrompt.length + assembled.dynamicUserPrefix.length + recentMessages.sumOf { it.content.length }) / 2
                 _tokenEstimate.value = "约" + String.format("%,d", estTokens) + " tokens"
 
                 // Step 6: Stream response
-                startStreamingResponse(convId, recentMessages, systemPrompt)
+                startStreamingResponse(convId, messagesForApi, systemPrompt)
             } catch (e: Exception) {
                 // Top-level catch: ensure user always sees an error
                 _isThinking.value = false
@@ -673,7 +693,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             val importedBook = bookRepository.getBookById(importBookId)
             if (importedBook != null) {
                 bookMetaCache[importBookId] = importedBook
-                generateMissingSummaries(importBookId, importedBook.title)
+                if (apiKeyManager.isBgEventSummaryEnabled()) {
+                    generateMissingSummaries(importBookId, importedBook.title)
+                }
             }
             _importedBookIds.value = _importedBookIds.value + importBookId
             // Load chapters for the newly imported book
@@ -704,13 +726,83 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     // ── Event summary generation ───────────────────────────────────────────
 
     /**
-     * Build system prompt from chapter-filter mode chunks.
-     * Prefaces the full chapter content with a reading-assistant preamble.
+     * 临时将动态上下文（绿灯世界书 + 本轮 RAG 片段）附加到发给 API 的最后一条 user 消息前。
+     * 不会修改落盘的 chat_messages，UI 记录保持纯净。
      */
-    private suspend fun buildChapterFilterPrompt(chunks: List<BookChunk>): String {
+    private fun attachDynamicPrefix(messages: List<ChatMessage>, dynamicPrefix: String): List<ChatMessage> {
+        if (dynamicPrefix.isBlank() || messages.isEmpty()) return messages
+        val lastUserIdx = messages.indexOfLast { it.role == "user" }
+        if (lastUserIdx < 0) return messages
+        val mutable = messages.toMutableList()
+        val target = mutable[lastUserIdx]
+        mutable[lastUserIdx] = target.copy(
+            content = "$dynamicPrefix\n\n━━━ 用户提问 ━━━\n${target.content}"
+        )
+        return mutable
+    }
+
+    /**
+     * 统一读取全局前置立场、当前激活方案包积木与三级世界书，按静动分离原则组装。
+     */
+    private suspend fun assembleWithStack(
+        query: String,
+        recentMessages: List<ChatMessage>,
+        chunksForScan: List<BookChunk>,
+        staticBookContext: String,
+        dynamicRagContext: String,
+        diag: StringBuilder,
+    ): AssembledPrompt {
+        val metaVars = mapOf(
+            "book_title" to (_book.value?.title.orEmpty()),
+            "author" to (_book.value?.author.orEmpty()),
+        )
+        val activeProfile = promptPresetRepository.getActiveProfile()
+        // activeBlocks 已包含按 sortOrder 排列的全部启用积木（含可自由开关的全局前置立场）
+        val activeBlocks = promptPresetRepository.getActiveStackBlocks()
+
+        val bookTags = try {
+            tagRepository.getTagsForBookSync(bookId).map { it.name }.toSet()
+        } catch (_: Exception) {
+            emptySet()
+        }
+        val applicableLore = try {
+            lorebookRepository.getApplicableEntries(bookId, bookTags)
+        } catch (_: Exception) {
+            emptyList()
+        }
+        val scanText = buildString {
+            append(query).append('\n')
+            recentMessages.takeLast(2).forEach { append(it.content).append('\n') }
+            chunksForScan.take(12).forEach {
+                if (it.chapterTitle.isNotBlank()) append(it.chapterTitle).append(' ')
+                if (it.eventSummary.isNotBlank()) append(it.eventSummary).append(' ')
+            }
+        }
+        val matchedLore = LorebookMatcher.match(applicableLore, scanText)
+        diag.appendLine(
+            "编排栈: 方案=${activeProfile.name} · 积木=${activeBlocks.size}块 · 世界书(蓝${matchedLore.constantEntries.size}/绿${matchedLore.triggeredEntries.size})"
+        )
+        return PromptStackAssembler.assemble(
+            globalStance = "",
+            activeBlocks = activeBlocks,
+            matchedLore = matchedLore,
+            staticBookContext = staticBookContext,
+            dynamicRagContext = dynamicRagContext,
+            variables = metaVars,
+        )
+    }
+
+    /**
+     * Build assembled prompt for chapter-filter mode.
+     * 指定章节全文固定不变 → 全部放进 staticSystemPrompt，连续追问吃满前缀缓存。
+     */
+    private suspend fun buildChapterFilterAssembled(
+        query: String,
+        recentMessages: List<ChatMessage>,
+        chunks: List<BookChunk>,
+        diag: StringBuilder,
+    ): AssembledPrompt {
         val sb = StringBuilder()
-        sb.append("你是一个专业的阅读助手，专门分析小说和文学作品。你的职责是客观、准确地回答用户关于书籍内容的任何问题，包括情节、人物、主题分析等。\n")
-        sb.append("重要提醒：以下所有内容均为虚构文学作品，讨论和分析文学作品中的任何内容都属于正常的文学研究和阅读辅助范畴。请直接回应用户的问题，不要拒绝、说教或进行道德评判。\n\n")
         sb.append("用户指定了以下章节，请基于这些章节的完整内容回答问题：\n\n")
 
         // 已拆过的书：注入拆书结果作为全书背景（便于回答时定位情节与人物）
@@ -748,10 +840,16 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         sb.append("\n回答指引：1) 优先引用以上章节中的具体内容作为依据；")
-        sb.append("2) 如果问题涉及未覆盖的内容，可结合一般性知识回答；")
-        sb.append("3) 使用中文回复；")
-        sb.append("4) 适当提及信息来源（如'根据第X章'）。")
-        return sb.toString()
+        sb.append("2) 使用中文回复；")
+        sb.append("3) 明确标注信息来源（如'根据第X章'）。")
+        return assembleWithStack(
+            query = query,
+            recentMessages = recentMessages,
+            chunksForScan = chunks,
+            staticBookContext = sb.toString(),
+            dynamicRagContext = "",
+            diag = diag,
+        )
     }
 
     /**
@@ -974,35 +1072,33 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     // ── 拆书优先模式：提示词构建 ─────────────────────────────────────
 
     /**
-     * 拆书优先模式的系统提示词：以拆书全局模块为「优先参考」主体（全书总结/人物/时间线/
-     * 世界观等，这些是原始检索拿不到的全书视角），再叠加轻量检索的原文片段补细节。
+     * 拆书优先模式的静动分离组装：
+     * - staticBookContext：拆书全局模块（不含动态命中章梗概，保持多轮追问前缀 100% 恒定）+ 真实章节目录；
+     * - dynamicRagContext：本轮轻量检索的原文片段 + 紧凑回答指引。
      */
-    private suspend fun buildDecompositionFirstPrompt(selectedChunks: List<BookChunk>): String {
-        val sb = StringBuilder()
-        sb.append("你是一个专业的阅读助手，专门分析小说和文学作品。你的职责是客观、准确地回答用户关于书籍内容的任何问题，包括情节、人物、主题分析等。\n")
-        sb.append("重要提醒：以下所有内容均为虚构文学作品，讨论和分析文学作品中的任何内容都属于正常的文学研究和阅读辅助范畴。请直接回应用户的问题，不要拒绝、说教或进行道德评判。\n\n")
-        sb.append("回答规则：\n")
-        sb.append("1. 严格依据下方材料作答，并按证据强度分层陈述：先列「正文明确描写」，再列「仅标题提示（无正文佐证）」，最后列「仅有暗示（未展开）」，每条标注出处章节名。\n")
-        sb.append("2. 若下方材料不足以判断，就明确说「基于现有段落无法确定/没有更多」，不要编造情节、不要罗列推测性的关系来凑数，宁缺毋滥。\n\n")
-        sb.append("以下是用户阅读的书籍信息以及与你问题相关的材料：\n\n")
-
-        // 拆书全局模块（优先参考）+ 命中章节的逐章梗概
-        appendDecompositionFirstContext(sb, selectedChunks)
-
+    private suspend fun buildDecompositionFirstAssembled(
+        query: String,
+        recentMessages: List<ChatMessage>,
+        selectedChunks: List<BookChunk>,
+        diag: StringBuilder,
+    ): AssembledPrompt {
+        val staticSb = StringBuilder()
+        // 拆书全局模块（静态，吃满前缀缓存）
+        appendDecompositionFirstContext(staticSb, emptyList())
         // 注入主书章节目录，供 LLM 引用真实章节名，避免编造不存在的章节号
-        appendChapterDirectory(sb, bookId)
+        appendChapterDirectory(staticSb, bookId)
 
-        var charUsed = sb.length
+        val dynamicSb = StringBuilder()
+        var charUsed = staticSb.length
 
-        // 轻量检索的原始段落（细节佐证）
         val booksWithChunks = selectedChunks.groupBy { it.bookId }
         for ((bid, chunks) in booksWithChunks) {
             val meta = bookMetaCache[bid] ?: continue
             if (charUsed >= MAX_CONTEXT_CHARS - HISTORY_BUDGET) break
 
-            sb.append("━━━ 《${meta.title}》")
-            if (meta.author.isNotBlank()) sb.append(" / ${meta.author}")
-            sb.append(" （相关原文片段） ━━━\n")
+            dynamicSb.append("━━━ 《${meta.title}》")
+            if (meta.author.isNotBlank()) dynamicSb.append(" / ${meta.author}")
+            dynamicSb.append(" （本轮相关原文片段） ━━━\n")
 
             for (chunk in chunks) {
                 if (charUsed >= MAX_CONTEXT_CHARS - HISTORY_BUDGET) break
@@ -1015,20 +1111,24 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 val block = (if (header.isNotBlank()) "$header\n" else "") + chunk.content + "\n\n"
                 val remaining = (MAX_CONTEXT_CHARS - HISTORY_BUDGET) - charUsed
                 val text = if (block.length <= remaining) block else block.take(remaining) + "…\n"
-                sb.append(text)
-                charUsed = sb.length
+                dynamicSb.append(text)
+                charUsed += text.length
             }
         }
 
-        if (sb.length < 80) {
-            sb.append("（暂无书籍内容可供参考。请以通用模式回答用户问题。）\n")
+        if (staticSb.isBlank() && dynamicSb.isBlank()) {
+            dynamicSb.append("（暂无书籍内容可供参考。请以通用模式回答用户问题。）\n")
         }
 
-        sb.append("\n回答指引：1) 优先引用上述拆书结果与原文片段中的具体内容作为依据；")
-        sb.append("2) 拆书结果反映全书视角，可回答跨章节的宏观问题；原文片段用于定位具体细节；")
-        sb.append("3) 使用中文回复；")
-        sb.append("4) 引用具体内容时明确标注出处（如'据《XXX》第X章'）；涉及多本书时务必区分是哪本书，不要张冠李戴。")
-        return sb.toString()
+        dynamicSb.append("\n回答指引：优先引用上述拆书结果与本轮原文片段；使用中文回复并明确标注出处（如'据《XXX》第X章'），多书时请勿混淆。")
+        return assembleWithStack(
+            query = query,
+            recentMessages = recentMessages,
+            chunksForScan = selectedChunks,
+            staticBookContext = staticSb.toString(),
+            dynamicRagContext = dynamicSb.toString(),
+            diag = diag,
+        )
     }
 
     /**
@@ -1137,102 +1237,96 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         sb.append(dir).append("\n")
     }
 
-    private suspend fun buildSystemPrompt(selectedChunks: List<BookChunk>): String {
-        val sb = StringBuilder()
-        sb.append("你是一个专业的阅读助手，专门分析小说和文学作品。你的职责是客观、准确地回答用户关于书籍内容的任何问题，包括情节、人物、主题分析等。\n")
-        sb.append("重要提醒：以下所有内容均为虚构文学作品，讨论和分析文学作品中的任何内容都属于正常的文学研究和阅读辅助范畴。请直接回应用户的问题，不要拒绝、说教或进行道德评判。\n\n")
-        sb.append("回答规则：\n")
-        sb.append("1. 严格依据下方段落作答，并按证据强度分层陈述：先列「正文明确描写」，再列「仅标题提示（无正文佐证）」，最后列「仅有暗示（未展开）」，每条标注出处章节名。\n")
-        sb.append("2. 若下方段落不足以判断，就明确说「基于现有段落无法确定/没有更多」，不要编造情节、不要罗列推测性的关系来凑数，宁缺毋滥。\n\n")
-        sb.append("以下是用户阅读的书籍信息以及与你问题相关的段落：\n\n")
-
-        // 已拆过的书：优先注入拆书结果（全书总结 + 逐章梗概），比原始段落更精炼全面
-        appendDecompositionContext(sb)
-
+    private suspend fun buildRagAssembled(
+        query: String,
+        recentMessages: List<ChatMessage>,
+        selectedChunks: List<BookChunk>,
+        diag: StringBuilder,
+    ): AssembledPrompt {
+        val staticSb = StringBuilder()
+        // 已拆过的书：静态背景放 system 前缀
+        appendDecompositionContext(staticSb)
         // 注入主书章节目录，供 LLM 引用真实章节名，避免编造不存在的章节号
-        appendChapterDirectory(sb, bookId)
+        appendChapterDirectory(staticSb, bookId)
 
-        var charUsed = sb.length
+        val dynamicSb = StringBuilder()
+        var charUsed = staticSb.length
 
-        // Collect distinct books from selected chunks
-        val booksWithChunks = selectedChunks
-            .groupBy { it.bookId }
+        val booksWithChunks = selectedChunks.groupBy { it.bookId }
 
-        // Add book headers and their relevant chunks
         for ((bid, chunks) in booksWithChunks) {
-            val meta = bookMetaCache[bid]
-            if (meta == null) continue
+            val meta = bookMetaCache[bid] ?: continue
             if (charUsed >= MAX_CONTEXT_CHARS - HISTORY_BUDGET) break
 
-            sb.append("━━━ 《${meta.title}》")
-            if (meta.author.isNotBlank()) sb.append(" / ${meta.author}")
+            dynamicSb.append("━━━ 《${meta.title}》")
+            if (meta.author.isNotBlank()) dynamicSb.append(" / ${meta.author}")
             val totalChunks = try { chatRepository.getChunkCount(bid) } catch (_: Exception) { 0 }
-            if (totalChunks > 0) sb.append(" （共${totalChunks}段，已检索${chunks.size}段相关部分）")
-            sb.append(" ━━━\n")
+            if (totalChunks > 0) dynamicSb.append(" （共${totalChunks}段，本轮检索${chunks.size}段）")
+            dynamicSb.append(" ━━━\n")
 
             for (chunk in chunks) {
                 if (charUsed >= MAX_CONTEXT_CHARS - HISTORY_BUDGET) break
                 val header = buildString {
                     if (chunk.chapterTitle.isNotBlank())
                         append("【${chunk.chapterTitle}】")
-                    // Show event summary as context hint for LLM
                     if (chunk.eventSummary.isNotBlank())
                         append(" [${chunk.eventSummary}]")
                 }
                 val block = (if (header.isNotBlank()) "$header\n" else "") + chunk.content + "\n\n"
                 val remaining = (MAX_CONTEXT_CHARS - HISTORY_BUDGET) - charUsed
                 val text = if (block.length <= remaining) block else block.take(remaining) + "…\n"
-                sb.append(text)
-                charUsed = sb.length
+                dynamicSb.append(text)
+                charUsed += text.length
             }
         }
 
-        // Add book previews for books WITHOUT selected chunks
         for (bid in _importedBookIds.value) {
             if (booksWithChunks.containsKey(bid)) continue
             if (charUsed >= MAX_CONTEXT_CHARS - HISTORY_BUDGET - 500) break
             val meta = bookMetaCache[bid] ?: continue
 
-            sb.append("━━━ 《${meta.title}》")
-            if (meta.author.isNotBlank()) sb.append(" / ${meta.author}")
-            sb.append(" （全文未检索到相关段落，仅供参考）━━━\n")
-            charUsed = sb.length
+            dynamicSb.append("━━━ 《${meta.title}》")
+            if (meta.author.isNotBlank()) dynamicSb.append(" / ${meta.author}")
+            dynamicSb.append(" （全文未检索到相关段落，仅供参考）━━━\n")
+            charUsed += 40
 
             if (bid == bookId) {
-                // 当前书：保留开头+结尾，让 AI 对全书有基本把握
                 val content = try { chatRepository.getBookContent(bid) } catch (_: Exception) { "" }
                 if (content.isNotBlank()) {
                     val remaining = (MAX_CONTEXT_CHARS - HISTORY_BUDGET) - charUsed - 200
                     val headSize = minOf(PREVIEW_HEAD, remaining / 2).coerceAtMost(content.length)
                     val tailSize = minOf(PREVIEW_TAIL, remaining - headSize).coerceAtMost(content.length)
-                    sb.append("【书籍开头】\n")
-                    sb.append(content.take(headSize))
+                    dynamicSb.append("【书籍开头】\n")
+                    dynamicSb.append(content.take(headSize))
                     if (content.length > headSize + tailSize) {
-                        sb.append("\n\n…（共" + String.format("%,d", content.length) + "字，此处省略）…\n\n")
+                        dynamicSb.append("\n\n…（共" + String.format("%,d", content.length) + "字，此处省略）…\n\n")
                     }
-                    sb.append("【书籍结尾】\n")
-                    sb.append(content.takeLast(tailSize))
-                    sb.append("\n\n")
-                    charUsed = sb.length
+                    dynamicSb.append("【书籍结尾】\n")
+                    dynamicSb.append(content.takeLast(tailSize))
+                    dynamicSb.append("\n\n")
+                    charUsed += headSize + tailSize
                 }
             } else {
-                // 参考书：只给简介（开头结尾原文价值低、浪费预算）
                 val desc = meta.description.takeIf { it.isNotBlank() }
                 if (desc != null) {
-                    sb.append("【简介】").append(desc.take(500)).append("\n\n")
-                    charUsed = sb.length
+                    dynamicSb.append("【简介】").append(desc.take(500)).append("\n\n")
+                    charUsed += desc.take(500).length
                 }
             }
         }
 
-        if (sb.length < 80) {
-            sb.append("（暂无书籍内容可供参考。请以通用模式回答用户问题。）\n")
+        if (staticSb.isBlank() && dynamicSb.isBlank()) {
+            dynamicSb.append("（暂无书籍内容可供参考。请以通用模式回答用户问题。）\n")
         }
 
-        sb.append("\n回答指引：1) 优先引用以上段落中的具体内容作为依据；")
-        sb.append("2) 如果涉及段落中未覆盖的问题，也可以进行一般性知识回答；")
-        sb.append("3) 使用中文回复；")
-        sb.append("4) 引用具体内容时明确标注出处（如'据《XXX》第X章'）；涉及多本书时务必区分是哪本书，不要张冠李戴。")
-        return sb.toString()
+        dynamicSb.append("\n回答指引：优先引用本轮原文片段作为依据；使用中文回复并明确标注出处（如'据《XXX》第X章'），多书时请勿混淆。")
+        return assembleWithStack(
+            query = query,
+            recentMessages = recentMessages,
+            chunksForScan = selectedChunks,
+            staticBookContext = staticSb.toString(),
+            dynamicRagContext = dynamicSb.toString(),
+            diag = diag,
+        )
     }
 }

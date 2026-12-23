@@ -26,6 +26,7 @@ import com.ebookreader.ui.detail.BookDetailScreen
 import com.ebookreader.ui.reader.ReaderScreen
 import com.ebookreader.ui.tags.TagManagementScreen
 import com.ebookreader.ui.stats.StatsScreen
+import com.ebookreader.ui.settings.PromptPresetScreen
 import com.ebookreader.ui.settings.SettingsAiScreen
 import com.ebookreader.ui.settings.SettingsRecommendScreen
 import com.ebookreader.ui.settings.SettingsScreen
@@ -226,7 +227,14 @@ fun AppNavGraph(navController: NavHostController, modifier: Modifier = Modifier)
                 runCatching { navController.getBackStackEntry(Screen.Settings.route) }.getOrNull()
             }
             val settingsVm: SettingsViewModel = if (parentEntry != null) viewModel(parentEntry) else viewModel()
-            SettingsAiScreen(viewModel = settingsVm, onBack = { navController.popBackStack() })
+            SettingsAiScreen(
+                viewModel = settingsVm,
+                onBack = { navController.popBackStack() },
+                onNavigateToPromptPresets = { navController.navigate(Screen.SettingsPrompts.route) },
+            )
+        }
+        composable(Screen.SettingsPrompts.route) {
+            PromptPresetScreen(onBack = { navController.popBackStack() })
         }
         composable(Screen.SettingsTts.route) { backStackEntry ->
             val parentEntry = remember(backStackEntry) {

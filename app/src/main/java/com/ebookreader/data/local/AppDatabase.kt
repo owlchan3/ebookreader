@@ -17,6 +17,9 @@ import com.ebookreader.data.local.dao.BookDecompositionDao
 import com.ebookreader.data.local.dao.ChunkEmbeddingDao
 import com.ebookreader.data.local.dao.DailyBookReadingDao
 import com.ebookreader.data.local.dao.DailyReadingSessionDao
+import com.ebookreader.data.local.dao.LorebookDao
+import com.ebookreader.data.local.dao.PromptPresetDao
+import com.ebookreader.data.local.dao.PromptProfileDao
 import com.ebookreader.data.local.entity.AnnotationEntity
 import com.ebookreader.data.local.entity.BookChunkEntity
 import com.ebookreader.data.local.entity.BookDecompositionEntity
@@ -31,6 +34,9 @@ import com.ebookreader.data.local.entity.ChatMessageEntity
 import com.ebookreader.data.local.entity.ConversationEntity
 import com.ebookreader.data.local.entity.DailyBookReadingEntity
 import com.ebookreader.data.local.entity.DailyReadingSessionEntity
+import com.ebookreader.data.local.entity.LorebookEntryEntity
+import com.ebookreader.data.local.entity.PromptPresetEntity
+import com.ebookreader.data.local.entity.PromptProfileEntity
 import com.ebookreader.data.local.entity.TagEntity
 import com.ebookreader.data.local.entity.TagGroupEntity
 
@@ -52,8 +58,11 @@ import com.ebookreader.data.local.entity.TagGroupEntity
         DailyBookReadingEntity::class,
         BookDecompositionEntity::class,
         BookKeywordEntity::class,
+        PromptPresetEntity::class,
+        PromptProfileEntity::class,
+        LorebookEntryEntity::class,
     ],
-    version = 22,
+    version = 24,
     exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -68,6 +77,9 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun bookDecompositionDao(): BookDecompositionDao
     abstract fun dailyReadingSessionDao(): DailyReadingSessionDao
     abstract fun dailyBookReadingDao(): DailyBookReadingDao
+    abstract fun promptPresetDao(): PromptPresetDao
+    abstract fun promptProfileDao(): PromptProfileDao
+    abstract fun lorebookDao(): LorebookDao
 
     /** 压缩数据库文件，回收删除数据后未释放的空间。需在后台线程调用。 */
     fun vacuum() {
@@ -302,6 +314,71 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_22_23 = object : Migration(22, 23) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS prompt_presets (
+                        id TEXT NOT NULL,
+                        category TEXT NOT NULL,
+                        modality TEXT NOT NULL,
+                        name TEXT NOT NULL,
+                        description TEXT NOT NULL,
+                        systemPrompt TEXT NOT NULL,
+                        userPrompt TEXT NOT NULL,
+                        isBuiltIn INTEGER NOT NULL,
+                        isEnabled INTEGER NOT NULL,
+                        sortOrder INTEGER NOT NULL,
+                        updatedAt INTEGER NOT NULL,
+                        PRIMARY KEY (id)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_prompt_presets_category ON prompt_presets(category)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_prompt_presets_modality ON prompt_presets(modality)")
+            }
+        }
+
+        val MIGRATION_23_24 = object : Migration(23, 24) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS prompt_profiles (
+                        id TEXT NOT NULL,
+                        name TEXT NOT NULL,
+                        description TEXT NOT NULL,
+                        modality TEXT NOT NULL,
+                        enabledBlockIdsJson TEXT NOT NULL,
+                        isBuiltIn INTEGER NOT NULL,
+                        isActive INTEGER NOT NULL,
+                        sortOrder INTEGER NOT NULL,
+                        updatedAt INTEGER NOT NULL,
+                        PRIMARY KEY (id)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS lorebook_entries (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        scopeType TEXT NOT NULL,
+                        scopeId TEXT NOT NULL,
+                        title TEXT NOT NULL,
+                        keysText TEXT NOT NULL,
+                        content TEXT NOT NULL,
+                        triggerMode TEXT NOT NULL,
+                        priority INTEGER NOT NULL,
+                        isEnabled INTEGER NOT NULL,
+                        source TEXT NOT NULL,
+                        updatedAt INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_lorebook_entries_scopeType_scopeId ON lorebook_entries(scopeType, scopeId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_lorebook_entries_triggerMode ON lorebook_entries(triggerMode)")
+            }
+        }
+
         // 降级迁移：早期版本短暂引入过「术语库」表（v19），现已回退到 v18。
         // 已升级到 v19 的旧库在降级时删除该表，避免 Room 因缺少 19→18 迁移而崩溃。
         val MIGRATION_19_18 = object : Migration(19, 18) {
@@ -317,7 +394,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "ebook_reader.db",
                 )
-                    .addMigrations(MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18, MIGRATION_18_19, MIGRATION_19_20, MIGRATION_20_21, MIGRATION_21_22, MIGRATION_19_18)
+                    .addMigrations(MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18, MIGRATION_18_19, MIGRATION_19_20, MIGRATION_20_21, MIGRATION_21_22, MIGRATION_22_23, MIGRATION_23_24, MIGRATION_19_18)
                     .fallbackToDestructiveMigrationFrom(1, 2, 3, 4)
                     .build().also { INSTANCE = it }
             }

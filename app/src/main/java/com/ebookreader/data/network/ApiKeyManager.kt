@@ -81,6 +81,12 @@ class ApiKeyManager(context: Context) {
     fun setDecomposeBaseUrl(url: String) =
         prefs.edit().putString("decompose_base_url", url.trim()).apply()
 
+    /** 是否在打开对话页时后台自动补全分块事件摘要（默认关闭，防止长书静默烧 Token）。 */
+    fun isBgEventSummaryEnabled(): Boolean = prefs.getBoolean("bg_event_summary_enabled", false)
+
+    fun setBgEventSummaryEnabled(enabled: Boolean) =
+        prefs.edit().putBoolean("bg_event_summary_enabled", enabled).apply()
+
     // ── Chat input persistence (survives ViewModel destruction on back-nav) ──
 
     fun getChatInputText(bookId: Long): String =

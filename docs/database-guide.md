@@ -4,10 +4,10 @@
 
 - 实现文件：[AppDatabase.kt](../app/src/main/java/com/ebookreader/data/local/AppDatabase.kt)
 - 数据库文件名：`ebook_reader.db`
-- 当前版本：**v22**（`exportSchema = true`，Schema JSON 导出至 `app/schemas/com.ebookreader.data.local.AppDatabase/`）
-- 历史迁移策略：v1–v4 允许破坏式重建（`fallbackToDestructiveMigrationFrom(1, 2, 3, 4)`）；**v5 起全部通过显式 `Migration` 无损升级**（共 17 条迁移，含历史回退用的 `MIGRATION_19_18`；注：历史上跳过了 `MIGRATION_10_11`，v10→v11 不存在）。
+- 当前版本：**v24**（`exportSchema = true`，Schema JSON 导出至 `app/schemas/com.ebookreader.data.local.AppDatabase/`）
+- 历史迁移策略：v1–v4 允许破坏式重建（`fallbackToDestructiveMigrationFrom(1, 2, 3, 4)`）；**v5 起全部通过显式 `Migration` 无损升级**（共 19 条迁移，含历史回退用的 `MIGRATION_19_18`；注：历史上跳过了 `MIGRATION_10_11`，v10→v11 不存在）。
 
-## 2. 实体表清单（16 张表 / 11 个 DAO）
+## 2. 实体表清单（19 张表 / 14 个 DAO）
 
 | 分组 | 实体类 | 表名 | 对应 DAO | 关键外键 / 索引 |
 |---|---|---|---|---|
@@ -27,6 +27,9 @@
 | 关键词 | `BookKeywordEntity` | `book_keywords` | `BookKeywordDao` | 唯一索引 `(bookId, keyword)`，外键级联删除 |
 | 阅读统计 | `DailyReadingSessionEntity` | `daily_reading_sessions` | `DailyReadingSessionDao` | 唯一索引 `date` |
 | | `DailyBookReadingEntity` | `daily_book_reading` | `DailyBookReadingDao` | 唯一索引 `(date, bookId)` |
+| Prompt 预设 | `PromptPresetEntity` | `prompt_presets` | `PromptPresetDao` | 索引 `category`、`modality`，支持编排积木、全局立场与管道模板 |
+| | `PromptProfileEntity` | `prompt_profiles` | `PromptProfileDao` | 方案包（Profile）切换与积木启用集合 |
+| 书籍世界书 | `LorebookEntryEntity` | `lorebook_entries` | `LorebookDao` | 索引 `(scopeType, scopeId)`、`triggerMode`，蓝灯常驻 / 绿灯触发 |
 
 ## 3. 备份与恢复契约（`BackupManager`）
 

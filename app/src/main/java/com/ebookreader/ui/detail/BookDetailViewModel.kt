@@ -22,9 +22,11 @@ import com.ebookreader.di.Injector
 import com.ebookreader.domain.model.Book
 import com.ebookreader.domain.model.Keyword
 import com.ebookreader.domain.model.Tag
+import com.ebookreader.domain.prompt.PromptKeys
 import com.ebookreader.domain.repository.BookRepository
 import com.ebookreader.domain.repository.ChatRepository
 import com.ebookreader.domain.repository.KeywordRepository
+import com.ebookreader.domain.repository.PromptPresetRepository
 import com.ebookreader.domain.repository.TagRepository
 import com.ebookreader.ui.recommend.RecommendationItem
 import com.ebookreader.ui.recommend.RecommendationScorer
@@ -48,6 +50,7 @@ class BookDetailViewModel(application: Application) : AndroidViewModel(applicati
     private val apiKeyManager: ApiKeyManager = Injector.apiKeyManager()
     private val chatRepository: ChatRepository = Injector.chatRepository()
     private val deepSeekClient: DeepSeekClient = Injector.deepSeekClient()
+    private val promptPresetRepository: PromptPresetRepository = Injector.promptPresetRepository()
     private val keywordRepository: KeywordRepository = Injector.keywordRepository()
     private val keywordExtractor: KeywordExtractor = Injector.keywordExtractor()
     private val decomposeDao = Injector.appDatabase().bookDecompositionDao()
@@ -562,9 +565,15 @@ class BookDetailViewModel(application: Application) : AndroidViewModel(applicati
                     _isGeneratingDesc.value = false
                     return@launch
                 }
-                val prompt = "以下是一本书前1000字的内容：\n\n$sample"
-                val systemPrompt = "你是一个专业的图书编辑。根据提供的书籍内容片段，提取或推断出一段简洁的书籍简介（100字以内，中文）。只返回简介本身，不要包含任何前缀或解释。"
-                val result = deepSeekClient.complete(prompt, systemPrompt)
+                val rendered = promptPresetRepository.resolveTemplate(
+                    PromptKeys.BOOK_DESCRIPTION_GENERATE,
+                    mapOf(
+                        "book_title" to book.title,
+                        "author" to book.author.ifBlank { "未知" },
+                        "sample" to sample,
+                    ),
+                )
+                val result = deepSeekClient.complete(rendered.userPrompt, rendered.systemPrompt)
                 result.onSuccess { desc ->
                     onResult(desc)
                 }

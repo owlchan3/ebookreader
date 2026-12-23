@@ -51,6 +51,7 @@ import com.ebookreader.ui.theme.EBookTheme
 fun SettingsAiScreen(
     viewModel: SettingsViewModel,
     onBack: () -> Unit,
+    onNavigateToPromptPresets: () -> Unit,
 ) {
     val context = LocalContext.current
     val aiEnabled by viewModel.aiEnabled.collectAsState()
@@ -62,6 +63,7 @@ fun SettingsAiScreen(
     val decomposeMapModel by viewModel.decomposeMapModel.collectAsState()
     val decomposeApiKey by viewModel.decomposeApiKey.collectAsState()
     val decomposeBaseUrl by viewModel.decomposeBaseUrl.collectAsState()
+    val bgEventSummaryEnabled by viewModel.bgEventSummaryEnabled.collectAsState()
 
     var showApiKeySheet by remember { mutableStateOf(false) }
     var showBaseUrlSheet by remember { mutableStateOf(false) }
@@ -163,6 +165,25 @@ fun SettingsAiScreen(
                     Text("总结模型", fontSize = 14.sp, color = EBookTheme.colors.textSecondary, modifier = Modifier.weight(1f))
                     Text("沿用主设置", fontSize = 13.sp, color = EBookTheme.colors.textTertiary)
                 }
+            }
+
+            Spacer(Modifier.height(EBookTheme.spacing.xl))
+            SettingsGroupHeader(title = "提示词与世界书", indexCode = "03")
+            SettingsGroupCard {
+                SettingsNavigationRow(
+                    icon = ArcaneIcons.DialogueScroll,
+                    title = "Prompt 编排栈与世界书",
+                    subtitle = "管理方案包、全局立场、书籍世界书与高级管道",
+                    onClick = onNavigateToPromptPresets,
+                )
+                SettingsHairlineDivider(insetStart = true)
+                SettingsSwitchRow(
+                    icon = ArcaneIcons.TimeRewind,
+                    title = "后台自动补全事件摘要",
+                    subtitle = "默认关闭；长书开启后会额外消耗 Token",
+                    checked = bgEventSummaryEnabled,
+                    onCheckedChange = { viewModel.setBgEventSummaryEnabled(it) },
+                )
             }
             Spacer(Modifier.height(EBookTheme.spacing.xl))
         }

@@ -1,15 +1,25 @@
 package com.ebookreader.data.mapper
 
 import com.ebookreader.data.local.entity.AnnotationEntity
+import com.ebookreader.data.local.entity.LorebookEntryEntity
+import com.ebookreader.data.local.entity.PromptPresetEntity
+import com.ebookreader.data.local.entity.PromptProfileEntity
 import com.ebookreader.domain.model.Annotation
 import com.ebookreader.domain.model.AnnotationStyle
 import com.ebookreader.domain.model.Book
 import com.ebookreader.domain.model.BookChunk
+import com.ebookreader.domain.model.BookModality
 import com.ebookreader.domain.model.Bookmark
 import com.ebookreader.domain.model.Chapter
 import com.ebookreader.domain.model.ChatMessage
 import com.ebookreader.domain.model.Conversation
 import com.ebookreader.domain.model.Keyword
+import com.ebookreader.domain.model.LoreScopeType
+import com.ebookreader.domain.model.LoreTriggerMode
+import com.ebookreader.domain.model.LorebookEntry
+import com.ebookreader.domain.model.PromptCategory
+import com.ebookreader.domain.model.PromptPreset
+import com.ebookreader.domain.model.PromptProfile
 import com.ebookreader.domain.model.Tag
 import com.ebookreader.domain.model.TagGroup
 import org.junit.Assert.assertEquals
@@ -95,5 +105,83 @@ class EntityMappersTest {
 
         val chunk = BookChunk(9L, 7L, 0, "第一章", "正文", 0, "三体", "刘慈欣", "摘要")
         assertEquals(chunk, chunk.toEntity().toDomain(bookTitle = "三体", bookAuthor = "刘慈欣"))
+    }
+
+    @Test
+    fun promptPreset_roundTripAndUnknownEnumFallback() {
+        val preset = PromptPreset(
+            id = "preset_1",
+            category = PromptCategory.DECOMPOSE_TEMPLATE,
+            modality = BookModality.CLASSICAL_HISTORY,
+            name = "史料时间轴",
+            description = "说明",
+            systemPrompt = "sys",
+            userPrompt = "user {{book_title}}",
+            isBuiltIn = false,
+            isEnabled = true,
+            sortOrder = 20,
+            updatedAt = 999L,
+        )
+        assertEquals(preset, preset.toEntity().toDomain())
+
+        val unknown = PromptPresetEntity(
+            id = "legacy_1",
+            category = "UNKNOWN_CAT",
+            modality = "UNKNOWN_MOD",
+            name = "旧预设",
+            description = "",
+            systemPrompt = "",
+            userPrompt = "",
+            isBuiltIn = false,
+            isEnabled = true,
+            sortOrder = 0,
+            updatedAt = 0L,
+        ).toDomain()
+        assertEquals(PromptCategory.CHAT_ROLE, unknown.category)
+        assertEquals(BookModality.ALL, unknown.modality)
+
+        val profile = PromptProfile(
+            id = "p1",
+            name = "测试方案",
+            description = "描述",
+            modality = BookModality.NARRATIVE,
+            enabledBlockIds = listOf("a", "b"),
+            isBuiltIn = false,
+            isActive = true,
+            sortOrder = 10,
+            updatedAt = 123L,
+        )
+        assertEquals(profile, profile.toEntity().toDomain())
+
+        val lore = LorebookEntry(
+            id = 5L,
+            scopeType = LoreScopeType.TAG_SERIES,
+            scopeId = "修仙",
+            title = "韩立",
+            keys = listOf("韩立", "韩老魔"),
+            content = "主角",
+            triggerMode = LoreTriggerMode.KEYWORD,
+            priority = 75,
+            isEnabled = true,
+            source = "manual",
+            updatedAt = 456L,
+        )
+        assertEquals(lore, lore.toEntity().toDomain())
+
+        val legacyLore = LorebookEntryEntity(
+            id = 6L,
+            scopeType = "BAD_SCOPE",
+            scopeId = "",
+            title = "旧词条",
+            keysText = "甲，乙",
+            content = "内容",
+            triggerMode = "BAD_MODE",
+            priority = 50,
+            isEnabled = true,
+            source = "manual",
+            updatedAt = 0L,
+        ).toDomain()
+        assertEquals(LoreScopeType.BOOK, legacyLore.scopeType)
+        assertEquals(LoreTriggerMode.KEYWORD, legacyLore.triggerMode)
     }
 }
