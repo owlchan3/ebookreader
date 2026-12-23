@@ -98,6 +98,13 @@ class ApiKeyManager(context: Context) {
     fun clearChatInputText(bookId: Long) =
         prefs.edit().remove("chat_input_$bookId").apply()
 
+    /** 是否为该书开启防剧透模式（按当前阅读位置过滤未读分块）。默认关闭。 */
+    fun isAntiSpoilerEnabled(bookId: Long): Boolean =
+        prefs.getBoolean("chat_anti_spoiler_$bookId", false)
+
+    fun setAntiSpoilerEnabled(bookId: Long, enabled: Boolean) =
+        prefs.edit().putBoolean("chat_anti_spoiler_$bookId", enabled).apply()
+
     // ── Custom chapter regex patterns ─────────────────────────────────
 
     /** 返回所有自定义正则（含开关状态），供设置界面展示。 */

@@ -31,6 +31,7 @@ object PromptKeys {
     const val CHAT_SYSTEM_PREAMBLE = "chat_system_preamble"
     const val CHAT_EVIDENCE_RULES = "chat_evidence_rules"
     const val CHAT_RAG_EXPAND_QUERY = "chat_rag_expand_query"
+    const val CHAT_RAG_EXPAND_CLASSICAL = "chat_rag_expand_classical"
     const val CHAT_RAG_RERANK_CHUNKS = "chat_rag_rerank_chunks"
     const val CHAT_RAG_EVENT_SUMMARY = "chat_rag_event_summary"
     const val BOOK_DESCRIPTION_GENERATE = "book_description_generate"
@@ -301,6 +302,22 @@ object DefaultPromptPresets {
             userPrompt = "请扩展以下问题为3个搜索查询：\n{{query}}",
             isBuiltIn = true,
             sortOrder = 30,
+        ),
+        PromptPreset(
+            id = PromptKeys.CHAT_RAG_EXPAND_CLASSICAL,
+            category = PromptCategory.CHAT_ROLE,
+            modality = BookModality.CLASSICAL_HISTORY,
+            name = "RAG 古籍/史料古今词桥接（内置核心）",
+            description = "史料与古籍模态下，将现代提问桥接扩展为文言检索词、异名官职与纪年关键词。",
+            systemPrompt = "你是古籍与史料检索助手。请将用户的现代汉语提问做「古今词桥接」扩展，输出4行可独立用于文言原文检索的查询：\n" +
+                "第1行：现代核心关键词\n" +
+                "第2行：对应的文言/古汉语表达与制度术语\n" +
+                "第3行：涉及人物、官职、地名的字/号/谥号/庙号/封号/古称异名\n" +
+                "第4行：相关事件、年号、卷篇或章节关键词\n" +
+                "只输出4行，每行一条，不要编号，不要前缀标签，不要解释。",
+            userPrompt = "书籍：《{{book_title}}》\n请将以下现代提问扩展并桥接为古籍/史料检索词（输出4行）：\n{{query}}",
+            isBuiltIn = true,
+            sortOrder = 35,
         ),
         PromptPreset(
             id = PromptKeys.CHAT_RAG_RERANK_CHUNKS,

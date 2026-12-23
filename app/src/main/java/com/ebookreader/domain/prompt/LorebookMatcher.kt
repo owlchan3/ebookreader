@@ -40,6 +40,23 @@ object LorebookMatcher {
     fun formatKeys(keys: List<String>): String =
         keys.map { it.trim() }.filter { it.isNotEmpty() }.distinct().joinToString("，")
 
+    /** 从启用的世界书词条提取「词条标题 → 别名/触发词」映射，供 P1-a 跨章实体追踪复用。 */
+    fun buildAliasMap(entries: List<LorebookEntry>): Map<String, List<String>> {
+        val sorted = entries
+            .filter { it.isEnabled && it.content.isNotBlank() }
+            .sortedWith(
+                compareByDescending<LorebookEntry> { it.priority }
+                    .thenBy { it.id }
+            )
+        val aliasMap = LinkedHashMap<String, List<String>>()
+        for (entry in sorted) {
+            if (entry.title.isNotBlank() && entry.keys.isNotEmpty()) {
+                aliasMap[entry.title] = entry.keys
+            }
+        }
+        return aliasMap
+    }
+
     /**
      * 执行蓝灯常驻 + 绿灯关键词触发匹配，并分别按字符预算和优先级裁剪。
      */
@@ -57,12 +74,7 @@ object LorebookMatcher {
                 .thenBy { it.id }
         )
 
-        val aliasMap = LinkedHashMap<String, List<String>>()
-        for (entry in sorted) {
-            if (entry.title.isNotBlank() && entry.keys.isNotEmpty()) {
-                aliasMap[entry.title] = entry.keys
-            }
-        }
+        val aliasMap = buildAliasMap(sorted)
 
         val constantList = mutableListOf<LorebookEntry>()
         val constantBuilder = StringBuilder()

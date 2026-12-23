@@ -38,6 +38,17 @@ class EmbeddingModel(context: Context) {
         private const val UNK_ID = 100
         private const val CLS_ID = 101
         private const val SEP_ID = 102
+
+        /** bge-small-zh-v1.5 官方查询侧检索指令前缀（仅用于编码用户提问，文档分块保持裸文本）。 */
+        const val QUERY_INSTRUCTION_PREFIX = "为这个句子生成表示以用于检索相关文章："
+
+        /** 为检索提问拼接 BGE 官方指令前缀；空串返回空串，已有前缀则幂等保留。 */
+        fun formatQueryForRetrieval(query: String): String {
+            val trimmed = query.trim()
+            if (trimmed.isEmpty()) return ""
+            return if (trimmed.startsWith(QUERY_INSTRUCTION_PREFIX)) trimmed
+            else QUERY_INSTRUCTION_PREFIX + trimmed
+        }
     }
 
     init {
@@ -73,6 +84,10 @@ class EmbeddingModel(context: Context) {
         embedError != null -> "已就绪 · ${dimension}维 · 推理异常: $embedError"
         else -> "已就绪 · ${dimension}维"
     }
+
+    /** Embed retrieval queries with the official BGE instruction prefix (document chunks remain raw). */
+    fun embedQueries(queries: List<String>): List<FloatArray> =
+        embed(queries.map { formatQueryForRetrieval(it) })
 
     /** Embed each text into an L2-normalized vector. Returns empty list on any failure. */
     fun embed(texts: List<String>): List<FloatArray> {

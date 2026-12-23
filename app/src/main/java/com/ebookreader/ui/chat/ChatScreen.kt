@@ -121,6 +121,8 @@ fun ChatScreen(
     val tokenEstimate by viewModel.tokenEstimate.collectAsState()
     val chapterFilter by viewModel.chapterFilter.collectAsState()
     val allChapters by viewModel.allChapters.collectAsState()
+    val antiSpoilerEnabled by viewModel.antiSpoilerEnabled.collectAsState()
+    val spoilerCutoff by viewModel.spoilerCutoff.collectAsState()
 
     val context = LocalContext.current
     val listState = rememberLazyListState()
@@ -431,14 +433,16 @@ fun ChatScreen(
                             item { Spacer(Modifier.height(8.dp)) }
                         }
 
-                        // ── Chapter filter (dialog-based, friendly for hundreds of chapters) ──
+                        // ── Compact control strip: chapter filter + optional anti-spoiler pill ──
                         val flatChapters = allChapters.values.flatten().distinct()
-                        if (flatChapters.isNotEmpty()) {
-                            var showChapterDialog by remember { mutableStateOf(false) }
-                            Row(
-                                Modifier.fillMaxWidth().padding(horizontal = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
+                        var showChapterDialog by remember { mutableStateOf(false) }
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            if (flatChapters.isNotEmpty()) {
                                 Icon(
                                     Icons.AutoMirrored.Filled.MenuBook,
                                     contentDescription = null,
@@ -450,21 +454,27 @@ fun ChatScreen(
                                 )
                                 Spacer(Modifier.width(EBookTheme.spacing.xs))
                                 Text(
-                                    if (chapterFilter.isEmpty()) "指定章节："
-                                    else "已选 ${chapterFilter.size} 章：",
+                                    if (chapterFilter.isEmpty()) "指定章节"
+                                    else "已选 ${chapterFilter.size} 章",
                                     fontSize = 11.sp,
                                     color = EBookTheme.colors.textSecondary,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(EBookTheme.radius.small))
+                                        .clickable { showChapterDialog = true }
+                                        .padding(horizontal = 4.dp, vertical = 2.dp),
                                 )
                                 if (chapterFilter.isNotEmpty()) {
                                     // Show selected chapter names as compact chips
-                                    chapterFilter.take(3).forEach { name ->
+                                    chapterFilter.take(2).forEach { name ->
                                         Spacer(Modifier.width(EBookTheme.spacing.xs))
                                         Text(
                                             name,
                                             fontSize = 10.sp,
                                             color = EBookTheme.colors.onAccentContainer,
                                             maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
                                             modifier = Modifier
+                                                .widthIn(max = 72.dp)
                                                 .background(
                                                     EBookTheme.colors.accentContainer,
                                                     RoundedCornerShape(EBookTheme.radius.small),
@@ -472,9 +482,9 @@ fun ChatScreen(
                                                 .padding(horizontal = 6.dp, vertical = 2.dp),
                                         )
                                     }
-                                    if (chapterFilter.size > 3) {
+                                    if (chapterFilter.size > 2) {
                                         Text(
-                                            " +${chapterFilter.size - 3}",
+                                            " +${chapterFilter.size - 2}",
                                             fontSize = 10.sp,
                                             color = EBookTheme.colors.textSecondary,
                                         )
@@ -483,26 +493,58 @@ fun ChatScreen(
                                     TextButton(
                                         onClick = { viewModel.clearChapterFilter() },
                                         modifier = Modifier.height(24.dp),
-                                        contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
+                                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 4.dp),
                                     ) {
                                         Text("清空", fontSize = 10.sp)
                                     }
                                 }
-                                Spacer(Modifier.weight(1f))
+                            }
+                            Spacer(Modifier.weight(1f))
+                            // Lightweight optional anti-spoiler pill
+                            val spoilerLabel = when {
+                                !antiSpoilerEnabled -> "防剧透"
+                                spoilerCutoff != null -> "防剧透 · ${spoilerCutoff!!.progressPercent}%"
+                                else -> "防剧透 · 未开读"
+                            }
+                            Text(
+                                text = spoilerLabel,
+                                fontSize = 10.sp,
+                                fontWeight = if (antiSpoilerEnabled) FontWeight.Medium else FontWeight.Normal,
+                                color = if (antiSpoilerEnabled) {
+                                    EBookTheme.colors.onAccentContainer
+                                } else {
+                                    EBookTheme.colors.textSecondary
+                                },
+                                maxLines = 1,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(EBookTheme.radius.pill))
+                                    .background(
+                                        if (antiSpoilerEnabled) {
+                                            EBookTheme.colors.accentContainer
+                                        } else {
+                                            EBookTheme.colors.surfaceElevated
+                                        }
+                                    )
+                                    .clickable { viewModel.toggleAntiSpoiler() }
+                                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                            )
+                            if (flatChapters.isNotEmpty()) {
+                                Spacer(Modifier.width(4.dp))
                                 TextButton(
                                     onClick = { showChapterDialog = true },
                                     modifier = Modifier.height(24.dp),
-                                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp),
+                                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp),
                                 ) {
                                     Text(
-                                        if (chapterFilter.isEmpty()) "选择章节" else "修改",
+                                        if (chapterFilter.isEmpty()) "选章" else "改章",
                                         fontSize = 11.sp,
                                     )
                                 }
                             }
+                        }
 
-                            // Chapter selection bottom sheet
-                            if (showChapterDialog) {
+                        // Chapter selection bottom sheet
+                        if (flatChapters.isNotEmpty() && showChapterDialog) {
                                 var searchText by remember { mutableStateOf("") }
                                 val filtered = if (searchText.isBlank()) flatChapters
                                 else flatChapters.filter { it.contains(searchText) }
@@ -591,7 +633,6 @@ fun ChatScreen(
                                         }
                                     }
                                 }
-                            }
                         }
 
                         // Input bar

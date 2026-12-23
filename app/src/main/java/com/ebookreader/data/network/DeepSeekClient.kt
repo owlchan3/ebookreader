@@ -6,6 +6,7 @@ import com.ebookreader.domain.model.RenderedPrompt
 import com.ebookreader.domain.prompt.DefaultPromptPresets
 import com.ebookreader.domain.prompt.PromptKeys
 import com.ebookreader.domain.prompt.PromptTemplateEngine
+import com.ebookreader.domain.rag.ClassicalQueryBridger
 import com.ebookreader.domain.repository.PromptPresetRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -427,16 +428,32 @@ class DeepSeekClient(
 
     /**
      * Query expansion via LLM (non-streaming, small).
-     * Expands a user query into 3 distinct search queries for better BM25 recall.
+     * Expands a user query into distinct search queries for better hybrid retrieval recall.
+     * When [classicalMode] is true, bridges modern phrasing to classical/Wenyan terms and aliases.
      */
-    suspend fun expandQuery(userQuery: String): Result<List<String>> {
+    suspend fun expandQuery(
+        userQuery: String,
+        classicalMode: Boolean = false,
+        bookTitle: String = "",
+    ): Result<List<String>> {
         val apiKey = apiKeyManager.getApiKey()
         if (apiKey.isBlank()) return Result.failure(Exception("API Key 未配置"))
 
-        val rendered = resolvePrompt(
-            PromptKeys.CHAT_RAG_EXPAND_QUERY,
-            mapOf("query" to userQuery),
-        )
+        val maxQueries = if (classicalMode) 4 else 3
+        val rendered = if (classicalMode) {
+            resolvePrompt(
+                PromptKeys.CHAT_RAG_EXPAND_CLASSICAL,
+                mapOf(
+                    "query" to userQuery,
+                    "book_title" to bookTitle,
+                ),
+            )
+        } else {
+            resolvePrompt(
+                PromptKeys.CHAT_RAG_EXPAND_QUERY,
+                mapOf("query" to userQuery),
+            )
+        }
         val messages = JSONArray().apply {
             put(JSONObject().apply {
                 put("role", "system")
@@ -473,12 +490,12 @@ class DeepSeekClient(
                     .getJSONObject(0)
                     .getJSONObject("message")
                     .getString("content")
-                val queries = content.trim().lines()
-                    .map { it.trim() }
-                    .filter { it.isNotBlank() }
-                    .map { it.replace(Regex("""^\d+[.\、\))\s]+"""), "").trim() }
-                    .take(3)
-                Result.success(if (queries.isEmpty()) listOf(userQuery) else queries)
+                val queries = ClassicalQueryBridger.parseExpandedQueries(
+                    rawOutput = content,
+                    fallbackQuery = userQuery,
+                    maxQueries = maxQueries,
+                )
+                Result.success(queries)
             } catch (e: Exception) {
                 Result.success(listOf(userQuery))
             }
