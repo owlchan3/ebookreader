@@ -436,8 +436,7 @@ fun ReaderScreen(
                                     dragChannel.trySend(SelectionDragOp.ExtendEnd(offset))
                                 },
                                 aiEnabled = aiEnabled,
-                                selectionActions = selectionActionPresets,
-                                onAskAiFreeform = {
+                                onAskAi = {
                                     scope.launch {
                                         val sel = controller?.currentSelection()
                                         val text = listOfNotNull(sel?.text, selectedText).firstOrNull { it.isNotBlank() }
@@ -454,27 +453,6 @@ fun ReaderScreen(
                                             aiChatViewModel.init(bookId)
                                             aiOverlayMode = ReaderAiOverlayMode.EXPANDED
                                             isUiVisible = false
-                                        }
-                                    }
-                                },
-                                onSelectionAction = { preset ->
-                                    scope.launch {
-                                        val sel = controller?.currentSelection()
-                                        val text = listOfNotNull(sel?.text, selectedText).firstOrNull { it.isNotBlank() }
-                                        val locator = sel?.location?.toLocator() ?: selectedLocator
-                                        controller?.clearSelection()
-                                        if (!text.isNullOrBlank() && locator != null) {
-                                            aiSelectionAnchor = AiSelectionAnchor(
-                                                text = text,
-                                                locator = locator,
-                                                pageIndex = currentPageIndex,
-                                                chapterTitle = currentChapterTitle,
-                                            )
-                                            aiInitialized = true
-                                            aiChatViewModel.init(bookId)
-                                            aiOverlayMode = ReaderAiOverlayMode.EXPANDED
-                                            isUiVisible = false
-                                            aiChatViewModel.sendSelectionAction(preset, text, currentChapterTitle)
                                         }
                                     }
                                 },
