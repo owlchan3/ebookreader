@@ -185,27 +185,52 @@
 
 ---
 
-## 五、用户偏好备忘与 P1-a 交接清单（供新对话直接开工）
+## 五、用户偏好备忘与 P2-a 交接清单（供新对话直接开工）
 
 ### 1. 用户偏好与核心约束
 - **最高优先级指标**：准确、廉价、快速。
 - **阅读谱系**：极度跨学科（百万字网文、传统小说、短篇/同人、社科专著、诗歌集、科普、工具书/词典、理工/医学教材、史料原文）。
 - **主力 API**：DeepSeek（`deepseek-chat` 日常主力、`deepseek-reasoner` 按需深度思考），核心省钱杠杆是 **Context Caching 前缀缓存（1 折输入）**。
 - **准确度首要标准**：小说与史料最看重**跨章节长线剧情与任意角色/概念的完整经历**；防剧透仅作为**轻量可选开关**。
-- **UI 约定**：功能先落地，复古馆藏风格与液态动效统一对齐已记入 [./ui-redesign-plan.md](./ui-redesign-plan.md)，后续集中打磨。
+- **UI 约定**：功能先落地，复古馆藏风格与液态动效统一对齐已记入 [./ui-redesign-plan.md](./ui-redesign-plan.md)，后续集中打磨；交互控件保持克制统一（例如选词菜单里「问 AI」保持与复制/分享/词典一致的单个按钮，不塞杂乱胶囊条，快捷动作收敛在展开的浮层内）。
 
-### 2. P0 已落地的可复用底座（分支 `feat/prompt-preset-center` · Room v24）
-- **Prompt 编排栈与方案包**：`PromptPresetRepository` + 5 套内置方案包 + 10 块高密度可自由开关/调序积木（含默认开启的「全局前置立场」、学科常识隔离、去 AI 味规范、4 步跨章长线程序、5 模态分析法）。
-- **三级书籍世界书（Book Lorebook）**：`LorebookRepository` + `LorebookMatcher`（全局 / 标签·系列 / 单书；蓝灯常驻 / 绿灯触发；优先级裁剪；支持从拆书一键导入）。**关键复用点**：`MatchedLore.aliasMap` 已输出 `词条标题 → 别名/触发词列表`，P1-a 长线实体扫描可直接复用作为别名词库。
-- **缓存对齐运行时**：`PromptStackAssembler` 已在 `ChatViewModel` 三条路由打通静动分离（静态前缀进 `System`，动态绿灯世界书 + RAG 片段临时附在发往 API 的最后一条 `User` 消息前，不污染落盘记录）；`DecomposeEngine.generateDeepModules` 已实现公共 `chaptersText` 前缀与第 1 模块预热；`bg_event_summary_enabled` 已改为默认关闭。
-- **数据库状态**：已升级至 `Room v24`（`app/schemas/com.ebookreader.data.local.AppDatabase/23.json` 与 `24.json` 均已导出核对），51 条 JVM 单测、`:app:lintDebug`（0 Error）与 `:app:assembleRelease` 均全绿通过。
+### 2. 已落地的可复用底座（当前最新分支 `feat/reader-ai-overlay` · Room v24）
+- **P0（分支 `feat/prompt-preset-center` · Commit `9e6c08c`）**：
+  - `PromptPresetRepository` + 5 套内置方案包 + 10 块高密度积木 + 5 模态拆书预设（`DECOMPOSE_MODALITY_*`）；
+  - 三级书籍世界书（`LorebookRepository` + `LorebookMatcher` + `DecomposeLoreImporter`，蓝灯常驻 / 绿灯触发 / 拆书一键导入）；
+  - `PromptStackAssembler` 静动分离缓存对齐；`bg_event_summary_enabled` 默认关闭。
+- **P1-a（分支 `feat/rag-hybrid-long-arc` · Commit `0c5e9c9`）**：
+  - `domain/rag/HybridRrfFusion.kt`（BM25 + 向量 `k = 60` 真混合融合，支持权重调节）；
+  - `EmbeddingModel.QUERY_INSTRUCTION_PREFIX` 与 `embedQueries()`（仅查询侧加 BGE 官方前缀，`EMBEDDING_VERSION` 维持 `2` 不重算老书向量）；
+  - `domain/rag/EntityArcTracker.kt`（0 Token 本地实体出场地图 + 跨度分桶窗口抽样 + 复用世界书 `aliasMap` + `filterDecomposedChaptersForEntities`）；
+  - `domain/rag/ClassicalQueryBridger.kt`（古籍/史料模态检测 + 古今词桥接词表 + `CHAT_RAG_EXPAND_CLASSICAL` 模板）；
+  - `domain/rag/SpoilerFilter.kt`（按当前阅读进度过滤主书分块与章节目录，默认关闭）。
+- **P1-b（分支 `feat/reader-ai-overlay` · Commits `8634731`、`550b16a`）**：
+  - `ui/reader/ReaderAiFloatingOverlay.kt`（阅读器内嵌可折叠 AI 陪读浮层：右侧边缘可吸附迷你胶囊 + 42%–80% 可拖拽半屏抽屉，零 `SYSTEM_ALERT_WINDOW` 权限）；
+  - `CustomSelectionOverlay.kt` 统一单按钮「问 AI」直达浮层，展开浮层内挂 P0 `SELECTION_ACTION` 快捷动作芯片；
+  - `domain/rag/CitationParser.kt`（中文/阿拉伯数字章号匹配 + 短句精定位跳原文 + 「返回原阅读处」锚点 + AI 回答一键转存 `AnnotationEntity`）。
+- **当前验证基线**：Room `v24`（`23.json`、`24.json` 已导出）、**72 条 JVM 单测（21 Suites）全绿**、`:app:lintDebug`（0 Error / 0 Fatal）、`:app:assembleRelease` 正式签名包全绿通过。
 
-### 3. 第 2 单（P1-a）直接开工范围
-- **建议分支**：从 `feat/prompt-preset-center` 切出新分支（如 `feat/rag-hybrid-long-arc`）。
-- **主要涉及文件**：`EmbeddingModel.kt`、`ChatRepositoryImpl.kt`、`ChatViewModel.kt`、`DeepSeekClient.kt`、`LorebookMatcher.kt`（复用 `aliasMap`）、`ChatScreen.kt`（防剧透开关 UI）。
-- **5 项核心交付**：
-  1. **BM25 + 向量 RRF（`k = 60`）真混合检索**：替换 `ChatRepositoryImpl.searchChunks()` 现有的二选一互斥切换；
-  2. **`bge-small-zh` 查询侧官方检索前缀**：仅在编码用户提问时拼接 `"为这个句子生成表示以用于检索相关文章："`（分块入库保持裸文本，无需重算老书向量）；
-  3. **L0 本地实体出场扫描 + 跨度分桶长线追踪路由**：识别「某角色/概念全书经历」类问题 → 复用世界书 `aliasMap` 做别名归并 → 0 Token 扫描全部出场章节生成不漏章地图 → 按时间跨度分桶抽取实体密集窗口按章节升序串联；
-  4. **史料/古籍模态「古今词桥接」查询扩展**：现代提问自动扩展对应文言检索词与异名，强化字/词级 BM25 召回；
-  5. **轻量可选「防剧透开关」**：按当前阅读进度过滤 `chunkIndex <= currentPositionChunkIndex`，并补齐上述能力的 JVM 单元测试。
+### 3. 第 4 单（P2-a）直接开工范围
+- **建议分支**：从当前 `feat/reader-ai-overlay` 切出新分支 `feat/decompose-v2-engine`（注意先确认是否要合并前序分支或继续线性叠放）。
+- **核心涉及文件**：
+  - `app/src/main/java/com/ebookreader/ui/decompose/DecomposeEngine.kt`、`DecomposePrompts.kt`、`DecomposeViewModel.kt`、`DecomposeScreen.kt`、`DecomposeService.kt`
+  - `app/src/main/java/com/ebookreader/data/local/AppDatabase.kt`、`entity/BookDecompositionEntity.kt`、`dao/BookDecompositionDao.kt`（及新表 `chapter_entities`）
+  - `app/src/main/java/com/ebookreader/data/backup/BackupManager.kt`（核对新表/字段备份恢复兼容）
+  - `app/src/main/java/com/ebookreader/ui/chat/ChatViewModel.kt`（多报告默认选最新/主档案兼容 + L2 `chapter_entities` 实体账本查询联动）
+- **核心交付（5 项 + 清理 4 个历史隐性坑点）**：
+  1. **5 模态分流与离散条目保护**：按 §2.2 自动识别并路由 5 种书籍结构模态（复用 `BookModality` 与 P0 `DECOMPOSE_MODALITY_*` 模板）；离散条目/词典/诗集默认关闭全量拆书改为抽样体例导读；理工/医学教材改为输出概念/公式/机制索引表与依赖图；
+  2. **L1 极速导读档（Fast Tier）**：结合完整目录树 + L0 核心实体 + 基于现有 `chunk_embeddings` 的语义/MMR 代表段抽样，2–5 次请求产出全书导读与阅读建议；
+  3. **L2 经济全覆盖档（动态打包 Map + 实体账本 + 原句打捞）**：
+     - 按 `12,000–16,000` 字动态打包相邻短章，超长章反向拆分（根治现存 `take(20000)` 硬截断）；
+     - 共享 `[System Prompt + 模态 + L0 实体词表]` 公共前缀吃满缓存；
+     - 输出紧凑结构化 JSON，落库 `chapter_entities` 实体-章节倒排账本，并顺手打捞真实原句池（根治金句/公式/史料对着二手梗概编造的问题）；
+     - 修复现有 `DecomposeEngine.kt:110` 中 `effectiveTier = "deep"` 写死、真正接通设置页 `decompose_tier` 与 `decompose_reduce_model`；
+     - 修复 Map 阶段生成的 `events`/`characters` 在 Reduce 拼接时被丢弃的问题；
+  4. **卷级树状 Reduce + Prefix Caching 对齐 + 零成本事实校验**：
+     - 章节数 > 30–40 时引入卷/篇级中间归纳层，产出严格 JSON 树供 P2-b 导图直接渲染；
+     - Reduce 合并同源模块为 2–3 次请求（1 预热后并发），并做本地章节号/实体存在性零成本校验；
+  5. **读者定向视角 + 多报告并存（Room `v24 → v25` 增量迁移）**：
+     - 拆书启动前提供可选「定向问题 / 关注视角」输入 + P0 预设芯片；
+     - 将 `book_decomposition` 演进为支持同书保存多份不同视角/档位的拆书档案 + 新增 `chapter_entities` 表；
+     - **严守 Room 迁移红线（`docs/lessons-learned.md` #16 & `docs/database-guide.md`）**：编写显式 `MIGRATION_24_25`（保留原有单书旧记录无损迁移，严禁破坏式清空）、导出 `app/schemas/com.ebookreader.data.local.AppDatabase/25.json`、同步校验 `BackupManager` 与 `ChatViewModel` / `DecomposeLoreImporter` 的读取兼容，并补齐纯 Kotlin 拆分/打包/账本/校验及迁移 JVM 单元测试。
