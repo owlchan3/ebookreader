@@ -1,7 +1,7 @@
 # Readium Toolkit 定制补丁台账
 
 本项目通过 `settings.gradle.kts` 中的 `includeBuild("readium-kit")` 以源码复合构建方式引入 Readium Kotlin Toolkit `3.3.0`。
-自初始导入提交 `deff27a` 以来，共修改了 **10 个文件**。
+自初始导入提交 `deff27a` 以来，共修改了 **11 个文件**。
 
 > **重要**：修改 `readium-kit/` 中任何文件前必须先核对本文档，修改后必须同步更新本台账，并在真机上同时验证**左右翻页**与**上下滚动**两种模式。
 
@@ -19,6 +19,7 @@
 8. `readium-kit/readium/navigators/web/reflowable/src/main/kotlin/org/readium/navigator/web/reflowable/css/ReadiumCssInjector.kt`
 9. `readium-kit/readium/navigators/web/reflowable/src/main/kotlin/org/readium/navigator/web/reflowable/resource/ReflowableResource.kt`
 10. `readium-kit/readium/navigators/web/internals/src/main/kotlin/org/readium/navigator/web/internals/webview/WebViewScrollController.kt`
+11. `readium-kit/readium/navigators/web/reflowable/src/main/kotlin/org/readium/navigator/web/reflowable/ReflowableWebRenditionFactory.kt`
 
 ---
 
@@ -75,6 +76,21 @@
 - **不可破坏不变量**：
   1. `scrollBy`、`scrollToMin`、`scrollToMax`、`moveToProgression` 及 `go()`（含 5s 超时）**必须保持同步逻辑不变**，以免破坏模块 B 首屏落位与手指拖拽跟手性。
   2. 连点翻页必须基于 `currentEffectiveScrollX/Y()` 累加页码，防止动画未结束时连点卡在同一页。
+
+### 模块 F：流式开书首屏提速、削减预载 WebView 与容器 O(1) 资源查找
+- **文件**：`ReflowableWebRenditionFactory.kt`、`ReflowableWebRendition.kt`、`WebViewServer.kt`。
+- **改动原因**：
+  1. `createRenditionState()` 原在调用方协程（主线程）同步调用 `positionsService.positionsByReadingOrder()`，千章长书需分配并复制数万个 `Locator`，且与 `ReaderViewModel` 的后台计算并发竞态；
+  2. `ReflowableWebRendition` 原配置 `beyondViewportPageCount = 3`，开书/翻章瞬间同时实例化 7 个 Chromium WebView（含 7 次全量 `Jsoup.parse` CSS 注入与离屏轮询）；
+  3. `WebViewServer.urlFromContainer()` 每次资源请求均对 `container.entries` 做线性扫描。
+- **核心机制**：
+  - `ReflowableWebRenditionFactory.createRenditionState()` 新增可选参数 `positionCounts: List<Int>? = null`（逐项 `coerceAtLeast(1)` 防 `Position(0)` 空指针），调用方传入缓存计数或首次占位后可完全跳过全书 `Locator` 构建；未传时回退至 `withContext(Dispatchers.Default)` 计算，永不阻塞主线程。
+  - `ReflowableWebRendition` 将 `beyondViewportPageCount` 从 `3` 降为 `1`（仅预载当前章 + 前后各 1 章，共 3 个 WebView）。
+  - `WebViewServer` 懒构建 `normalizedEntryIndex: Map<String, Url>`（`putIfAbsent` 保留原首个匹配优先语义），将 `urlFromContainer()` 降为两次 `HashMap` O(1) 查找。
+- **不可破坏不变量**：
+  1. `positionNumbers` 每项必须 `>= 1`，防止 `ReflowableWebPublication.positionForProgression()` 算出 `Position(0)` 触发空指针。
+  2. `beyondViewportPageCount` 不可降为 `0`，否则相邻跨章翻页失去预热会产生明显闪烁。
+  3. `normalizedEntryIndex` 必须保留「先匹配完整 `withoutFragment`、再回退 `removeQuery()`」两级顺序与 `putIfAbsent` 首个条目优先语义。
 
 ---
 

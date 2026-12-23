@@ -78,9 +78,11 @@ fun AppNavGraph(navController: NavHostController, modifier: Modifier = Modifier)
             val toRoute = targetState.destination.route
             if (fromRoute in rootTabRoutes && toRoute in rootTabRoutes) {
                 val forward = rootTabOrder.indexOf(toRoute) >= rootTabOrder.indexOf(fromRoute)
-                return slideInHorizontally(tween(240, easing = FastOutSlowInEasing)) {
-                    if (forward) it / 12 else -it / 12
-                } + fadeIn(tween(210))
+                // 主页 Tab 切换：更长更柔的方向滑移 + 延迟淡入 + 微缩放，让切换方向清晰可感
+                return slideInHorizontally(tween(420, easing = FastOutSlowInEasing)) {
+                    if (forward) it / 6 else -it / 6
+                } + fadeIn(tween(340, delayMillis = 60)) +
+                    scaleIn(initialScale = 0.985f, animationSpec = tween(420, easing = FastOutSlowInEasing))
             }
             return slideInHorizontally(tween(240, easing = FastOutSlowInEasing)) { -it / 10 } +
                 fadeIn(tween(220))
@@ -91,9 +93,9 @@ fun AppNavGraph(navController: NavHostController, modifier: Modifier = Modifier)
             val toRoute = targetState.destination.route
             if (fromRoute in rootTabRoutes && toRoute in rootTabRoutes) {
                 val forward = rootTabOrder.indexOf(toRoute) >= rootTabOrder.indexOf(fromRoute)
-                return slideOutHorizontally(tween(200, easing = FastOutSlowInEasing)) {
-                    if (forward) -it / 14 else it / 14
-                } + fadeOut(tween(160))
+                return slideOutHorizontally(tween(360, easing = FastOutSlowInEasing)) {
+                    if (forward) -it / 8 else it / 8
+                } + fadeOut(tween(260))
             }
             return slideOutHorizontally(tween(220, easing = FastOutSlowInEasing)) { -it / 10 } +
                 fadeOut(tween(180))

@@ -561,6 +561,10 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                     val state = factory.createRenditionState(
                         initialPreferences = prefs,
                         initialLocation = initialLocation,
+                        // 复用已缓存的逐章 position 计数；首次开书缓存为空时先用每章 1 占位，
+                        // 彻底避免阻塞开书首屏与后台 positionsByReadingOrder() 并发竞态（长书开书主要瓶颈）
+                        positionCounts = result.positionCounts.takeIf { it.isNotEmpty() }?.toList()
+                            ?: List(publication.readingOrder.size) { 1 },
                     ).getOrElse {
                         timeoutJob.cancel(); _uiState.value = ReaderUiState.Error("初始化失败"); return
                     }
