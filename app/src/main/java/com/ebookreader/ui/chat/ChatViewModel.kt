@@ -52,6 +52,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private val lorebookRepository: LorebookRepository = Injector.lorebookRepository()
     private val tagRepository: TagRepository = Injector.tagRepository()
     private val decompositionDao = Injector.appDatabase().bookDecompositionDao()
+    private val chapterEntityDao = Injector.appDatabase().chapterEntityDao()
 
     private var bookId: Long = 0
 
@@ -639,6 +640,38 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                             emptyList()
                         }
 
+                        // P2-a: 查询 L2 chapter_entities 结构化实体-章节倒排账本（支持别称归并 + 防剧透过滤）
+                        val ledgerEntriesForEntities = if (mainDecomposed && mainDecomposition != null) {
+                            try {
+                                val aliasNames = arcResult.entities
+                                    .flatMap { it.aliases }
+                                    .map { it.trim() }
+                                    .filter { it.length >= 2 }
+                                    .distinct()
+                                val exact = if (aliasNames.isNotEmpty()) {
+                                    chapterEntityDao.getByDecompositionAndEntities(mainDecomposition.id, aliasNames)
+                                } else {
+                                    emptyList()
+                                }
+                                val rawLedger = if (exact.isNotEmpty()) {
+                                    exact
+                                } else {
+                                    aliasNames.take(3).flatMap { term ->
+                                        chapterEntityDao.searchByBookIdAndTerm(bookId, term, limit = 40)
+                                    }.distinctBy { it.id }
+                                }
+                                if (antiSpoilerActive && allowedChapterTitles != null) {
+                                    rawLedger.filter { it.chapterTitle in allowedChapterTitles }
+                                } else {
+                                    rawLedger
+                                }
+                            } catch (_: Exception) {
+                                emptyList()
+                            }
+                        } else {
+                            emptyList()
+                        }
+
                         val allMessages = try {
                             chatRepository.getMessagesOnce(convId)
                         } catch (e: Exception) {
@@ -652,6 +685,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                             recentMessages = recentMessages,
                             arc = arcResult,
                             decomposedChapterMatches = decomposedChaptersForEntities,
+                            ledgerMatches = ledgerEntriesForEntities,
                             promptCtx = promptCtx,
                             antiSpoilerActive = antiSpoilerActive,
                             allowedChapterTitles = allowedChapterTitles,
@@ -662,7 +696,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                         val messagesForApi = attachDynamicPrefix(recentMessages, assembled.dynamicUserPrefix)
 
                         diag.appendLine("--- 上下文 ---")
-                        diag.appendLine("跨度窗口: ${arcResult.windows.size} · 账本匹配章: ${decomposedChaptersForEntities.size}")
+                        diag.appendLine("跨度窗口: ${arcResult.windows.size} · 账本匹配章: ${decomposedChaptersForEntities.size} · L2 实体账本: ${ledgerEntriesForEntities.size}条")
                         diag.appendLine("静态前缀(Cache): ${systemPrompt.length}字")
                         diag.appendLine("动态注入(@D): ${assembled.dynamicUserPrefix.length}字")
                         diag.appendLine("历史消息: ${recentMessages.size}条")
@@ -684,8 +718,12 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
 
-                // ── 拆书优先分支：主书已拆 deep 档时（防剧透开启时跳过，避免全书总结剧透）──
-                if (mainDecomposed && !antiSpoilerActive) {
+                // ── 拆书优先分支：仅对 L2 全覆盖非理工/非离散书启用（理工教材/离散参考/L1 极速导读必须走 BM25+向量原文检索，严禁靠二手摘要答细节）──
+                val allowDecomposeFirst = mainDecomposed && !antiSpoilerActive &&
+                    mainDecomposition?.tier != "compact" &&
+                    mainDecomposition?.modality != com.ebookreader.domain.model.BookModality.CONCEPT_STEM.key &&
+                    mainDecomposition?.modality != com.ebookreader.domain.model.BookModality.DISCRETE_REF.key
+                if (allowDecomposeFirst) {
                     diag.appendLine("=== 拆书优先模式（已拆书，跳过查询扩展/重排） ===")
                     _diagnostic.value = diag.toString()
 
@@ -1469,8 +1507,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         if (entity.bookSummary.isNotBlank()) {
             sb.append("【全书总结】\n").append(entity.bookSummary.trim()).append("\n\n")
         }
-        // deep 档模块（按书类型取标题，避免"人物关系"等小说向标题套在非小说上）
-        val titles = DecomposePrompts.deepModules(entity.bookType).associateBy { it.key }
+        // deep 档模块（按书类型与 5 模态取标题，避免"人物关系"等小说向标题套在理工教材/社科上）
+        val titles = DecomposePrompts.deepModules(entity.bookType, entity.modality).associateBy { it.key }
         listOf(
             "characters" to entity.charactersJson,
             "timeline" to entity.timelineJson,
@@ -1533,6 +1571,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         recentMessages: List<ChatMessage>,
         arc: LongArcResult,
         decomposedChapterMatches: List<DecomposedChapter>,
+        ledgerMatches: List<com.ebookreader.data.local.entity.ChapterEntityLedgerEntity>,
         promptCtx: LoadedPromptContext,
         antiSpoilerActive: Boolean,
         allowedChapterTitles: Set<String>?,
@@ -1550,6 +1589,21 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         dynamicSb.append("━━━ L0 跨章长线实体追踪（已按时序分桶覆盖首尾） ━━━\n")
         dynamicSb.append(arc.appearanceMapText).append("\n\n")
         charUsed += dynamicSb.length
+
+        if (ledgerMatches.isNotEmpty()) {
+            dynamicSb.append("【L2 结构化实体-章节倒排账本（精确过滤）】\n")
+            for (row in ledgerMatches) {
+                if (charUsed >= MAX_CONTEXT_CHARS - HISTORY_BUDGET - 8_000) break
+                val line = buildString {
+                    append("· 【${row.chapterTitle}】${row.entityName}（${row.entityType}）：${row.roleOrAction}")
+                    if (row.quoteSnippet.isNotBlank()) append("｜原句：「${row.quoteSnippet}」")
+                    append("\n")
+                }
+                dynamicSb.append(line)
+                charUsed += line.length
+            }
+            dynamicSb.append("\n")
+        }
 
         if (decomposedChapterMatches.isNotEmpty()) {
             dynamicSb.append("【已拆书章节事件账本（仅含目标实体）】\n")
@@ -1698,7 +1752,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         if (entity.bookSummary.isNotBlank()) {
             sb.append("【全书总结】\n").append(entity.bookSummary.trim()).append("\n\n")
         }
-        val titles = DecomposePrompts.deepModules(entity.bookType).associateBy { it.key }
+        val titles = DecomposePrompts.deepModules(entity.bookType, entity.modality).associateBy { it.key }
         listOf(
             "characters" to entity.charactersJson,
             "timeline" to entity.timelineJson,

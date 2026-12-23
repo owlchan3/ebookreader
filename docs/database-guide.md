@@ -4,10 +4,10 @@
 
 - 实现文件：[AppDatabase.kt](../app/src/main/java/com/ebookreader/data/local/AppDatabase.kt)
 - 数据库文件名：`ebook_reader.db`
-- 当前版本：**v24**（`exportSchema = true`，Schema JSON 导出至 `app/schemas/com.ebookreader.data.local.AppDatabase/`）
-- 历史迁移策略：v1–v4 允许破坏式重建（`fallbackToDestructiveMigrationFrom(1, 2, 3, 4)`）；**v5 起全部通过显式 `Migration` 无损升级**（共 19 条迁移，含历史回退用的 `MIGRATION_19_18`；注：历史上跳过了 `MIGRATION_10_11`，v10→v11 不存在）。
+- 当前版本：**v25**（`exportSchema = true`，Schema JSON 导出至 `app/schemas/com.ebookreader.data.local.AppDatabase/`）
+- 历史迁移策略：v1–v4 允许破坏式重建（`fallbackToDestructiveMigrationFrom(1, 2, 3, 4)`）；**v5 起全部通过显式 `Migration` 无损升级**（共 20 条迁移，含历史回退用的 `MIGRATION_19_18`；注：历史上跳过了 `MIGRATION_10_11`，v10→v11 不存在）。
 
-## 2. 实体表清单（19 张表 / 14 个 DAO）
+## 2. 实体表清单（20 张表 / 15 个 DAO）
 
 | 分组 | 实体类 | 表名 | 对应 DAO | 关键外键 / 索引 |
 |---|---|---|---|---|
@@ -23,7 +23,8 @@
 | | `ChatMessageEntity` | `chat_messages` | `ChatDao` | 外键 `conversationId → conversations(id) ON DELETE CASCADE` |
 | | `BookChunkEntity` | `book_chunks` | `BookChunkDao` | 唯一索引 `(bookId, chunkIndex)`，含 `eventSummary` |
 | | `ChunkEmbeddingEntity` | `chunk_embeddings` | `ChunkEmbeddingDao` | 外键 `chunkId → book_chunks(id) ON DELETE CASCADE`，`vector BLOB` |
-| AI 拆书 | `BookDecompositionEntity` | `book_decomposition` | `BookDecompositionDao` | `bookId` 为主键，保存类型/档位/分章摘要/人物/时间线/拓展阅读 JSON |
+| AI 拆书 | `BookDecompositionEntity` | `book_decomposition` | `BookDecompositionDao` | 自增 `id` 主键支持同书多报告（按档位/定向视角并存），索引 `(bookId)`、`(bookId, status, updatedAt)`，含 5 模态/原句池/零成本事实校验 JSON |
+| | `ChapterEntityLedgerEntity` | `chapter_entities` | `ChapterEntityDao` | L2 结构化实体-章节倒排账本；外键 `decompositionId → book_decomposition(id) ON DELETE CASCADE`，索引 `bookId`、`decompositionId`、`(bookId, entityName)`、`(decompositionId, chapterIndex)` |
 | 关键词 | `BookKeywordEntity` | `book_keywords` | `BookKeywordDao` | 唯一索引 `(bookId, keyword)`，外键级联删除 |
 | 阅读统计 | `DailyReadingSessionEntity` | `daily_reading_sessions` | `DailyReadingSessionDao` | 唯一索引 `date` |
 | | `DailyBookReadingEntity` | `daily_book_reading` | `DailyBookReadingDao` | 唯一索引 `(date, bookId)` |

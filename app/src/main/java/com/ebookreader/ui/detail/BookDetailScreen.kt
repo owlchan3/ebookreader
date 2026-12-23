@@ -213,7 +213,8 @@ fun BookDetailScreen(
                         if (hasDecomposition) {
                             onDecomposeClick(existingDecomposeBookType)
                         } else {
-                            showDecomposeDialog = true
+                            // 直接进入 AI 分析页的配置面板（可选 5 模态 / 档位 / 定向视角，再点开始）
+                            onDecomposeClick("auto")
                         }
                     },
                     topBarClearance = true,

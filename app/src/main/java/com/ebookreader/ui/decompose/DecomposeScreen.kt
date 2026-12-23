@@ -1,14 +1,9 @@
 package com.ebookreader.ui.decompose
 
-import android.Manifest
-import android.content.pm.PackageManager
-import android.os.Build
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.background
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,27 +15,24 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.List
-import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoStories
-import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -48,10 +40,9 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -62,27 +53,25 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.platform.LocalContext
-import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.ebookreader.domain.model.BookDecomposition
+import com.ebookreader.domain.model.BookModality
 import com.ebookreader.domain.model.DecomposedChapter
+import com.ebookreader.domain.model.FactVerificationReport
 import com.ebookreader.domain.model.OutlineNode
+import com.ebookreader.ui.common.AppBottomSheet
+import com.ebookreader.ui.common.AppConfirmDialog
 import com.ebookreader.ui.common.ArcaneIcons
-import com.ebookreader.ui.common.archivalPaperBackground
 import com.ebookreader.ui.common.EditorialTopBar
 import com.ebookreader.ui.common.VerticalScrollbar
+import com.ebookreader.ui.common.archivalPaperBackground
 import com.ebookreader.ui.common.computeScrollFraction
 import com.ebookreader.ui.common.fractionToScrollPosition
+import com.ebookreader.ui.theme.EBookTheme
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -94,14 +83,18 @@ fun DecomposeScreen(
     viewModel: DecomposeViewModel = viewModel(),
 ) {
     val state by viewModel.state.collectAsState()
+    val detectedModality by viewModel.detectedModality.collectAsState()
+    val modalityPresets by viewModel.modalityPresets.collectAsState()
+    val defaultTier by viewModel.defaultTier.collectAsState()
+    val showCreateNewSetup by viewModel.showCreateNewSetup.collectAsState()
     var showDeleteDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(bookId, bookType) {
-        viewModel.start(bookId, bookType)
+        viewModel.initialize(bookId, bookType)
     }
 
     Scaffold(
-        modifier = Modifier.archivalPaperBackground(com.ebookreader.ui.theme.EBookTheme.colors.background),
+        modifier = Modifier.archivalPaperBackground(EBookTheme.colors.background),
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         containerColor = Color.Transparent,
         topBar = {
@@ -114,9 +107,19 @@ fun DecomposeScreen(
                     }
                 },
                 actions = {
-                    if (state is DecomposeState.Done || state is DecomposeState.Generating) {
+                    if (state is DecomposeState.Done && !showCreateNewSetup) {
+                        IconButton(onClick = { viewModel.openNewReportSetup() }) {
+                            Icon(Icons.Default.Add, "新建视角报告", Modifier.size(20.dp))
+                        }
+                    }
+                    if ((state is DecomposeState.Done && !showCreateNewSetup) || state is DecomposeState.Generating) {
                         IconButton(onClick = { showDeleteDialog = true }) {
-                            Icon(ArcaneIcons.TrashCanister, "删除", Modifier.size(19.dp), tint = MaterialTheme.colorScheme.error)
+                            Icon(
+                                ArcaneIcons.TrashCanister,
+                                "删除当前报告",
+                                Modifier.size(19.dp),
+                                tint = MaterialTheme.colorScheme.error,
+                            )
                         }
                     }
                 },
@@ -124,51 +127,95 @@ fun DecomposeScreen(
         },
     ) { padding ->
         Box(Modifier.fillMaxSize().padding(padding)) {
-            when (val s = state) {
-                is DecomposeState.Idle -> {
-                    Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
-                        CircularProgressIndicator()
-                    }
-                }
-                is DecomposeState.Generating -> {
-                    Column(Modifier.fillMaxSize().padding(24.dp)) {
-                        Text("正在拆解…", fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                        Spacer(Modifier.height(8.dp))
-                        Text("进度 ${s.done}/${s.total} · 当前章节：${shortTitle(s.currentChapter)}", color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
-                        Spacer(Modifier.height(12.dp))
-                        LinearProgressIndicator(
-                            progress = { if (s.total > 0) s.done.toFloat() / s.total else 0f },
-                            modifier = Modifier.fillMaxWidth(),
+            val s = state
+            if (showCreateNewSetup && s is DecomposeState.Done) {
+                DecomposeSetupPanel(
+                    detectedModality = detectedModality,
+                    defaultTier = defaultTier,
+                    modalityPresets = modalityPresets,
+                    hintBookType = bookType,
+                    hasExistingReports = true,
+                    onCancelNewReport = { viewModel.closeNewReportSetup() },
+                    onStart = { req -> viewModel.startAnalysis(bookId, req) },
+                )
+            } else {
+                when (s) {
+                    is DecomposeState.Idle -> {
+                        DecomposeSetupPanel(
+                            detectedModality = detectedModality,
+                            defaultTier = defaultTier,
+                            modalityPresets = modalityPresets,
+                            hintBookType = bookType,
+                            hasExistingReports = false,
+                            onCancelNewReport = {},
+                            onStart = { req -> viewModel.startAnalysis(bookId, req) },
                         )
-                        Spacer(Modifier.height(16.dp))
-                        Text("已生成的章节会自动保存，中途返回可从断点继续。", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f))
                     }
-                }
-                is DecomposeState.NeedsRetry -> {
-                    Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("正在拆解…", fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                        Spacer(Modifier.height(8.dp))
-                        Text("进度 ${s.done + 1}/${s.total} · 当前章节：${shortTitle(s.chapterTitle)}", color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
+                    is DecomposeState.Generating -> {
+                        Column(Modifier.fillMaxSize().padding(24.dp)) {
+                            Text("正在拆解 · ${s.phaseLabel}", fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                            Spacer(Modifier.height(8.dp))
+                            val progressDesc = if (s.total > 0) "进度 ${s.done}/${s.total} · ${shortTitle(s.currentChapter)}"
+                            else shortTitle(s.currentChapter)
+                            Text(progressDesc, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f))
+                            Spacer(Modifier.height(12.dp))
+                            if (s.total > 0) {
+                                LinearProgressIndicator(
+                                    progress = { (s.done.toFloat() / s.total).coerceIn(0f, 1f) },
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            } else {
+                                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                            }
+                            Spacer(Modifier.height(16.dp))
+                            Text(
+                                "已生成的批次与实体账本会自动保存，中途返回可从断点续传。",
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f),
+                            )
+                        }
                     }
-                    com.ebookreader.ui.common.AppConfirmDialog(
-                        title = "章节生成失败",
-                        message = "「${shortTitle(s.chapterTitle)}」已自动重试 3 次仍失败。是否重试？",
-                        confirmText = "重试",
-                        onConfirm = { viewModel.answerRetry(true) },
-                        onDismiss = { viewModel.answerRetry(false) },
-                        dismissText = "标记失败并继续",
-                        archiveCode = "RETRY",
-                        dismissOnOutside = false,
-                    )
-                }
-                is DecomposeState.Done -> {
-                    DecomposeResult(decomposition = s.decomposition, typeLabel = viewModel.bookTypeLabel(s.decomposition.bookType))
-                }
-                is DecomposeState.Error -> {
-                    Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("分析失败：${s.message}", color = MaterialTheme.colorScheme.error)
-                        Spacer(Modifier.height(8.dp))
-                        TextButton(onClick = { viewModel.start(bookId, bookType) }) { Text("重试") }
+                    is DecomposeState.NeedsRetry -> {
+                        Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("正在拆解…", fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                "进度 ${s.done}/${s.total} · ${shortTitle(s.chapterTitle)}",
+                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                            )
+                        }
+                        AppConfirmDialog(
+                            title = "批次生成失败",
+                            message = "「${shortTitle(s.chapterTitle)}」已自动重试 3 次仍失败。是否重试？",
+                            confirmText = "重试",
+                            onConfirm = { viewModel.answerRetry(true) },
+                            onDismiss = { viewModel.answerRetry(false) },
+                            dismissText = "标记失败并继续",
+                            archiveCode = "RETRY",
+                            dismissOnOutside = false,
+                        )
+                    }
+                    is DecomposeState.Done -> {
+                        DecomposeResult(
+                            decomposition = s.decomposition,
+                            allReports = s.allReports,
+                            typeLabel = viewModel.bookTypeLabel(s.decomposition.bookType),
+                            onSelectReport = { reportId -> viewModel.selectReport(bookId, reportId) },
+                            onCreateNewReport = { viewModel.openNewReportSetup() },
+                        )
+                    }
+                    is DecomposeState.Error -> {
+                        Column(
+                            Modifier.align(Alignment.Center).padding(24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Text("分析失败：${s.message}", color = MaterialTheme.colorScheme.error)
+                            Spacer(Modifier.height(10.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                TextButton(onClick = { viewModel.cancel() }) { Text("修改参数") }
+                                TextButton(onClick = { viewModel.start(bookId, bookType) }) { Text("重试") }
+                            }
+                        }
                     }
                 }
             }
@@ -176,17 +223,24 @@ fun DecomposeScreen(
     }
 
     if (showDeleteDialog) {
-        val isDone = state is DecomposeState.Done
-        com.ebookreader.ui.common.AppConfirmDialog(
-            title = if (isDone) "删除分析结果" else "删除分析进度",
-            message = if (isDone) "确定删除这本书的 AI 分析结果吗？删除后再次点击「AI 分析」将重新开始。"
-                else "确定删除当前的分析进度并重新开始吗？",
+        val currentState = state
+        val isDone = currentState is DecomposeState.Done
+        val reportCount = (currentState as? DecomposeState.Done)?.allReports?.size ?: 0
+        AppConfirmDialog(
+            title = if (isDone) "删除当前分析报告" else "删除分析进度",
+            message = when {
+                isDone && reportCount > 1 -> "确定删除当前选中的这份分析报告及其实体账本吗？本书其余 ${reportCount - 1} 份报告将保留。"
+                isDone -> "确定删除这本书的 AI 分析结果吗？删除后可重新配置并开始分析。"
+                else -> "确定删除当前的分析进度并重新开始吗？"
+            },
             confirmText = "删除",
             isDanger = true,
             onConfirm = {
                 showDeleteDialog = false
-                if (isDone) {
-                    viewModel.delete(bookId) { onBack() }
+                if (currentState is DecomposeState.Done) {
+                    viewModel.deleteReport(bookId, currentState.decomposition.id) {
+                        // 删除最后一份后留在配置页，方便用户直接重跑，不强退页面
+                    }
                 } else {
                     viewModel.deleteProgressAndRestart(bookId, bookType)
                 }
@@ -196,21 +250,30 @@ fun DecomposeScreen(
     }
 }
 
-private sealed interface Row {
+private sealed interface RowItem {
     val title: String
-    data class Section(val sectionTitle: String, val body: String, val highlight: Boolean = false) : Row {
+    data class Section(val sectionTitle: String, val body: String, val highlight: Boolean = false) : RowItem {
         override val title get() = sectionTitle
     }
-    data class OutlineRow(val node: OutlineNode) : Row {
+    data class VerificationRow(val report: FactVerificationReport) : RowItem {
+        override val title get() = "事实校验"
+    }
+    data class OutlineRow(val node: OutlineNode) : RowItem {
         override val title get() = "全书大纲"
     }
-    data class ChapterRow(val chapter: DecomposedChapter) : Row {
+    data class ChapterRow(val chapter: DecomposedChapter) : RowItem {
         override val title get() = chapter.title
     }
 }
 
 @Composable
-private fun DecomposeResult(decomposition: BookDecomposition, typeLabel: String) {
+private fun DecomposeResult(
+    decomposition: BookDecomposition,
+    allReports: List<BookDecomposition>,
+    typeLabel: String,
+    onSelectReport: (Long) -> Unit,
+    onCreateNewReport: () -> Unit,
+) {
     val listState = rememberLazyListState()
     val tocListState = rememberLazyListState()
     val scope = rememberCoroutineScope()
@@ -219,47 +282,62 @@ private fun DecomposeResult(decomposition: BookDecomposition, typeLabel: String)
 
     val rows = buildRows(decomposition)
     val visibleRows = if (query.isBlank()) rows
-        else rows.filter { it is Row.ChapterRow && it.chapter.matches(query) }
+    else rows.filter { it is RowItem.ChapterRow && it.chapter.matches(query) }
 
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
+            // 多报告切换条 + 模态/档位元信息
+            ReportSwitcherBar(
+                active = decomposition,
+                allReports = allReports,
+                typeLabel = typeLabel,
+                onSelectReport = onSelectReport,
+                onCreateNewReport = onCreateNewReport,
+            )
+
             // 搜索框
             OutlinedTextField(
                 value = query,
                 onValueChange = { query = it },
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                placeholder = { Text("搜索章节标题或梗概…", fontSize = 13.sp) },
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                placeholder = { Text("搜索章节标题、梗概、事件或实体…", fontSize = 13.sp) },
                 leadingIcon = { Icon(Icons.Default.Search, null, Modifier.height(18.dp)) },
                 singleLine = true,
             )
+
             LazyColumn(
                 state = listState,
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                itemsIndexed(visibleRows, key = { _, r -> r.key() }) { index, row ->
+                itemsIndexed(visibleRows, key = { i, r -> "${r.key()}_$i" }) { _, row ->
                     when (row) {
-                        is Row.Section -> {
+                        is RowItem.Section -> {
                             if (row.body.isBlank()) {
-                                // 纯标题行（如「每章概述」作为章节列表的标题）
-                                Text(row.sectionTitle, fontSize = 16.sp, fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp))
+                                Text(
+                                    row.sectionTitle,
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
+                                )
                             } else {
                                 SectionCard(row.sectionTitle, row.highlight) {
                                     Text(row.body, fontSize = 14.sp, lineHeight = 22.sp)
                                 }
                             }
                         }
-                        is Row.OutlineRow -> SectionCard("全书大纲", highlight = false) {
+                        is RowItem.VerificationRow -> VerificationCard(row.report)
+                        is RowItem.OutlineRow -> SectionCard("全书结构大纲", highlight = false) {
                             OutlineTree(row.node)
                         }
-                        is Row.ChapterRow -> ChapterRow(row.chapter)
+                        is RowItem.ChapterRow -> ChapterRow(row.chapter)
                     }
                 }
             }
         }
-        // 右侧滑条（无级滚动，参考通用 VerticalScrollbar）
+
+        // 右侧滑条
         val listLayoutInfo = listState.layoutInfo
         val firstItem = listLayoutInfo.visibleItemsInfo.firstOrNull()
         val itemExtent = firstItem?.size?.toFloat() ?: 0f
@@ -280,14 +358,15 @@ private fun DecomposeResult(decomposition: BookDecomposition, typeLabel: String)
             modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(vertical = 8.dp),
             canScroll = listLayoutInfo.totalItemsCount > listLayoutInfo.visibleItemsInfo.size,
         )
-        // 目录按钮（悬浮在右下）
+
+        // 目录按钮
         Box(Modifier.align(Alignment.BottomEnd).padding(16.dp)) {
-            androidx.compose.material3.FloatingActionButton(
+            FloatingActionButton(
                 onClick = { showToc = true },
-                containerColor = com.ebookreader.ui.theme.EBookTheme.colors.surfacePrimary.copy(alpha = 0.95f),
+                containerColor = EBookTheme.colors.surfacePrimary.copy(alpha = 0.95f),
                 contentColor = MaterialTheme.colorScheme.primary,
-                elevation = androidx.compose.material3.FloatingActionButtonDefaults.elevation(0.dp, 0.dp, 0.dp, 0.dp),
-                modifier = Modifier.border(0.75.dp, com.ebookreader.ui.theme.EBookTheme.colors.divider, RoundedCornerShape(16.dp)),
+                elevation = FloatingActionButtonDefaults.elevation(0.dp, 0.dp, 0.dp, 0.dp),
+                modifier = Modifier.border(0.75.dp, EBookTheme.colors.divider, RoundedCornerShape(16.dp)),
             ) {
                 Icon(ArcaneIcons.TableOfContents, "目录", Modifier.size(22.dp))
             }
@@ -295,7 +374,7 @@ private fun DecomposeResult(decomposition: BookDecomposition, typeLabel: String)
     }
 
     if (showToc) {
-        com.ebookreader.ui.common.AppBottomSheet(
+        AppBottomSheet(
             title = "分析目录",
             archiveCode = "INDEX",
             lockGestures = true,
@@ -303,7 +382,7 @@ private fun DecomposeResult(decomposition: BookDecomposition, typeLabel: String)
             content = {
                 Box(Modifier.fillMaxWidth().height(400.dp)) {
                     LazyColumn(state = tocListState, modifier = Modifier.fillMaxSize()) {
-                        itemsIndexed(visibleRows, key = { _, r -> "toc_${r.key()}" }) { index, row ->
+                        itemsIndexed(visibleRows, key = { i, r -> "toc_${r.key()}_$i" }) { index, row ->
                             Row(
                                 Modifier.fillMaxWidth()
                                     .clickable {
@@ -314,13 +393,13 @@ private fun DecomposeResult(decomposition: BookDecomposition, typeLabel: String)
                             ) {
                                 Text(
                                     when (row) {
-                                        is Row.ChapterRow -> row.chapter.title
+                                        is RowItem.ChapterRow -> row.chapter.title
                                         else -> row.title
                                     },
                                     fontSize = 14.sp,
-                                    color = if (row is Row.ChapterRow) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f)
-                                        else MaterialTheme.colorScheme.primary,
-                                    fontWeight = if (row is Row.ChapterRow) FontWeight.Normal else FontWeight.SemiBold,
+                                    color = if (row is RowItem.ChapterRow) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f)
+                                    else MaterialTheme.colorScheme.primary,
+                                    fontWeight = if (row is RowItem.ChapterRow) FontWeight.Normal else FontWeight.SemiBold,
                                 )
                             }
                         }
@@ -351,38 +430,116 @@ private fun DecomposeResult(decomposition: BookDecomposition, typeLabel: String)
     }
 }
 
-private fun Row.key(): String = when (this) {
-    is Row.Section -> "sec_$sectionTitle"
-    is Row.OutlineRow -> "outline"
-    is Row.ChapterRow -> "ch_${chapter.title}"
+@Composable
+private fun ReportSwitcherBar(
+    active: BookDecomposition,
+    allReports: List<BookDecomposition>,
+    typeLabel: String,
+    onSelectReport: (Long) -> Unit,
+    onCreateNewReport: () -> Unit,
+) {
+    val modalityLabel = BookModality.fromKey(active.modality).label
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
+        Text(
+            text = "$modalityLabel · $typeLabel · ${DecomposePrompts.tierLabel(active.tier)}" +
+                if (active.focusPrompt.isNotBlank()) " · 视角：${shortTitle(active.focusPrompt, 24)}" else "",
+            fontSize = 11.sp,
+            color = EBookTheme.colors.textSecondary,
+        )
+        if (allReports.size > 1) {
+            Spacer(Modifier.height(4.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                allReports.forEach { report ->
+                    FilterChip(
+                        selected = report.id == active.id,
+                        onClick = { onSelectReport(report.id) },
+                        label = {
+                            Text(
+                                text = report.reportTitle.ifBlank { DecomposePrompts.tierLabel(report.tier) },
+                                fontSize = 11.sp,
+                            )
+                        },
+                    )
+                }
+                FilterChip(
+                    selected = false,
+                    onClick = onCreateNewReport,
+                    label = { Text("+ 新视角", fontSize = 11.sp) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun VerificationCard(report: FactVerificationReport) {
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = EBookTheme.colors.surfacePrimary,
+        border = BorderStroke(0.75.dp, EBookTheme.colors.divider),
+    ) {
+        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(
+                text = "零成本事实校验 · 覆盖 ${report.coveredChapters}/${report.totalChapters} 章 · 实体账本 ${report.ledgerEntityCount} 条" +
+                    if (report.totalQuotesSalvaged > 0) " · 实证原句 ${report.verifiedQuoteCount}/${report.totalQuotesSalvaged}" else "",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                color = EBookTheme.colors.textSecondary,
+            )
+            report.warnings.forEach { w ->
+                Text("• $w", fontSize = 11.sp, lineHeight = 16.sp, color = MaterialTheme.colorScheme.tertiary)
+            }
+        }
+    }
+}
+
+private fun RowItem.key(): String = when (this) {
+    is RowItem.Section -> "sec_$sectionTitle"
+    is RowItem.VerificationRow -> "verification"
+    is RowItem.OutlineRow -> "outline"
+    is RowItem.ChapterRow -> "ch_${chapter.title}"
 }
 
 private fun DecomposedChapter.matches(q: String): Boolean =
     title.contains(q, true) || summary.contains(q, true) ||
         events.contains(q, true) || characters.contains(q, true)
 
-private fun buildRows(d: BookDecomposition): List<Row> {
-    val rows = mutableListOf<Row>()
-    if (d.bookSummary.isNotBlank()) rows.add(Row.Section("全书总结", d.bookSummary, highlight = true))
+private fun buildRows(d: BookDecomposition): List<RowItem> {
+    val rows = mutableListOf<RowItem>()
+    if (d.bookSummary.isNotBlank()) {
+        val header = if (d.focusPrompt.isNotBlank()) "定向分析总结" else if (d.tier == "compact") "全书极速导读" else "全书总结"
+        rows.add(RowItem.Section(header, d.bookSummary, highlight = true))
+    }
 
-    // deep 档模块：用类型专属标题（每章概述 = 下方逐章列表，这里不再单列）
-    val titles = DecomposePrompts.deepModules(d.bookType).associateBy { it.key }
+    d.verification?.let { rows.add(RowItem.VerificationRow(it)) }
+
+    if (d.outline != null && d.outline.children.isNotEmpty()) {
+        rows.add(RowItem.OutlineRow(d.outline))
+    }
+
+    val titles = DecomposePrompts.deepModules(d.bookType, d.modality).associateBy { it.key }
     fun section(key: String, content: String, fallbackTitle: String) {
         if (content.isNotBlank()) {
-            rows.add(Row.Section(titles[key]?.title ?: fallbackTitle, content))
+            rows.add(RowItem.Section(titles[key]?.title ?: fallbackTitle, content))
         }
     }
     section("characters", d.characters, "人物关系")
     section("timeline", d.timeline, "时间线")
-    section("quotes", d.quotes, "金句")
+    section("quotes", d.quotes, "精选原句")
     section("characterBios", d.characterBios, "人物小传")
     section("worldSetting", d.worldSetting, "世界观与设定")
+    if (d.chapterOverview.isNotBlank() && d.tier != "compact") {
+        rows.add(RowItem.Section("卷级综述", d.chapterOverview))
+    }
     section("extendedReading", d.extendedReading, "拓展阅读")
 
-    // 每章概述 = 逐章梗概（章节列表），用一个标题行分隔
     if (d.chapters.isNotEmpty()) {
-        rows.add(Row.Section("每章概述", ""))
-        d.chapters.forEach { rows.add(Row.ChapterRow(it)) }
+        val listHeader = if (d.tier == "compact") "代表原文选段（L1 抽样）" else "每章概述"
+        rows.add(RowItem.Section(listHeader, ""))
+        d.chapters.forEach { rows.add(RowItem.ChapterRow(it)) }
     }
     return rows
 }
@@ -392,14 +549,14 @@ private fun OutlineTree(root: OutlineNode) {
     val flat = flattenOutline(root)
     Column {
         flat.forEach { (depth, node) ->
-            Row(Modifier.fillMaxWidth().padding(start = (depth * 16).dp, top = 2.dp, bottom = 2.dp)) {
+            Row(Modifier.fillMaxWidth().padding(start = (depth * 14).dp, top = 2.dp, bottom = 2.dp)) {
                 if (node.summary.isNotBlank()) {
                     Column {
-                        Text(node.title, fontWeight = if (depth <= 1) FontWeight.SemiBold else FontWeight.Normal, fontSize = 14.sp)
+                        Text(node.title, fontWeight = if (depth <= 1) FontWeight.SemiBold else FontWeight.Normal, fontSize = 13.sp)
                         Text(node.summary, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
                     }
                 } else {
-                    Text(node.title, fontWeight = if (depth <= 1) FontWeight.SemiBold else FontWeight.Normal, fontSize = 14.sp)
+                    Text(node.title, fontWeight = if (depth <= 1) FontWeight.SemiBold else FontWeight.Normal, fontSize = 13.sp)
                 }
             }
         }
@@ -416,7 +573,6 @@ private fun flattenOutline(root: OutlineNode): List<Pair<Int, OutlineNode>> {
     return out
 }
 
-/** 截断过长的章节标题，避免进度条显示大段原文。 */
 private fun shortTitle(title: String, max: Int = 30): String =
     if (title.length <= max) title else title.take(max) + "…"
 
@@ -425,14 +581,14 @@ private fun ChapterRow(ch: DecomposedChapter) {
     Column(Modifier.fillMaxWidth()) {
         Text(ch.title, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
         Spacer(Modifier.height(4.dp))
-        Text(ch.summary, fontSize = 13.sp, lineHeight = 20.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f))
+        Text(ch.summary, fontSize = 13.sp, lineHeight = 20.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f))
         if (ch.events.isNotBlank()) {
             Spacer(Modifier.height(4.dp))
-            Text("关键事件：${ch.events}", fontSize = 12.sp, lineHeight = 18.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
+            Text("关键事件：${ch.events}", fontSize = 12.sp, lineHeight = 18.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.62f))
         }
         if (ch.characters.isNotBlank()) {
             Spacer(Modifier.height(4.dp))
-            Text("人物：${ch.characters}", fontSize = 12.sp, lineHeight = 18.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
+            Text("实体/概念：${ch.characters}", fontSize = 12.sp, lineHeight = 18.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.62f))
         }
         Spacer(Modifier.height(8.dp))
         HorizontalDivider()
@@ -449,7 +605,12 @@ private fun SectionCard(title: String, highlight: Boolean, content: @Composable 
         Column(Modifier.padding(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (highlight) {
-                    Icon(Icons.Default.AutoStories, null, Modifier.padding(end = 6.dp).height(18.dp), tint = MaterialTheme.colorScheme.onPrimaryContainer)
+                    Icon(
+                        Icons.Default.AutoStories,
+                        null,
+                        Modifier.padding(end = 6.dp).height(18.dp),
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                    )
                 }
                 Text(title, fontWeight = FontWeight.Bold)
             }

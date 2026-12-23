@@ -60,7 +60,9 @@ fun SettingsAiScreen(
     val currentModel by viewModel.model.collectAsState()
     val fetchedModels by viewModel.fetchedModels.collectAsState()
     val isFetching by viewModel.isFetchingModels.collectAsState()
+    val decomposeTier by viewModel.decomposeTier.collectAsState()
     val decomposeMapModel by viewModel.decomposeMapModel.collectAsState()
+    val decomposeReduceModel by viewModel.decomposeReduceModel.collectAsState()
     val decomposeApiKey by viewModel.decomposeApiKey.collectAsState()
     val decomposeBaseUrl by viewModel.decomposeBaseUrl.collectAsState()
     val bgEventSummaryEnabled by viewModel.bgEventSummaryEnabled.collectAsState()
@@ -69,6 +71,7 @@ fun SettingsAiScreen(
     var showBaseUrlSheet by remember { mutableStateOf(false) }
     var showModelSheet by remember { mutableStateOf(false) }
     var showDecomposeSheet by remember { mutableStateOf(false) }
+    var showDecomposeTierSheet by remember { mutableStateOf(false) }
 
     val modelLabel = viewModel.modelPresets.find { it.first == currentModel }?.second ?: currentModel
 
@@ -132,15 +135,27 @@ fun SettingsAiScreen(
             SettingsGroupHeader(title = "AI 分析独立配置", indexCode = "02")
             SettingsGroupCard {
                 Text(
-                    text = "逐章分析可选用低价模型以显著节省费用；留空项均自动沿用上方主配置。",
+                    text = "可配置默认拆书档位与 Map/Reduce 分级模型（如 deepseek-chat 打包拆章 + deepseek-reasoner 顶层综合）；留空项沿用上方主配置。",
                     style = EBookTheme.typography.bodySecondary.copy(fontSize = 12.sp),
                     color = EBookTheme.colors.textSecondary,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                 )
                 SettingsHairlineDivider(insetStart = false)
                 SettingsValueRow(
-                    label = "逐章模型",
+                    label = "默认拆书档位",
+                    value = com.ebookreader.ui.decompose.DecomposePrompts.tierLabel(decomposeTier),
+                    onClick = { showDecomposeTierSheet = true },
+                )
+                SettingsHairlineDivider(insetStart = false)
+                SettingsValueRow(
+                    label = "逐章模型 (Map)",
                     value = decomposeMapModel.ifBlank { "沿用主模型" },
+                    onClick = { showDecomposeSheet = true },
+                )
+                SettingsHairlineDivider(insetStart = false)
+                SettingsValueRow(
+                    label = "综合模型 (Reduce)",
+                    value = decomposeReduceModel.ifBlank { "沿用主模型" },
                     onClick = { showDecomposeSheet = true },
                 )
                 SettingsHairlineDivider(insetStart = false)
@@ -155,16 +170,6 @@ fun SettingsAiScreen(
                     value = if (decomposeApiKey.isBlank()) "沿用主 Key" else maskSecretKey(decomposeApiKey),
                     onClick = { showDecomposeSheet = true },
                 )
-                SettingsHairlineDivider(insetStart = false)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text("总结模型", fontSize = 14.sp, color = EBookTheme.colors.textSecondary, modifier = Modifier.weight(1f))
-                    Text("沿用主设置", fontSize = 13.sp, color = EBookTheme.colors.textTertiary)
-                }
             }
 
             Spacer(Modifier.height(EBookTheme.spacing.xl))
@@ -396,8 +401,51 @@ fun SettingsAiScreen(
         }
     }
 
+    if (showDecomposeTierSheet) {
+        val options = listOf(
+            Triple("compact", "极速导读 (L1)", "完整目录 + 语义/MMR 代表段抽样，2 次请求，省 85%–90% 费用"),
+            Triple("standard", "经济标准 (L2 · 默认)", "12k–16k 动态打包全覆盖 + 实体账本 + 2 次缓存对齐 Reduce"),
+            Triple("deep", "深度全析 (L2)", "动态打包全覆盖 + 卷级树状 Reduce + 人物小传/原句池/拓展阅读"),
+        )
+        AppBottomSheet(
+            title = "默认拆书档位",
+            archiveCode = "TIER",
+            onDismissRequest = { showDecomposeTierSheet = false },
+        ) {
+            options.forEach { (key, title, desc) ->
+                val selected = decomposeTier == key
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            viewModel.setDecomposeTier(key)
+                            showDecomposeTierSheet = false
+                        }
+                        .padding(vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            title,
+                            fontSize = 14.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (selected) EBookTheme.colors.accent else EBookTheme.colors.textPrimary,
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(desc, fontSize = 12.sp, color = EBookTheme.colors.textSecondary)
+                    }
+                    if (selected) {
+                        Text("当前", fontSize = 12.sp, color = EBookTheme.colors.accent, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+                SettingsHairlineDivider(insetStart = false)
+            }
+        }
+    }
+
     if (showDecomposeSheet) {
         var mapModel by remember(decomposeMapModel) { mutableStateOf(decomposeMapModel) }
+        var reduceModel by remember(decomposeReduceModel) { mutableStateOf(decomposeReduceModel) }
         var baseUrlInput by remember(decomposeBaseUrl) { mutableStateOf(decomposeBaseUrl) }
         var apiKeyInput by remember(decomposeApiKey) { mutableStateOf(decomposeApiKey) }
         AppBottomSheet(
@@ -406,7 +454,7 @@ fun SettingsAiScreen(
             onDismissRequest = { showDecomposeSheet = false },
         ) {
             Text(
-                "AI 分析会逐章调用模型生成摘要并汇总为全书总结，逐章阶段使用低价模型可显著降低费用。留空项沿用主设置。",
+                "Map 打包拆章可用低价模型（如 deepseek-chat / qwen-flash），Reduce 顶层综合可按需指定推理强模型（如 deepseek-reasoner）。留空项沿用主设置。",
                 style = EBookTheme.typography.bodySecondary,
                 color = EBookTheme.colors.textSecondary,
             )
@@ -414,7 +462,16 @@ fun SettingsAiScreen(
             OutlinedTextField(
                 value = mapModel,
                 onValueChange = { mapModel = it },
-                label = { Text("逐章模型（低价）") },
+                label = { Text("逐章模型 Map（低价）") },
+                placeholder = { Text("留空沿用主模型") },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+            )
+            Spacer(Modifier.height(10.dp))
+            OutlinedTextField(
+                value = reduceModel,
+                onValueChange = { reduceModel = it },
+                label = { Text("综合模型 Reduce（强推理可选）") },
                 placeholder = { Text("留空沿用主模型") },
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true,
@@ -444,6 +501,7 @@ fun SettingsAiScreen(
                 Button(
                     onClick = {
                         viewModel.setDecomposeMapModel(mapModel)
+                        viewModel.setDecomposeReduceModel(reduceModel)
                         viewModel.setDecomposeBaseUrl(baseUrlInput)
                         viewModel.setDecomposeApiKey(apiKeyInput)
                         showDecomposeSheet = false

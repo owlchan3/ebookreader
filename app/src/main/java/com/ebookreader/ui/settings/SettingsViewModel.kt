@@ -589,7 +589,8 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                     booksBytes = dirSize(booksDir),
                     coversBytes = dirSize(File(filesDir, "covers")),
                     indexBytes = db.bookChunkDao().getTotalIndexBytes(),
-                    decomposeBytes = db.bookDecompositionDao().getTotalDecompositionBytes(),
+                    decomposeBytes = db.bookDecompositionDao().getTotalDecompositionBytes() +
+                        db.chapterEntityDao().getTotalLedgerBytes(),
                     chatBytes = db.chatDao().getTotalMessageBytes(),
                     dbFileBytes = dbFileSize(app.getDatabasePath("ebook_reader.db")),
                     bookFileCount = bookFiles.size,
