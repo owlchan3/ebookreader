@@ -66,7 +66,7 @@ import androidx.compose.ui.unit.sp
 import com.ebookreader.ui.common.ArcaneDivider
 import com.ebookreader.ui.common.ArcaneIcons
 import com.ebookreader.ui.common.VerticalScrollbar
-import com.ebookreader.ui.common.computeScrollFraction
+import com.ebookreader.ui.common.computeLazyListScrollFraction
 import com.ebookreader.ui.common.fractionToScrollPosition
 import com.ebookreader.ui.theme.EBookTheme
 
@@ -573,24 +573,16 @@ internal fun ReaderTocDrawerContent(
                             HorizontalDivider(thickness = 0.5.dp, color = EBookTheme.colors.divider)
                         }
                     }
-                    val tocInfo = tocListState.layoutInfo
-                    val firstTocItem = tocInfo.visibleItemsInfo.firstOrNull()
-                    val tocItemExtent = firstTocItem?.size?.toFloat() ?: 0f
-                    val tocViewportExtent = (tocInfo.viewportEndOffset - tocInfo.viewportStartOffset).toFloat()
-                    val tocFraction = computeScrollFraction(
-                        firstVisibleIndex = tocListState.firstVisibleItemIndex,
-                        firstVisibleScrollOffset = tocListState.firstVisibleItemScrollOffset,
-                        itemExtent = tocItemExtent,
-                        totalItems = tocInfo.totalItemsCount,
-                        columns = 1,
-                        viewportExtent = tocViewportExtent,
-                    )
                     VerticalScrollbar(
-                        fraction = tocFraction,
+                        fraction = computeLazyListScrollFraction(tocListState),
                         onScrollFraction = { frac ->
+                            val tocInfo = tocListState.layoutInfo
+                            val visible = tocInfo.visibleItemsInfo
+                            val avgExtent = if (visible.isEmpty()) 0f else visible.map { it.size.toFloat() }.average().toFloat()
+                            val tocViewportExtent = (tocInfo.viewportEndOffset - tocInfo.viewportStartOffset).toFloat()
                             val (idx, offset) = fractionToScrollPosition(
                                 frac,
-                                tocItemExtent,
+                                avgExtent,
                                 tocInfo.totalItemsCount,
                                 1,
                                 tocViewportExtent,
@@ -598,7 +590,7 @@ internal fun ReaderTocDrawerContent(
                             onScrollToPosition(idx, offset)
                         },
                         modifier = Modifier.align(Alignment.CenterEnd),
-                        canScroll = tocInfo.totalItemsCount > tocInfo.visibleItemsInfo.size,
+                        canScroll = tocListState.canScrollForward || tocListState.canScrollBackward,
                     )
                 }
             }

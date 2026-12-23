@@ -63,7 +63,8 @@ import com.ebookreader.ui.common.AppBottomSheet
 import com.ebookreader.ui.common.ArcaneDivider
 import com.ebookreader.ui.common.ArcaneIcons
 import com.ebookreader.ui.common.VerticalScrollbar
-import com.ebookreader.ui.common.computeScrollFraction
+import com.ebookreader.ui.common.computeLazyListScrollFraction
+import com.ebookreader.ui.common.scrollLazyListToFraction
 import com.ebookreader.ui.detail.DetailSegmentedPill
 import com.ebookreader.ui.theme.EBookTheme
 import java.text.SimpleDateFormat
@@ -573,30 +574,10 @@ internal fun ReaderAnnotationsListSheet(
                             }
                         }
                     }
-                    val noteListInfo = noteListState.layoutInfo
-                    val noteVisible = noteListInfo.visibleItemsInfo
-                    val noteAvgExtent = if (noteVisible.isEmpty()) 0f else noteVisible.map { it.size.toFloat() }.average().toFloat()
-                    val noteViewport = (noteListInfo.viewportEndOffset - noteListInfo.viewportStartOffset).toFloat()
-                    val noteFraction = computeScrollFraction(
-                        firstVisibleIndex = noteListState.firstVisibleItemIndex,
-                        firstVisibleScrollOffset = noteListState.firstVisibleItemScrollOffset,
-                        itemExtent = noteAvgExtent,
-                        totalItems = noteListInfo.totalItemsCount,
-                        columns = 1,
-                        viewportExtent = noteViewport,
-                    )
                     VerticalScrollbar(
-                        fraction = noteFraction,
+                        fraction = computeLazyListScrollFraction(noteListState),
                         onScrollFraction = { frac ->
-                            val info = noteListState.layoutInfo
-                            val visible = info.visibleItemsInfo
-                            if (visible.isNotEmpty()) {
-                                val avg = visible.map { it.size.toFloat() }.average().toFloat()
-                                val scrollable = (avg * info.totalItemsCount - noteViewport).coerceAtLeast(1f)
-                                val target = frac * scrollable
-                                val current = noteListState.firstVisibleItemIndex * avg + noteListState.firstVisibleItemScrollOffset
-                                scope.launch { noteListState.scroll { scrollBy(target - current) } }
-                            }
+                            scope.launch { scrollLazyListToFraction(noteListState, frac) }
                         },
                         modifier = Modifier.align(Alignment.CenterEnd),
                         canScroll = noteListState.canScrollForward || noteListState.canScrollBackward,
@@ -679,30 +660,10 @@ internal fun ReaderAnnotationsListSheet(
                             }
                         }
                     }
-                    val hlInfo = highlightListState.layoutInfo
-                    val hlVisible = hlInfo.visibleItemsInfo
-                    val hlAvgExtent = if (hlVisible.isEmpty()) 0f else hlVisible.map { it.size.toFloat() }.average().toFloat()
-                    val hlViewport = (hlInfo.viewportEndOffset - hlInfo.viewportStartOffset).toFloat()
-                    val hlFraction = computeScrollFraction(
-                        firstVisibleIndex = highlightListState.firstVisibleItemIndex,
-                        firstVisibleScrollOffset = highlightListState.firstVisibleItemScrollOffset,
-                        itemExtent = hlAvgExtent,
-                        totalItems = hlInfo.totalItemsCount,
-                        columns = 1,
-                        viewportExtent = hlViewport,
-                    )
                     VerticalScrollbar(
-                        fraction = hlFraction,
+                        fraction = computeLazyListScrollFraction(highlightListState),
                         onScrollFraction = { frac ->
-                            val info = highlightListState.layoutInfo
-                            val visible = info.visibleItemsInfo
-                            if (visible.isNotEmpty()) {
-                                val avg = visible.map { it.size.toFloat() }.average().toFloat()
-                                val scrollable = (avg * info.totalItemsCount - hlViewport).coerceAtLeast(1f)
-                                val target = frac * scrollable
-                                val current = highlightListState.firstVisibleItemIndex * avg + highlightListState.firstVisibleItemScrollOffset
-                                scope.launch { highlightListState.scroll { scrollBy(target - current) } }
-                            }
+                            scope.launch { scrollLazyListToFraction(highlightListState, frac) }
                         },
                         modifier = Modifier.align(Alignment.CenterEnd),
                         canScroll = highlightListState.canScrollForward || highlightListState.canScrollBackward,

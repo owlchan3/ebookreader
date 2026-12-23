@@ -129,8 +129,8 @@ import com.ebookreader.ui.common.LiquidFillChip
 import com.ebookreader.ui.common.VerticalScrollbar
 import com.ebookreader.ui.common.archivalPaperBackground
 import com.ebookreader.ui.common.computeCoverProgressFraction
-import com.ebookreader.ui.common.computeScrollFraction
-import com.ebookreader.ui.common.fractionToScrollPosition
+import com.ebookreader.ui.common.computeLazyGridScrollFraction
+import com.ebookreader.ui.common.scrollLazyGridToFraction
 import com.ebookreader.ui.theme.EBookTheme
 import com.ebookreader.ui.theme.readTagChipColors
 import kotlinx.coroutines.delay
@@ -654,26 +654,13 @@ fun BookshelfScreen(
                             )
                         }
                     }
-                    val gridInfo = gridState.layoutInfo
-                    val firstVisible = gridInfo.visibleItemsInfo.firstOrNull()
-                    val itemExtent = firstVisible?.size?.height?.toFloat() ?: 0f
-                    val viewportExtent = (gridInfo.viewportEndOffset - gridInfo.viewportStartOffset).toFloat()
-                    val scrollFraction = computeScrollFraction(
-                        firstVisibleIndex = gridState.firstVisibleItemIndex,
-                        firstVisibleScrollOffset = gridState.firstVisibleItemScrollOffset,
-                        itemExtent = itemExtent,
-                        totalItems = gridInfo.totalItemsCount,
-                        columns = 3,
-                        viewportExtent = viewportExtent,
-                    )
                     VerticalScrollbar(
-                        fraction = scrollFraction,
+                        fraction = computeLazyGridScrollFraction(gridState, columns = 3),
                         onScrollFraction = { frac ->
-                            val (index, offset) = fractionToScrollPosition(frac, itemExtent, gridInfo.totalItemsCount, 3, viewportExtent)
-                            scope.launch { gridState.scrollToItem(index, offset) }
+                            scope.launch { scrollLazyGridToFraction(gridState, columns = 3, fraction = frac) }
                         },
                         modifier = Modifier.align(Alignment.CenterEnd),
-                        canScroll = gridInfo.totalItemsCount > gridInfo.visibleItemsInfo.size,
+                        canScroll = gridState.canScrollForward || gridState.canScrollBackward,
                     )
                 }
             }
