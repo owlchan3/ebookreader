@@ -1,5 +1,13 @@
 package com.ebookreader.ui.decompose
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -116,7 +124,6 @@ fun DecomposeScreen(
         topBar = {
             EditorialTopBar(
                 title = "AI 分析",
-                archiveCode = "ANALYSIS",
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(ArcaneIcons.ArrowBack, "返回", Modifier.size(21.dp))
@@ -363,7 +370,19 @@ private fun DecomposeResult(
             }
         }
 
-        when (viewMode) {
+        AnimatedContent(
+            targetState = viewMode,
+            transitionSpec = {
+                val forward = targetState.ordinal >= initialState.ordinal
+                (slideInHorizontally(tween(240, easing = FastOutSlowInEasing)) { if (forward) it / 10 else -it / 10 } +
+                    fadeIn(tween(220))) togetherWith
+                    (slideOutHorizontally(tween(180)) { if (forward) -it / 12 else it / 12 } +
+                        fadeOut(tween(150)))
+            },
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            label = "decompose_view_mode",
+        ) { mode ->
+        when (mode) {
             DecomposeViewMode.MINDMAP -> {
                 MindmapCanvasView(
                     root = effectiveOutline,
@@ -373,15 +392,14 @@ private fun DecomposeResult(
                     onCollapseToVolumes = ::collapseToVolumes,
                     onJumpToChapter = onJumpToChapter,
                     onOpenExport = onOpenExport,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.fillMaxSize(),
                 )
             }
 
             DecomposeViewMode.OUTLINE_TREE -> {
                 Column(
                     modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
+                        .fillMaxSize()
                         .verticalScroll(rememberScrollState())
                         .padding(horizontal = 16.dp, vertical = 8.dp),
                 ) {
@@ -403,7 +421,7 @@ private fun DecomposeResult(
                 val visibleRows = if (query.isBlank()) rows
                 else rows.filter { it is RowItem.ChapterRow && it.chapter.matches(query) }
 
-                Column(Modifier.weight(1f).fillMaxWidth()) {
+                Column(Modifier.fillMaxSize()) {
                     OutlinedTextField(
                         value = query,
                         onValueChange = { query = it },
@@ -522,6 +540,7 @@ private fun DecomposeResult(
                     )
                 }
             }
+        }
         }
     }
 }

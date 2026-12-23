@@ -1,5 +1,14 @@
 package com.ebookreader.ui.reader
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -347,7 +356,6 @@ internal fun ReaderDictionarySheet(
             val entry = lookupState.entry
             AppBottomSheet(
                 title = entry.word,
-                archiveCode = "LEXICON",
                 onDismissRequest = onDismiss,
             ) {
                 Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
@@ -434,7 +442,6 @@ internal fun ReaderAnnotationsListSheet(
 
     AppBottomSheet(
         title = "批注与划线",
-        archiveCode = "NOTES",
         lockGestures = true,
         onDismissRequest = {
             editingAnnotationId = null
@@ -450,7 +457,17 @@ internal fun ReaderAnnotationsListSheet(
             Spacer(Modifier.width(4.dp))
         },
     ) {
-        if (!showHighlightsTab) {
+        AnimatedContent(
+            targetState = showHighlightsTab,
+            transitionSpec = {
+                (slideInHorizontally(tween(240, easing = FastOutSlowInEasing)) { if (targetState) it / 8 else -it / 8 } +
+                    fadeIn(tween(220))) togetherWith
+                    (slideOutHorizontally(tween(180)) { if (targetState) -it / 10 else it / 10 } +
+                        fadeOut(tween(150))) using SizeTransform(clip = false)
+            },
+            label = "reader_annotations_tab_switch",
+        ) { showingHighlights ->
+        if (!showingHighlights) {
             if (noteAnnotations.isEmpty()) {
                 Text(
                     "暂无批注。在正文中长按选词后点「批注」即可记录。",
@@ -670,6 +687,7 @@ internal fun ReaderAnnotationsListSheet(
                     )
                 }
             }
+        }
         }
     }
 }

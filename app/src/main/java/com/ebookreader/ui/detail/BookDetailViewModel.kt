@@ -139,6 +139,7 @@ class BookDetailViewModel(application: Application) : AndroidViewModel(applicati
     fun reloadBook() {
         if (currentBookId == 0L) return
         viewModelScope.launch {
+            com.ebookreader.ui.reader.ReaderViewModel.awaitPendingSave()
             _book.value = bookRepository.getBookById(currentBookId)
         }
         refreshDecomposeStatus(currentBookId)
@@ -281,8 +282,9 @@ class BookDetailViewModel(application: Application) : AndroidViewModel(applicati
         )
         val xiu2Client = Xiu2BookSourceClient(getApplication(), "official_sources.json")
 
-        // 种子信号：标签 / 作者 / 书名题材 / 简介关键词 / 正文关键词
-        val seedTags = tagRepository.getTagsForBookSync(seed.id).map { it.name.trim() }
+        // 一次性批量加载全库「书 → 标签」映射，彻底消除循环内 O(B×T) 级联查库
+        val allBookTags = tagRepository.getAllBookTags()
+        val seedTags = allBookTags[seed.id].orEmpty().map { it.name.trim() }
             .filter { it.isNotBlank() }.toSet()
         val seedAuthor = seed.author.trim()
         val seedTitleKw = keywordExtractor.extractTitleKeywords(seed.title).toSet()
@@ -315,7 +317,7 @@ class BookDetailViewModel(application: Application) : AndroidViewModel(applicati
         val localItems = mutableListOf<RecommendationItem>()
         for (cand in allBooks) {
             if (cand.id == seed.id) continue
-            val candTags = tagRepository.getTagsForBookSync(cand.id).map { it.name.trim() }
+            val candTags = allBookTags[cand.id].orEmpty().map { it.name.trim() }
                 .filter { it.isNotBlank() }.toSet()
             val candContentKw = (allKeywords[cand.id]?.associate { it.keyword to it.weight.toDouble() } ?: emptyMap())
                 .mapValues { (kw, w) -> w * RecommendationScorer.collectionWeight(df[kw] ?: 1) }

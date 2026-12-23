@@ -131,7 +131,6 @@ fun DecomposeExportSheet(
 
     AppBottomSheet(
         title = "导出大纲与思维导图",
-        archiveCode = "EXPORT",
         onDismissRequest = { if (exportingLabel == null) onDismiss() },
     ) {
         if (exportingLabel != null) {

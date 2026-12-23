@@ -82,7 +82,6 @@ fun SettingsAiScreen(
         topBar = {
             EditorialTopBar(
                 title = "AI 智能助手",
-                archiveCode = "Intelligence",
                 showBottomRule = true,
                 navigationIcon = {
                     IconButton(onClick = onBack) {
@@ -450,7 +449,6 @@ fun SettingsAiScreen(
         var apiKeyInput by remember(decomposeApiKey) { mutableStateOf(decomposeApiKey) }
         AppBottomSheet(
             title = "AI 分析分模型配置",
-            archiveCode = "ANALYSIS",
             onDismissRequest = { showDecomposeSheet = false },
         ) {
             Text(

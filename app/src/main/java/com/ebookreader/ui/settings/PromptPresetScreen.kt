@@ -1,6 +1,14 @@
 package com.ebookreader.ui.settings
 
 import android.widget.Toast
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -113,7 +121,6 @@ fun PromptPresetScreen(
         topBar = {
             EditorialTopBar(
                 title = "Prompt 编排栈与世界书",
-                archiveCode = "Harness",
                 showBottomRule = true,
                 navigationIcon = {
                     IconButton(onClick = onBack) {
@@ -162,7 +169,19 @@ fun PromptPresetScreen(
                 }
             }
 
-            when (selectedTab) {
+            AnimatedContent(
+                targetState = selectedTab,
+                transitionSpec = {
+                    val forward = targetState.ordinal >= initialState.ordinal
+                    (slideInHorizontally(tween(240, easing = FastOutSlowInEasing)) { if (forward) it / 10 else -it / 10 } +
+                        fadeIn(tween(200))) togetherWith
+                        (slideOutHorizontally(tween(180)) { if (forward) -it / 12 else it / 12 } +
+                            fadeOut(tween(150)))
+                },
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                label = "prompt_center_tab_switch",
+            ) { tab ->
+            when (tab) {
                 PromptCenterTab.STACK -> StackTabContent(
                     profiles = profiles,
                     activeProfile = activeProfile,
@@ -200,6 +219,7 @@ fun PromptPresetScreen(
                     onEditPreset = { editingPreset = it },
                     onToggleEnabled = { preset, enabled -> viewModel.toggleEnabled(preset, enabled) },
                 )
+            }
             }
         }
     }
@@ -321,7 +341,6 @@ fun PromptPresetScreen(
         }
         AppBottomSheet(
             title = "从拆书结果导入世界书",
-            archiveCode = "IMPORT",
             onDismissRequest = { showImportLoreSheet = false },
         ) {
             if (decomposedBooks.isEmpty()) {
@@ -388,7 +407,6 @@ fun PromptPresetScreen(
     if (showRestoreAllSheet) {
         AppBottomSheet(
             title = "恢复全部内置默认",
-            archiveCode = "RESET",
             onDismissRequest = { showRestoreAllSheet = false },
         ) {
             Text(
@@ -1132,7 +1150,6 @@ private fun LorebookEditorSheet(
 
     AppBottomSheet(
         title = if (isNew) "新建世界书词条" else "编辑世界书词条",
-        archiveCode = "LOREBOOK",
         onDismissRequest = onDismiss,
         lockGestures = true,
     ) {

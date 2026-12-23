@@ -22,6 +22,7 @@ import java.util.concurrent.TimeUnit
 class DeepSeekClient(
     private val apiKeyManager: ApiKeyManager,
     private val promptPresetRepository: PromptPresetRepository? = null,
+    baseClient: OkHttpClient = OkHttpClient(),
 ) {
 
     companion object {
@@ -76,7 +77,7 @@ class DeepSeekClient(
         }
     }
 
-    private val client = OkHttpClient.Builder()
+    private val client = baseClient.newBuilder()
         .connectTimeout(30, TimeUnit.SECONDS)
         .readTimeout(120, TimeUnit.SECONDS)
         .writeTimeout(30, TimeUnit.SECONDS)

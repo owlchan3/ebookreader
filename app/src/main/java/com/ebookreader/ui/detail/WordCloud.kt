@@ -51,7 +51,7 @@ fun WordCloud(
     modifier: Modifier = Modifier,
     cloudHeight: Dp = 340.dp,
 ) {
-    val sorted = keywords.sortedByDescending { it.weight }
+    val sorted = remember(keywords) { keywords.sortedByDescending { it.weight } }
     if (sorted.isEmpty()) return
 
     val textMeasurer = rememberTextMeasurer()
@@ -67,23 +67,27 @@ fun WordCloud(
         val gap = with(density) { 6.dp.toPx() }.toInt()
         val wordGap = with(density) { 5.dp.toPx() }.toInt()
 
-        val measured = sorted.map { kw ->
-            val fs = fontSizeFor(kw.weight)
-            val size = textMeasurer.measure(
-                AnnotatedString(kw.keyword),
-                style = TextStyle(fontSize = fs.sp, fontWeight = fontWeightFor(kw.weight)),
-            ).size
-            MeasuredWord(kw, size.width, size.height, fs)
+        val placements = remember(sorted, widthPx, heightPx, wordGap, density) {
+            val measured = sorted.map { kw ->
+                val fs = fontSizeFor(kw.weight)
+                val size = textMeasurer.measure(
+                    AnnotatedString(kw.keyword),
+                    style = TextStyle(fontSize = fs.sp, fontWeight = fontWeightFor(kw.weight)),
+                ).size
+                MeasuredWord(kw, size.width, size.height, fs)
+            }
+            spiralPlacement(measured, widthPx, heightPx, wordGap)
         }
-        val placements = spiralPlacement(measured, widthPx, heightPx, wordGap)
 
-        var selected by remember { mutableStateOf<PlacedWord?>(null) }
+        var selected by remember(sorted) { mutableStateOf<PlacedWord?>(null) }
         val bubbleText = selected?.let { "${it.word.keyword} · 权重 ${"%.2f".format(it.word.weight)}" }
-        val bubbleSize = bubbleText?.let {
-            textMeasurer.measure(
-                AnnotatedString(it),
-                style = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.Medium),
-            ).size
+        val bubbleSize = remember(bubbleText, density) {
+            bubbleText?.let {
+                textMeasurer.measure(
+                    AnnotatedString(it),
+                    style = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.Medium),
+                ).size
+            }
         }
 
         Box(Modifier.fillMaxSize()) {

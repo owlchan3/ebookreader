@@ -1,6 +1,13 @@
 package com.ebookreader.ui.chat
 
 import android.content.Intent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -158,7 +165,6 @@ fun ChatScreen(
         topBar = {
             EditorialTopBar(
                 title = book?.title ?: "AI 对话",
-                archiveCode = "DIALOGUE",
                 showBottomRule = true,
                 navigationIcon = {
                     IconButton(onClick = onBack) {
@@ -205,7 +211,13 @@ fun ChatScreen(
         Box(Modifier.fillMaxSize().padding(padding).imePadding()) {
             Row(Modifier.fillMaxSize()) {
                 // Conversation drawer
-                if (showDrawer) {
+                AnimatedVisibility(
+                    visible = showDrawer,
+                    enter = expandHorizontally(tween(240, easing = FastOutSlowInEasing), expandFrom = Alignment.Start) +
+                        fadeIn(tween(180)),
+                    exit = shrinkHorizontally(tween(200, easing = FastOutSlowInEasing), shrinkTowards = Alignment.Start) +
+                        fadeOut(tween(150)),
+                ) {
                     Column(
                         Modifier
                             .width(280.dp)

@@ -81,7 +81,6 @@ fun SettingsStorageScreen(
         topBar = {
             EditorialTopBar(
                 title = "存储与检索索引",
-                archiveCode = "Storage",
                 showBottomRule = true,
                 navigationIcon = {
                     IconButton(onClick = onBack) {
@@ -213,7 +212,6 @@ fun SettingsStorageScreen(
     if (showBookIndexSheet) {
         AppBottomSheet(
             title = "管理单书检索索引",
-            archiveCode = "INDEX",
             onDismissRequest = { showBookIndexSheet = false },
         ) {
             if (bookIndexList.isEmpty()) {

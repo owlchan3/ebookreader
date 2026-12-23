@@ -227,7 +227,7 @@ fun SettingsRecommendScreen(
     editingGenre?.let { g ->
         var weightInput by remember(g.name) { mutableStateOf(g.weight.toString()) }
         var englishInput by remember(g.name) { mutableStateOf(g.englishTags) }
-        AppBottomSheet(title = "编辑题材：${g.name}", archiveCode = "WEIGHT", onDismissRequest = { editingGenre = null }) {
+        AppBottomSheet(title = "编辑题材：${g.name}", onDismissRequest = { editingGenre = null }) {
             Text(
                 "权重越高推荐越优先（默认 1，负数表示排除）。英文标签用 | 或逗号分隔，留空使用内置对照。",
                 style = EBookTheme.typography.bodySecondary,
@@ -305,7 +305,7 @@ fun SettingsRecommendScreen(
 
     if (showCustomUrlsSheet) {
         var newUrl by remember { mutableStateOf("") }
-        AppBottomSheet(title = "自定义补充搜索地址", archiveCode = "SOURCES", onDismissRequest = { showCustomUrlsSheet = false }) {
+        AppBottomSheet(title = "自定义补充搜索地址", onDismissRequest = { showCustomUrlsSheet = false }) {
             Text(
                 "可添加多个网文搜索地址，推荐搜索时逐个尝试。",
                 style = EBookTheme.typography.bodySecondary,

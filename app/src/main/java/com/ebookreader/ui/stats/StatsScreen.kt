@@ -205,18 +205,21 @@ private fun DailyReadingChart(
         Column(Modifier.padding(16.dp)) {
             val dateFormat = remember { SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()) }
             val labelFormat = remember { SimpleDateFormat("MM/dd", Locale.getDefault()) }
-            val today = dateFormat.format(Calendar.getInstance().time)
+            val today = remember(sessions) { dateFormat.format(Calendar.getInstance().time) }
 
-            val days = (6 downTo 0).map { offset ->
-                val c = Calendar.getInstance()
-                c.add(Calendar.DAY_OF_YEAR, -offset)
-                val dateStr = dateFormat.format(c.time)
-                val seconds = sessions.find { it.date == dateStr }?.seconds ?: 0L
-                val label = labelFormat.format(c.time)
-                Triple(dateStr, seconds, label)
+            val days = remember(sessions, today) {
+                val sessionByDate = sessions.associateBy { it.date }
+                (6 downTo 0).map { offset ->
+                    val c = Calendar.getInstance()
+                    c.add(Calendar.DAY_OF_YEAR, -offset)
+                    val dateStr = dateFormat.format(c.time)
+                    val seconds = sessionByDate[dateStr]?.seconds ?: 0L
+                    val label = labelFormat.format(c.time)
+                    Triple(dateStr, seconds, label)
+                }
             }
 
-            val maxSeconds = days.maxOf { it.second }.coerceAtLeast(1L)
+            val maxSeconds = remember(days) { days.maxOf { it.second }.coerceAtLeast(1L) }
             val primaryColor = EBookTheme.colors.accent
             val gridColor = EBookTheme.colors.divider
             val pointSurfaceColor = EBookTheme.colors.surfacePrimary
@@ -463,16 +466,19 @@ private fun formatDuration(seconds: Long): String {
 @Composable
 private fun StatsOverview(books: List<Book>, totalReadingSeconds: Long, readBookIds: Set<Long>) {
     val totalBooks = books.size
-    val totalChars = books.sumOf { it.totalCharacters }
-    val charsRead = books.sumOf { book ->
-        when {
-            book.id in readBookIds -> book.totalCharacters
-            book.totalCharacters <= 0L -> 0L
-            book.totalPages > 0 -> book.totalCharacters * book.currentPage / book.totalPages
-            else -> 0L
+    val (totalChars, charsRead, progressPercent) = remember(books, readBookIds) {
+        val total = books.sumOf { it.totalCharacters }
+        val read = books.sumOf { book ->
+            when {
+                book.id in readBookIds -> book.totalCharacters
+                book.totalCharacters <= 0L -> 0L
+                book.totalPages > 0 -> book.totalCharacters * book.currentPage / book.totalPages
+                else -> 0L
+            }
         }
+        val pct = if (total > 0) (read * 100 / total).toInt().coerceIn(0, 100) else 0
+        Triple(total, read, pct)
     }
-    val progressPercent = if (totalChars > 0) (charsRead * 100 / totalChars).toInt().coerceIn(0, 100) else 0
     val animatedProgress by animateFloatAsState(
         targetValue = progressPercent / 100f,
         animationSpec = tween(durationMillis = 520, easing = FastOutSlowInEasing),
@@ -540,9 +546,11 @@ private fun FormatDistribution(books: List<Book>) {
     StatsGroupHeader("格式分布", "03")
     StatsPaperCard {
         Column(Modifier.padding(16.dp)) {
-            val formatCounts = books.groupBy { it.format.uppercase() }
-                .mapValues { it.value.size }
-                .entries.sortedByDescending { it.value }
+            val formatCounts = remember(books) {
+                books.groupBy { it.format.uppercase() }
+                    .mapValues { it.value.size }
+                    .entries.sortedByDescending { it.value }
+            }
             if (formatCounts.isEmpty()) {
                 Text("暂无数据", fontSize = 14.sp, color = EBookTheme.colors.textTertiary)
             } else {
@@ -612,11 +620,13 @@ private fun TopAuthors(books: List<Book>) {
     StatsGroupHeader("热门作者 TOP 5", "04")
     StatsPaperCard {
         Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
-            val authorCounts = books
-                .filter { it.author.isNotBlank() && it.author != "未知作者" && it.author != "佚名" && it.author != "Unknown" }
-                .groupBy { it.author }
-                .mapValues { it.value.size }
-                .entries.sortedByDescending { it.value }.take(5)
+            val authorCounts = remember(books) {
+                books
+                    .filter { it.author.isNotBlank() && it.author != "未知作者" && it.author != "佚名" && it.author != "Unknown" }
+                    .groupBy { it.author }
+                    .mapValues { it.value.size }
+                    .entries.sortedByDescending { it.value }.take(5)
+            }
             if (authorCounts.isEmpty()) {
                 Text("暂无数据", fontSize = 14.sp, color = EBookTheme.colors.textTertiary, modifier = Modifier.padding(vertical = 6.dp))
             } else {
@@ -663,7 +673,7 @@ private fun RecentlyAdded(books: List<Book>) {
     StatsGroupHeader("最近添加", "05")
     StatsPaperCard {
         Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
-            val recent = books.sortedByDescending { it.addedTimestamp }.take(5)
+            val recent = remember(books) { books.sortedByDescending { it.addedTimestamp }.take(5) }
             if (recent.isEmpty()) {
                 Text("暂无数据", fontSize = 14.sp, color = EBookTheme.colors.textTertiary, modifier = Modifier.padding(vertical = 6.dp))
             } else {

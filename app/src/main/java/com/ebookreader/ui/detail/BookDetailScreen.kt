@@ -1,8 +1,22 @@
 package com.ebookreader.ui.detail
 
-import androidx.compose.animation.Crossfade
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.ScrollState
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -64,6 +78,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -191,7 +206,6 @@ fun BookDetailScreen(
         containerColor = Color.Transparent,
     ) { padding ->
         val currentBook = book ?: return@Scaffold
-        val showCollapsedTitle = scrollState.value > 150
         Box(
             Modifier
                 .fillMaxSize()
@@ -202,7 +216,7 @@ fun BookDetailScreen(
                     .fillMaxSize()
                     .verticalScroll(scrollState),
             ) {
-                // 1. 全宽沉浸氛围渐变头图（直抵顶部，消除顶栏上方大片空白）
+                // 1. 全宽沉浸氛围渐变头图（直抵顶部，消除顶栏上方大片空白；通过 lambda 延迟读滚动值，避免整页重组）
                 BookDetailHeaderSection(
                     book = currentBook,
                     aiEnabled = viewModel.isAiEnabled(),
@@ -218,7 +232,7 @@ fun BookDetailScreen(
                         }
                     },
                     topBarClearance = true,
-                    scrollOffsetPx = scrollState.value,
+                    scrollOffsetProvider = { scrollState.value },
                 )
 
                 // 2. 下方无套娃呼吸感分段区（采用 Art Deco 细丝菱形分割线）
@@ -242,11 +256,22 @@ fun BookDetailScreen(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(
-                            text = if (showKeywords) "关键词" else "标签",
-                            style = EBookTheme.typography.sectionTitle,
-                            color = EBookTheme.colors.textPrimary,
-                        )
+                        AnimatedContent(
+                            targetState = showKeywords,
+                            transitionSpec = {
+                                (slideInVertically(tween(220, easing = FastOutSlowInEasing)) { if (targetState) it / 3 else -it / 3 } +
+                                    fadeIn(tween(220))) togetherWith
+                                    (slideOutVertically(tween(150)) { if (targetState) -it / 3 else it / 3 } +
+                                        fadeOut(tween(140)))
+                            },
+                            label = "detail_tags_title",
+                        ) { showingKeywords ->
+                            Text(
+                                text = if (showingKeywords) "关键词" else "标签",
+                                style = EBookTheme.typography.sectionTitle,
+                                color = EBookTheme.colors.textPrimary,
+                            )
+                        }
                         Spacer(Modifier.weight(1f))
                         DetailSegmentedPill(
                             firstLabel = "标签",
@@ -254,18 +279,31 @@ fun BookDetailScreen(
                             isSecondSelected = showKeywords,
                             onSelectSecond = { showKeywords = it },
                         )
-                        if (!showKeywords) {
-                            Spacer(Modifier.width(EBookTheme.spacing.xs))
-                            IconButton(onClick = { showNewTagDialog = true }, modifier = Modifier.size(32.dp)) {
-                                Icon(ArcaneIcons.CrossPlus, "新建标签", Modifier.size(19.dp), tint = EBookTheme.colors.accent)
+                        AnimatedVisibility(
+                            visible = !showKeywords,
+                            enter = expandHorizontally(tween(220, easing = FastOutSlowInEasing), expandFrom = Alignment.End) +
+                                fadeIn(tween(200)),
+                            exit = shrinkHorizontally(tween(200, easing = FastOutSlowInEasing), shrinkTowards = Alignment.End) +
+                                fadeOut(tween(140)),
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Spacer(Modifier.width(EBookTheme.spacing.xs))
+                                IconButton(onClick = { showNewTagDialog = true }, modifier = Modifier.size(32.dp)) {
+                                    Icon(ArcaneIcons.CrossPlus, "新建标签", Modifier.size(19.dp), tint = EBookTheme.colors.accent)
+                                }
                             }
                         }
                     }
                 Spacer(Modifier.height(EBookTheme.spacing.md))
-                Crossfade(
+                AnimatedContent(
                     targetState = showKeywords,
-                    animationSpec = tween(320),
-                    label = "detail_tags_crossfade",
+                    transitionSpec = {
+                        (slideInHorizontally(tween(280, easing = FastOutSlowInEasing)) { if (targetState) it / 8 else -it / 8 } +
+                            fadeIn(tween(260))) togetherWith
+                            (slideOutHorizontally(tween(200, easing = FastOutSlowInEasing)) { if (targetState) -it / 10 else it / 10 } +
+                                fadeOut(tween(160))) using SizeTransform(clip = false)
+                    },
+                    label = "detail_tags_switch",
                 ) { showingKeywords ->
                 if (showingKeywords) {
                     when {
@@ -367,11 +405,22 @@ fun BookDetailScreen(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
-                        text = if (showRecommend) "推荐书籍" else "相关书籍",
-                        style = EBookTheme.typography.sectionTitle,
-                        color = EBookTheme.colors.textPrimary,
-                    )
+                    AnimatedContent(
+                        targetState = showRecommend,
+                        transitionSpec = {
+                            (slideInVertically(tween(220, easing = FastOutSlowInEasing)) { if (targetState) it / 3 else -it / 3 } +
+                                fadeIn(tween(220))) togetherWith
+                                (slideOutVertically(tween(150)) { if (targetState) -it / 3 else it / 3 } +
+                                    fadeOut(tween(140)))
+                        },
+                        label = "detail_related_title",
+                    ) { showingRec ->
+                        Text(
+                            text = if (showingRec) "推荐书籍" else "相关书籍",
+                            style = EBookTheme.typography.sectionTitle,
+                            color = EBookTheme.colors.textPrimary,
+                        )
+                    }
                     Spacer(Modifier.weight(1f))
                     if (recommendEnabled) {
                         DetailSegmentedPill(
@@ -384,18 +433,31 @@ fun BookDetailScreen(
                             },
                         )
                     }
-                    if (!showRecommend) {
-                        Spacer(Modifier.width(EBookTheme.spacing.xs))
-                        IconButton(onClick = { viewModel.showAddRelatedDialog() }, modifier = Modifier.size(32.dp)) {
-                            Icon(ArcaneIcons.CrossPlus, "添加相关书籍", Modifier.size(19.dp), tint = EBookTheme.colors.accent)
+                    AnimatedVisibility(
+                        visible = !showRecommend,
+                        enter = expandHorizontally(tween(220, easing = FastOutSlowInEasing), expandFrom = Alignment.End) +
+                            fadeIn(tween(200)),
+                        exit = shrinkHorizontally(tween(200, easing = FastOutSlowInEasing), shrinkTowards = Alignment.End) +
+                            fadeOut(tween(140)),
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Spacer(Modifier.width(EBookTheme.spacing.xs))
+                            IconButton(onClick = { viewModel.showAddRelatedDialog() }, modifier = Modifier.size(32.dp)) {
+                                Icon(ArcaneIcons.CrossPlus, "添加相关书籍", Modifier.size(19.dp), tint = EBookTheme.colors.accent)
+                            }
                         }
                     }
                 }
                 Spacer(Modifier.height(EBookTheme.spacing.md))
-                Crossfade(
+                AnimatedContent(
                     targetState = showRecommend,
-                    animationSpec = tween(320),
-                    label = "detail_related_crossfade",
+                    transitionSpec = {
+                        (slideInHorizontally(tween(280, easing = FastOutSlowInEasing)) { if (targetState) it / 8 else -it / 8 } +
+                            fadeIn(tween(260))) togetherWith
+                            (slideOutHorizontally(tween(200, easing = FastOutSlowInEasing)) { if (targetState) -it / 10 else it / 10 } +
+                                fadeOut(tween(160))) using SizeTransform(clip = false)
+                    },
+                    label = "detail_related_switch",
                 ) { showingRec ->
                 if (showingRec) {
                     when {
@@ -461,51 +523,17 @@ fun BookDetailScreen(
             }
             }
 
-            // 悬浮沉浸式顶栏：随滚动平滑过渡底色透明度与底部细线
-            val collapseFraction = (scrollState.value / 180f).coerceIn(0f, 1f)
-            val showTopTitle = collapseFraction > 0.55f
-            EditorialTopBar(
-                title = if (showTopTitle) currentBook.title else "",
-                containerColor = EBookTheme.colors.background.copy(alpha = 0.96f * collapseFraction),
-                showBottomRule = collapseFraction > 0.85f,
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(ArcaneIcons.ArrowBack, contentDescription = "返回", Modifier.size(21.dp))
-                    }
-                },
-                actions = {
-                    IconButton(onClick = { showEditDialog = true }) {
-                        Icon(ArcaneIcons.QuillNib, contentDescription = "编辑", Modifier.size(19.dp))
-                    }
-                    Box {
-                        IconButton(onClick = { showMenu = true }) {
-                            Icon(ArcaneIcons.DiamondMore, contentDescription = "更多", Modifier.size(19.dp))
-                        }
-                        AppDropdownMenu(
-                            expanded = showMenu,
-                            onDismissRequest = { showMenu = false },
-                            headerLabel = "ACTIONS",
-                        ) {
-                            AppDropdownMenuItem(
-                                text = "更新书籍文件",
-                                icon = ArcaneIcons.TimeRewind,
-                                enabled = !isUpdating,
-                                onClick = { showMenu = false; updateFilePicker.launch(arrayOf("*/*")) },
-                            )
-                            HorizontalDivider(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp),
-                                thickness = 0.5.dp,
-                                color = EBookTheme.colors.divider,
-                            )
-                            AppDropdownMenuItem(
-                                text = "删除书籍",
-                                icon = ArcaneIcons.TrashCanister,
-                                isDanger = true,
-                                onClick = { showMenu = false; showDeleteDialog = true },
-                            )
-                        }
-                    }
-                },
+            // 悬浮沉浸式顶栏：独立隔离滚动状态读取，避免滑动 1px 引发整个详情页重组
+            FloatingDetailTopBar(
+                title = currentBook.title,
+                scrollState = scrollState,
+                isUpdating = isUpdating,
+                showMenu = showMenu,
+                onShowMenuChange = { showMenu = it },
+                onBack = onBack,
+                onEditClick = { showEditDialog = true },
+                onUpdateFileClick = { updateFilePicker.launch(arrayOf("*/*")) },
+                onDeleteClick = { showDeleteDialog = true },
             )
         }
     }
@@ -684,6 +712,8 @@ fun BookDetailScreen(
                     format = b.format,
                     coverModel = b.coverPath,
                     elevation = 8.dp,
+                    decodeWidthPx = 1080,
+                    decodeHeightPx = 1520,
                     modifier = Modifier
                         .fillMaxWidth(0.82f)
                         .aspectRatio(0.71f),
@@ -722,4 +752,76 @@ fun BookDetailScreen(
             onDismiss = { showDecomposeDialog = false },
         )
     }
+}
+
+@Composable
+private fun FloatingDetailTopBar(
+    title: String,
+    scrollState: ScrollState,
+    isUpdating: Boolean,
+    showMenu: Boolean,
+    onShowMenuChange: (Boolean) -> Unit,
+    onBack: () -> Unit,
+    onEditClick: () -> Unit,
+    onUpdateFileClick: () -> Unit,
+    onDeleteClick: () -> Unit,
+) {
+    val collapseFraction by remember(scrollState) {
+        derivedStateOf { (scrollState.value / 180f).coerceIn(0f, 1f) }
+    }
+    val showTopTitle by remember(scrollState) {
+        derivedStateOf { scrollState.value > 100 }
+    }
+    val showBottomRule by remember(scrollState) {
+        derivedStateOf { scrollState.value > 153 }
+    }
+    val titleAlpha by animateFloatAsState(
+        targetValue = if (showTopTitle) 1f else 0f,
+        animationSpec = tween(200, easing = FastOutSlowInEasing),
+        label = "detail_top_title_alpha",
+    )
+    EditorialTopBar(
+        title = title,
+        titleAlpha = titleAlpha,
+        containerColor = EBookTheme.colors.background.copy(alpha = 0.96f * collapseFraction),
+        showBottomRule = showBottomRule,
+        navigationIcon = {
+            IconButton(onClick = onBack) {
+                Icon(ArcaneIcons.ArrowBack, contentDescription = "返回", Modifier.size(21.dp))
+            }
+        },
+        actions = {
+            IconButton(onClick = onEditClick) {
+                Icon(ArcaneIcons.QuillNib, contentDescription = "编辑", Modifier.size(19.dp))
+            }
+            Box {
+                IconButton(onClick = { onShowMenuChange(true) }) {
+                    Icon(ArcaneIcons.DiamondMore, contentDescription = "更多", Modifier.size(19.dp))
+                }
+                AppDropdownMenu(
+                    expanded = showMenu,
+                    onDismissRequest = { onShowMenuChange(false) },
+                    headerLabel = "ACTIONS",
+                ) {
+                    AppDropdownMenuItem(
+                        text = "更新书籍文件",
+                        icon = ArcaneIcons.TimeRewind,
+                        enabled = !isUpdating,
+                        onClick = { onShowMenuChange(false); onUpdateFileClick() },
+                    )
+                    HorizontalDivider(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp),
+                        thickness = 0.5.dp,
+                        color = EBookTheme.colors.divider,
+                    )
+                    AppDropdownMenuItem(
+                        text = "删除书籍",
+                        icon = ArcaneIcons.TrashCanister,
+                        isDanger = true,
+                        onClick = { onShowMenuChange(false); onDeleteClick() },
+                    )
+                }
+            }
+        },
+    )
 }

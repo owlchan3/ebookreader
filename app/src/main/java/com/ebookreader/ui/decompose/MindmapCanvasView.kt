@@ -2,6 +2,13 @@ package com.ebookreader.ui.decompose
 
 import android.graphics.Paint
 import android.graphics.Typeface
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -338,17 +345,26 @@ fun MindmapCanvasView(
             }
         }
 
-        // 选中节点底部详情浮卡
-        val active = selectedNode
-        if (active != null) {
+        // 选中节点底部详情浮卡（平滑滑入/淡出）
+        var lastSelectedNode by remember { mutableStateOf<MindmapLayoutEngine.PositionedNode?>(null) }
+        if (selectedNode != null) {
+            lastSelectedNode = selectedNode
+        }
+        AnimatedVisibility(
+            visible = selectedNode != null,
+            enter = slideInVertically(tween(220, easing = FastOutSlowInEasing)) { it / 2 } + fadeIn(tween(180)),
+            exit = slideOutVertically(tween(180, easing = FastOutSlowInEasing)) { it / 2 } + fadeOut(tween(140)),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(start = 14.dp, end = 14.dp, bottom = 64.dp)
+                .fillMaxWidth(),
+        ) {
+            val active = selectedNode ?: lastSelectedNode ?: return@AnimatedVisibility
             Surface(
                 shape = RoundedCornerShape(14.dp),
                 color = EBookTheme.colors.surfacePrimary.copy(alpha = 0.98f),
                 border = BorderStroke(1.dp, MindmapPalette.branchColor(active.branchIndex).copy(alpha = 0.65f)),
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(start = 14.dp, end = 14.dp, bottom = 64.dp)
-                    .fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(Modifier.padding(14.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {

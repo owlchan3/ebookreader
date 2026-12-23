@@ -617,19 +617,24 @@ fun ReaderScreen(
                 )
             }
 
-            // TTS 朗读悬浮胶囊 / 展开面板
+            // TTS 朗读悬浮胶囊 / 展开面板（保留最后非 Idle 状态以完整播放退场动画）
+            var lastActiveTtsState by remember { mutableStateOf<TtsPlaybackState?>(null) }
             if (ttsState !is TtsPlaybackState.Idle) {
-                AnimatedVisibility(
-                    visible = true,
-                    enter = fadeIn() + slideInVertically { it },
-                    exit = fadeOut() + slideOutVertically { it },
-                    modifier = Modifier
-                        .offset { IntOffset(ttsOffsetX.roundToInt(), ttsOffsetY.roundToInt()) }
-                        .align(Alignment.BottomCenter)
-                        .padding(bottom = 104.dp),
-                ) {
+                lastActiveTtsState = ttsState
+            }
+            AnimatedVisibility(
+                visible = ttsState !is TtsPlaybackState.Idle,
+                enter = fadeIn() + slideInVertically { it },
+                exit = fadeOut() + slideOutVertically { it },
+                modifier = Modifier
+                    .offset { IntOffset(ttsOffsetX.roundToInt(), ttsOffsetY.roundToInt()) }
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 104.dp),
+            ) {
+                val renderedTtsState = if (ttsState !is TtsPlaybackState.Idle) ttsState else lastActiveTtsState
+                if (renderedTtsState != null) {
                     ReaderTtsFloatingOverlay(
-                        state = ttsState,
+                        state = renderedTtsState,
                         minimized = ttsMinimized,
                         synthesisProgress = ttsSynthesisProgress,
                         onExpand = { ttsMinimized = false },
@@ -679,17 +684,27 @@ fun ReaderScreen(
             }
 
             // 引用跳转后的独立返回胶囊（悬浮窗收起/隐藏时显示）
-            val currentReturnAnchor = returnReadingAnchor
-            if (currentReturnAnchor != null && aiOverlayMode != ReaderAiOverlayMode.EXPANDED) {
-                ReaderReturnFromCitationPill(
-                    anchor = currentReturnAnchor,
-                    onReturn = { viewModel.returnFromCitation() },
-                    onDismiss = { viewModel.dismissReturnAnchor() },
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(top = 58.dp, end = 12.dp)
-                        .zIndex(3f),
-                )
+            var lastReturnAnchor by remember { mutableStateOf(returnReadingAnchor) }
+            if (returnReadingAnchor != null) {
+                lastReturnAnchor = returnReadingAnchor
+            }
+            AnimatedVisibility(
+                visible = returnReadingAnchor != null && aiOverlayMode != ReaderAiOverlayMode.EXPANDED,
+                enter = fadeIn() + slideInVertically { -it / 2 },
+                exit = fadeOut() + slideOutVertically { -it / 2 },
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = 58.dp, end = 12.dp)
+                    .zIndex(3f),
+            ) {
+                val anchor = returnReadingAnchor ?: lastReturnAnchor
+                if (anchor != null) {
+                    ReaderReturnFromCitationPill(
+                        anchor = anchor,
+                        onReturn = { viewModel.returnFromCitation() },
+                        onDismiss = { viewModel.dismissReturnAnchor() },
+                    )
+                }
             }
 
             // 阅读器内嵌可折叠 AI 陪读悬浮窗（零系统悬浮窗权限）

@@ -23,7 +23,10 @@ import kotlin.coroutines.resume
  * 并提供模型列表（`GET /models`）与音色列表（`GET /audio/voice/list`）获取。
  * 请求可被协程取消（停止朗读时立即中断网络）。
  */
-class CloudTtsClient(private val apiKeyManager: ApiKeyManager) {
+class CloudTtsClient(
+    private val apiKeyManager: ApiKeyManager,
+    baseClient: OkHttpClient = OkHttpClient(),
+) {
 
     companion object {
         private const val MAX_RETRIES = 3
@@ -33,7 +36,7 @@ class CloudTtsClient(private val apiKeyManager: ApiKeyManager) {
         )
     }
 
-    private val client = OkHttpClient.Builder()
+    private val client = baseClient.newBuilder()
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
         .writeTimeout(30, TimeUnit.SECONDS)

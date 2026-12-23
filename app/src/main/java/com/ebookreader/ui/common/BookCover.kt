@@ -25,6 +25,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -33,6 +34,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -40,6 +42,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.ebookreader.ui.theme.EBookTheme
 import com.ebookreader.ui.theme.PaperCoverSwatch
 
@@ -92,13 +95,17 @@ fun BookCover(
     coverModel: Any? = null,
     progressFraction: Float? = null,
     elevation: Dp = 3.dp,
+    decodeWidthPx: Int = 384,
+    decodeHeightPx: Int = 540,
     modifier: Modifier = Modifier,
 ) {
     val shape = RoundedCornerShape(EBookTheme.radius.bookCover)
+    var imageLoaded by remember(coverModel) { mutableStateOf(false) }
     var imageLoadFailed by remember(coverModel) { mutableStateOf(false) }
     val hasValidCover = coverModel != null && !imageLoadFailed
     val isDark = EBookTheme.colors.background.luminance() < 0.5f
     val edgeBorderColor = if (isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.07f)
+    val context = LocalContext.current
 
     Surface(
         modifier = modifier,
@@ -113,13 +120,32 @@ fun BookCover(
                 .border(0.5.dp, edgeBorderColor, shape),
         ) {
             if (hasValidCover) {
-                // 先铺一层纸感书封作加载底衬，避免大图解码瞬间闪白
-                PaperGeneratedCoverContent(title = title, author = author, format = format)
+                // 仅在封面图尚未解码完成时垫一层零子组合轻色底，避免闪白且彻底省去常驻的 BoxWithConstraints + 双 Canvas 过绘
+                if (!imageLoaded) {
+                    val placeholderSwatch = rememberPaperCoverSwatch(title)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(placeholderSwatch.paperTop),
+                    )
+                }
+                val imageRequest = remember(coverModel, decodeWidthPx, decodeHeightPx) {
+                    if (coverModel is ImageRequest) {
+                        coverModel
+                    } else {
+                        ImageRequest.Builder(context)
+                            .data(coverModel)
+                            .size(decodeWidthPx, decodeHeightPx)
+                            .crossfade(160)
+                            .build()
+                    }
+                }
                 AsyncImage(
-                    model = coverModel,
+                    model = imageRequest,
                     contentDescription = title,
                     modifier = Modifier.fillMaxSize(),
                     contentScale = ContentScale.Crop,
+                    onSuccess = { imageLoaded = true },
                     onError = { imageLoadFailed = true },
                 )
             } else {
@@ -321,49 +347,49 @@ private fun BookSpineHighlightOverlay(isDark: Boolean) {
     val grooveAlpha = if (isDark) 0.22f else 0.08f
     val edgeAlpha = if (isDark) 0.18f else 0.06f
 
-    Canvas(
+    Spacer(
         modifier = Modifier
             .fillMaxHeight()
-            .width(10.dp),
-    ) {
-        val w = size.width
-        val h = size.height
-        // 0..22%: 书脊外缘微暗收边
-        drawRect(
-            brush = Brush.horizontalGradient(
-                colors = listOf(Color.Black.copy(alpha = edgeAlpha), Color.Transparent),
-                startX = 0f,
-                endX = w * 0.25f,
-            ),
-            size = Size(w * 0.25f, h),
-        )
-        // 18%..52%: 书脊受光柔和微高光棱
-        drawRect(
-            brush = Brush.horizontalGradient(
-                colors = listOf(
-                    Color.Transparent,
-                    Color.White.copy(alpha = highlightAlpha),
-                    Color.Transparent,
-                ),
-                startX = w * 0.15f,
-                endX = w * 0.55f,
-            ),
-            topLeft = Offset(w * 0.15f, 0f),
-            size = Size(w * 0.40f, h),
-        )
-        // 50%..95%: 精装压痕书沟微暗带
-        drawRect(
-            brush = Brush.horizontalGradient(
-                colors = listOf(
-                    Color.Transparent,
-                    Color.Black.copy(alpha = grooveAlpha),
-                    Color.Transparent,
-                ),
-                startX = w * 0.50f,
-                endX = w,
-            ),
-            topLeft = Offset(w * 0.50f, 0f),
-            size = Size(w * 0.50f, h),
-        )
-    }
+            .width(10.dp)
+            .drawWithCache {
+                val w = size.width
+                val h = size.height
+                val edgeBrush = Brush.horizontalGradient(
+                    colors = listOf(Color.Black.copy(alpha = edgeAlpha), Color.Transparent),
+                    startX = 0f,
+                    endX = w * 0.25f,
+                )
+                val highlightBrush = Brush.horizontalGradient(
+                    colors = listOf(
+                        Color.Transparent,
+                        Color.White.copy(alpha = highlightAlpha),
+                        Color.Transparent,
+                    ),
+                    startX = w * 0.15f,
+                    endX = w * 0.55f,
+                )
+                val grooveBrush = Brush.horizontalGradient(
+                    colors = listOf(
+                        Color.Transparent,
+                        Color.Black.copy(alpha = grooveAlpha),
+                        Color.Transparent,
+                    ),
+                    startX = w * 0.50f,
+                    endX = w,
+                )
+                onDrawBehind {
+                    drawRect(brush = edgeBrush, size = Size(w * 0.25f, h))
+                    drawRect(
+                        brush = highlightBrush,
+                        topLeft = Offset(w * 0.15f, 0f),
+                        size = Size(w * 0.40f, h),
+                    )
+                    drawRect(
+                        brush = grooveBrush,
+                        topLeft = Offset(w * 0.50f, 0f),
+                        size = Size(w * 0.50f, h),
+                    )
+                }
+            },
+    )
 }

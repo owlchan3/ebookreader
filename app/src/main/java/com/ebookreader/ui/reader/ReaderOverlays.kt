@@ -493,25 +493,31 @@ internal fun ReaderTocDrawerContent(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Row(
+                com.ebookreader.ui.common.BilingualHeaderRow(
                     modifier = Modifier.weight(1f),
-                    verticalAlignment = Alignment.Bottom,
-                ) {
-                    Text(
-                        "目录",
-                        style = EBookTheme.typography.sectionTitle,
-                        color = EBookTheme.colors.textPrimary,
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        "CONTENTS",
-                        fontSize = 9.sp,
-                        fontWeight = FontWeight.Medium,
-                        letterSpacing = 1.6.sp,
-                        color = EBookTheme.colors.accent.copy(alpha = 0.75f),
-                        modifier = Modifier.padding(bottom = 2.dp),
-                    )
-                }
+                    title = { titleMod ->
+                        Text(
+                            "目录",
+                            modifier = titleMod,
+                            style = EBookTheme.typography.sectionTitle,
+                            color = EBookTheme.colors.textPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    },
+                    english = { engMod ->
+                        Text(
+                            "CONTENTS",
+                            modifier = engMod,
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Medium,
+                            letterSpacing = 1.6.sp,
+                            color = EBookTheme.colors.accent.copy(alpha = 0.75f),
+                            maxLines = 1,
+                        )
+                    },
+                    gapBeforeEnglish = 8.dp,
+                )
                 if (isRefreshingToc) {
                     CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
                 } else {

@@ -60,6 +60,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import androidx.compose.ui.platform.LocalContext
 import com.ebookreader.domain.model.Book
 import com.ebookreader.ui.common.ArcaneIcons
 import com.ebookreader.ui.common.BookCover
@@ -81,9 +83,10 @@ internal fun BookDetailHeaderSection(
     onReadClick: () -> Unit,
     onDecomposeAction: () -> Unit,
     topBarClearance: Boolean = false,
-    scrollOffsetPx: Int = 0,
+    scrollOffsetProvider: () -> Int = { 0 },
 ) {
     val bg = EBookTheme.colors.background
+    val context = LocalContext.current
     val swatch = rememberPaperCoverSwatch(book.title)
     val hasStarted = book.currentPage > 0 || book.lastReadTimestamp > 0L || !book.currentLocator.isNullOrEmpty()
     val displayPage = if (hasStarted && book.totalPages > 0) {
@@ -94,15 +97,22 @@ internal fun BookDetailHeaderSection(
     } else 0f
 
     Box(modifier = Modifier.fillMaxWidth().clipToBounds()) {
-        // 氛围渐变头图底衬（随页面上滑 0.4x 视差上移）
+        // 氛围渐变头图底衬（随页面上滑 0.4x 视差上移；在 graphicsLayer 绘制阶段读取偏移，零重组开销）
         Box(
             modifier = Modifier
                 .matchParentSize()
-                .graphicsLayer { translationY = scrollOffsetPx * 0.4f },
+                .graphicsLayer { translationY = scrollOffsetProvider() * 0.4f },
         ) {
             if (book.coverPath != null) {
+                val blurredCoverRequest = remember(book.coverPath) {
+                    ImageRequest.Builder(context)
+                        .data(book.coverPath)
+                        .size(160, 220)
+                        .crossfade(true)
+                        .build()
+                }
                 AsyncImage(
-                    model = book.coverPath,
+                    model = blurredCoverRequest,
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier

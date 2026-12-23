@@ -23,79 +23,88 @@ import com.ebookreader.domain.repository.KeywordRepository
 import com.ebookreader.domain.repository.LorebookRepository
 import com.ebookreader.domain.repository.PromptPresetRepository
 import com.ebookreader.domain.repository.TagRepository
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import okhttp3.OkHttpClient
 
+/**
+ * 全局手动单例依赖装配器：
+ * - `init(context)` 仅保存 ApplicationContext，所有重型组件（Room、AI/TTS 客户端、离线词典、关键词提取器）按需懒加载，
+ *   显著降低冷启动 `Application.onCreate` 耗时；
+ * - 统一提供进程级 `sharedOkHttpClient()`（连接池与线程池复用）与 `ioScope()`（阅读进度等非阻塞持久化）。
+ */
 object Injector {
-    private var database: AppDatabase? = null
-    private var bookRepository: BookRepository? = null
-    private var tagRepository: TagRepository? = null
-    private var bookmarkRepository: BookmarkRepository? = null
-    private var annotationRepository: AnnotationRepository? = null
-    private var chatRepository: ChatRepository? = null
-    private var keywordRepository: KeywordRepository? = null
-    private var keywordExtractor: KeywordExtractor? = null
-    private var promptPresetRepository: PromptPresetRepository? = null
-    private var lorebookRepository: LorebookRepository? = null
-    private var apiKeyManager: ApiKeyManager? = null
-    private var deepSeekClient: DeepSeekClient? = null
-    private var cloudTtsClient: CloudTtsClient? = null
-    private var dictionaryService: DictionaryService? = null
+    @Volatile
+    private var appContext: Context? = null
+
+    private fun requireContext(): Context = appContext
+        ?: throw IllegalStateException("Injector not initialized. Call Injector.init(context) first.")
+
+    private val database: AppDatabase by lazy { AppDatabase.getInstance(requireContext()) }
+    private val sharedOkHttp: OkHttpClient by lazy { OkHttpClient() }
+    private val processIoScope: CoroutineScope by lazy { CoroutineScope(SupervisorJob() + Dispatchers.IO) }
+
+    private val bookRepository: BookRepository by lazy { BookRepositoryImpl(database.bookDao()) }
+    private val tagRepository: TagRepository by lazy { TagRepositoryImpl(database.tagDao()) }
+    private val bookmarkRepository: BookmarkRepository by lazy { BookmarkRepositoryImpl(database.bookmarkDao()) }
+    private val annotationRepository: AnnotationRepository by lazy { AnnotationRepositoryImpl(database.annotationDao()) }
+    private val apiKeyManager: ApiKeyManager by lazy { ApiKeyManager(requireContext()) }
+    private val promptPresetRepository: PromptPresetRepository by lazy {
+        PromptPresetRepositoryImpl(database.promptPresetDao(), database.promptProfileDao())
+    }
+    private val lorebookRepository: LorebookRepository by lazy { LorebookRepositoryImpl(database.lorebookDao()) }
+    private val deepSeekClient: DeepSeekClient by lazy {
+        DeepSeekClient(apiKeyManager, promptPresetRepository, sharedOkHttp)
+    }
+    private val cloudTtsClient: CloudTtsClient by lazy { CloudTtsClient(apiKeyManager, sharedOkHttp) }
+    private val chatRepository: ChatRepository by lazy {
+        ChatRepositoryImpl(
+            database.chatDao(),
+            database.bookChunkDao(),
+            database.chunkEmbeddingDao(),
+            requireContext(),
+        )
+    }
+    private val keywordRepository: KeywordRepository by lazy { KeywordRepositoryImpl(database.bookKeywordDao()) }
+    private val keywordExtractor: KeywordExtractor by lazy {
+        KeywordExtractor(requireContext(), chatRepository, database.bookChunkDao())
+    }
+    private val dictionaryService: DictionaryService by lazy { DictionaryService(requireContext()) }
 
     fun init(context: Context) {
-        database = AppDatabase.getInstance(context)
-        bookRepository = BookRepositoryImpl(database!!.bookDao())
-        tagRepository = TagRepositoryImpl(database!!.tagDao())
-        bookmarkRepository = BookmarkRepositoryImpl(database!!.bookmarkDao())
-        annotationRepository = AnnotationRepositoryImpl(database!!.annotationDao())
-        apiKeyManager = ApiKeyManager(context)
-        promptPresetRepository = PromptPresetRepositoryImpl(database!!.promptPresetDao(), database!!.promptProfileDao())
-        lorebookRepository = LorebookRepositoryImpl(database!!.lorebookDao())
-        deepSeekClient = DeepSeekClient(apiKeyManager!!, promptPresetRepository!!)
-        cloudTtsClient = CloudTtsClient(apiKeyManager!!)
-        chatRepository = ChatRepositoryImpl(database!!.chatDao(), database!!.bookChunkDao(), database!!.chunkEmbeddingDao(), context)
-        keywordRepository = KeywordRepositoryImpl(database!!.bookKeywordDao())
-        keywordExtractor = KeywordExtractor(context, chatRepository!!, database!!.bookChunkDao())
-        dictionaryService = DictionaryService(context)
+        appContext = context.applicationContext
     }
 
+    fun sharedOkHttpClient(): OkHttpClient = sharedOkHttp
+
+    fun ioScope(): CoroutineScope = processIoScope
+
     fun bookRepository(): BookRepository = bookRepository
-        ?: throw IllegalStateException("Injector not initialized. Call Injector.init(context) first.")
 
     fun tagRepository(): TagRepository = tagRepository
-        ?: throw IllegalStateException("Injector not initialized. Call Injector.init(context) first.")
 
     fun bookmarkRepository(): BookmarkRepository = bookmarkRepository
-        ?: throw IllegalStateException("Injector not initialized. Call Injector.init(context) first.")
 
     fun annotationRepository(): AnnotationRepository = annotationRepository
-        ?: throw IllegalStateException("Injector not initialized. Call Injector.init(context) first.")
 
     fun chatRepository(): ChatRepository = chatRepository
-        ?: throw IllegalStateException("Injector not initialized. Call Injector.init(context) first.")
 
     fun keywordRepository(): KeywordRepository = keywordRepository
-        ?: throw IllegalStateException("Injector not initialized. Call Injector.init(context) first.")
 
     fun keywordExtractor(): KeywordExtractor = keywordExtractor
-        ?: throw IllegalStateException("Injector not initialized. Call Injector.init(context) first.")
 
     fun apiKeyManager(): ApiKeyManager = apiKeyManager
-        ?: throw IllegalStateException("Injector not initialized. Call Injector.init(context) first.")
 
     fun deepSeekClient(): DeepSeekClient = deepSeekClient
-        ?: throw IllegalStateException("Injector not initialized. Call Injector.init(context) first.")
 
     fun cloudTtsClient(): CloudTtsClient = cloudTtsClient
-        ?: throw IllegalStateException("Injector not initialized. Call Injector.init(context) first.")
 
     fun appDatabase(): AppDatabase = database
-        ?: throw IllegalStateException("Injector not initialized. Call Injector.init(context) first.")
 
     fun dictionaryService(): DictionaryService = dictionaryService
-        ?: throw IllegalStateException("Injector not initialized. Call Injector.init(context) first.")
 
     fun promptPresetRepository(): PromptPresetRepository = promptPresetRepository
-        ?: throw IllegalStateException("Injector not initialized. Call Injector.init(context) first.")
 
     fun lorebookRepository(): LorebookRepository = lorebookRepository
-        ?: throw IllegalStateException("Injector not initialized. Call Injector.init(context) first.")
 }

@@ -68,40 +68,48 @@ class RecommendViewModel(application: Application) : AndroidViewModel(applicatio
             val hadContent = _uiState.value is UiState.Loaded
             if (!hadContent) _uiState.value = UiState.Loading
             try {
-                val profile = buildProfile()
-                val dismissed = apiKeyManager.getDismissedRecommendations()
-                val recentlyShown = apiKeyManager.getRecentlyShownRecommendations()
+                val items = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                    // 单次拉取全库与关键词并构建一次共现索引，避免主线程卡顿与 4 遍重复读库
+                    val books = bookRepository.getAllBooks().first()
+                    val allKeywords = keywordRepository.getAllKeywordsByBook()
+                    val cooccurrenceIndex = RecommendationScorer.buildCooccurrenceIndex(allKeywords)
 
-                val bookClient = BookRecommendClient(apiKeyManager.getGoogleBooksApiKey())
-                val pixivClient = PixivClient(
-                    apiKeyManager.getPixivRefreshToken(),
-                    apiKeyManager.getPixivClientId(),
-                    apiKeyManager.getPixivClientSecret(),
-                )
-                val xiu2Client = Xiu2BookSourceClient(getApplication(), "official_sources.json")
+                    val profile = buildProfile(books, allKeywords, cooccurrenceIndex)
+                    val dismissed = apiKeyManager.getDismissedRecommendations()
+                    val recentlyShown = apiKeyManager.getRecentlyShownRecommendations()
 
-                val localCandidates = recommendLocal(profile)
-                val randomCandidates = recommendRandom()
-                val allLocal = localCandidates + randomCandidates
-                val onlineCandidates = recommendOnline(profile, allLocal, bookClient, pixivClient, xiu2Client)
+                    val bookClient = BookRecommendClient(apiKeyManager.getGoogleBooksApiKey())
+                    val pixivClient = PixivClient(
+                        apiKeyManager.getPixivRefreshToken(),
+                        apiKeyManager.getPixivClientId(),
+                        apiKeyManager.getPixivClientSecret(),
+                    )
+                    val xiu2Client = Xiu2BookSourceClient(getApplication(), "official_sources.json")
 
-                // 本地：4 本关键词推荐（含已读）+ 1 本随机（未读）；关键词不足 4 本时用随机补齐到 5（只排除「不感兴趣」）
-                val localScored = localCandidates.filter { it.dismissKey !in dismissed }.take(4)
-                val usedKeys = localScored.map { it.dismissKey }.toSet()
-                val localRandom = randomCandidates
-                    .filter { it.dismissKey !in dismissed && it.dismissKey !in usedKeys }
-                    .take(5 - localScored.size)
-                val local = localScored + localRandom
-                // 联网：按分数排序（recommendOnline 已排序），优先新鲜，不够用重复补齐到 8。
-                // 用「书名|作者」去重/去近期展示，避免同一本书换个来源又重复出现。
-                val onlinePool = onlineCandidates.filter { it.dismissKey !in dismissed }
-                val fresh = onlinePool.filter { "${it.title}|${it.author}" !in recentlyShown }
-                val repeated = onlinePool.filter { "${it.title}|${it.author}" in recentlyShown }
-                val online = (fresh + repeated).take(8)
-                val items = local + online
+                    val localCandidates = recommendLocal(profile, books, allKeywords, cooccurrenceIndex)
+                    val randomCandidates = recommendRandom(books)
+                    val allLocal = localCandidates + randomCandidates
+                    val onlineCandidates = recommendOnline(profile, books, allLocal, bookClient, pixivClient, xiu2Client)
 
-                if (online.isNotEmpty()) {
-                    apiKeyManager.addRecentlyShownRecommendations(online.map { "${it.title}|${it.author}" }.toSet())
+                    // 本地：4 本关键词推荐（含已读）+ 1 本随机（未读）；关键词不足 4 本时用随机补齐到 5（只排除「不感兴趣」）
+                    val localScored = localCandidates.filter { it.dismissKey !in dismissed }.take(4)
+                    val usedKeys = localScored.map { it.dismissKey }.toSet()
+                    val localRandom = randomCandidates
+                        .filter { it.dismissKey !in dismissed && it.dismissKey !in usedKeys }
+                        .take(5 - localScored.size)
+                    val local = localScored + localRandom
+                    // 联网：按分数排序（recommendOnline 已排序），优先新鲜，不够用重复补齐到 8。
+                    // 用「书名|作者」去重/去近期展示，避免同一本书换个来源又重复出现。
+                    val onlinePool = onlineCandidates.filter { it.dismissKey !in dismissed }
+                    val fresh = onlinePool.filter { "${it.title}|${it.author}" !in recentlyShown }
+                    val repeated = onlinePool.filter { "${it.title}|${it.author}" in recentlyShown }
+                    val online = (fresh + repeated).take(8)
+                    val result = local + online
+
+                    if (online.isNotEmpty()) {
+                        apiKeyManager.addRecentlyShownRecommendations(online.map { "${it.title}|${it.author}" }.toSet())
+                    }
+                    result
                 }
                 _uiState.value = UiState.Loaded(items)
             } catch (_: Exception) {
@@ -119,11 +127,13 @@ class RecommendViewModel(application: Application) : AndroidViewModel(applicatio
 
     // ── 偏好画像：自动题材（书名/简介关键词）+ 作者；偏好题材单独存，仅供联网 ──
 
-    private suspend fun buildProfile(): RecommendationScorer.Profile {
-        val books = bookRepository.getAllBooks().first()
+    private fun buildProfile(
+        books: List<Book>,
+        allKeywords: Map<Long, List<com.ebookreader.domain.model.Keyword>>,
+        cooccurrenceIndex: Map<String, Set<Long>>,
+    ): RecommendationScorer.Profile {
         val preferredGenres = apiKeyManager.getPreferredGenres()
         val preferredNames = preferredGenres.map { it.name }.toSet()
-        val allKeywords = keywordRepository.getAllKeywordsByBook()
         val keywordWeights = mutableMapOf<String, Double>()
         val authorWeights = mutableMapOf<String, Double>()
         for (book in books) {
@@ -141,7 +151,6 @@ class RecommendViewModel(application: Application) : AndroidViewModel(applicatio
             }
         }
         // 共现语义迁移：对高权重题材词，注入与其在同一批书中共现的近邻词，提升跨书关联。
-        val cooccurrenceIndex = RecommendationScorer.buildCooccurrenceIndex(allKeywords)
         val baseTop = keywordWeights.entries.sortedByDescending { it.value }.take(15).associate { it.key to it.value }
         val expandedTop = RecommendationScorer.expandByCooccurrence(baseTop, cooccurrenceIndex)
         return RecommendationScorer.Profile(
@@ -153,10 +162,13 @@ class RecommendViewModel(application: Application) : AndroidViewModel(applicatio
 
     // ── 本地推荐：只用正文关键词 + 作者（不用偏好题材）──────────
 
-    private suspend fun recommendLocal(profile: RecommendationScorer.Profile): List<RecommendationItem> {
-        val books = bookRepository.getAllBooks().first()
+    private fun recommendLocal(
+        profile: RecommendationScorer.Profile,
+        books: List<Book>,
+        allKeywords: Map<Long, List<com.ebookreader.domain.model.Keyword>>,
+        cooccurrenceIndex: Map<String, Set<Long>>,
+    ): List<RecommendationItem> {
         if (books.size <= 1) return emptyList()
-        val allKeywords = keywordRepository.getAllKeywordsByBook()
         // 跨书库文档频率：词 → 含该词的书数；对「只在一本书出现的专名」降权、通用主题词上浮
         val df = HashMap<String, Int>()
         for ((_, kws) in allKeywords) for (kw in kws) {
@@ -191,7 +203,6 @@ class RecommendViewModel(application: Application) : AndroidViewModel(applicatio
         }
         if (poolW.isEmpty()) return emptyList()
         // 共现语义迁移：种子关键词的近邻（同一批书中共现）也参与匹配，放大题材相近的信号
-        val cooccurrenceIndex = RecommendationScorer.buildCooccurrenceIndex(allKeywords)
         val expandedPoolW = RecommendationScorer.expandByCooccurrence(poolW, cooccurrenceIndex)
 
         // 3. 对每一本书打分：score = Σ(待匹配关键词权重 × 该书同关键词权重)
@@ -232,8 +243,7 @@ class RecommendViewModel(application: Application) : AndroidViewModel(applicatio
 
     // ── 本地随机推荐：从未读的书里随机挑 ──────────
 
-    private suspend fun recommendRandom(): List<RecommendationItem> {
-        val books = bookRepository.getAllBooks().first()
+    private suspend fun recommendRandom(books: List<Book>): List<RecommendationItem> {
         // 未读完 = 未标记「已阅」且进度未到 100%（当前页 < 总页）；读完的书不进随机推荐
         val readIds = runCatching {
             val readTagId = tagRepository.ensureReadTagExists()
@@ -260,13 +270,13 @@ class RecommendViewModel(application: Application) : AndroidViewModel(applicatio
 
     private suspend fun recommendOnline(
         profile: RecommendationScorer.Profile,
+        books: List<Book>,
         local: List<RecommendationItem>,
         bookClient: BookRecommendClient,
         pixivClient: PixivClient,
         xiu2Client: Xiu2BookSourceClient,
     ): List<RecommendationItem> {
         // 1. 随机抽取 ≤40 本书的标题，提取题材词；df = 该词出现在多少个标题里，作权重
-        val books = bookRepository.getAllBooks().first()
         val titleKeywordDf = mutableMapOf<String, Int>()
         val sample = if (books.size <= 40) books else books.shuffled().take(40)
         for (book in sample) {

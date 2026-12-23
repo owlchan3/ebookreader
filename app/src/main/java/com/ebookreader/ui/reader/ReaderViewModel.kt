@@ -1564,9 +1564,29 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
             is ReaderUiState.PdfReady -> _pdfPage.value
             else -> _currentPageIndex.value
         }
-        runBlocking(Dispatchers.IO) {
+        val totalPagesSnapshot = _totalPages.value
+        val fontSizeSnapshot = _fontSize.value.toFloat()
+        val themeSnapshot = _themeKey.value
+        val brightnessSnapshot = _brightness.value
+        val scrollSnapshot = _scrollMode.value
+        readingStartTime = now
+
+        // SharedPreferences.apply() 本身是内存更新 + 异步落盘，立即执行零阻塞
+        getApplication<Application>()
+            .getSharedPreferences("reader_prefs", Context.MODE_PRIVATE)
+            .edit()
+            .putFloat("reader_font_size", fontSizeSnapshot)
+            .putString("reader_theme", themeSnapshot)
+            .putFloat("reader_brightness", brightnessSnapshot)
+            .putBoolean("reader_scroll", scrollSnapshot)
+            .apply()
+
+        // 数据库 5 次读写改走进程级非阻塞 IO 协程，串行排队避免乱序覆盖，同时彻底消除返回主线程掉帧
+        val previousSave = pendingSaveJob
+        pendingSaveJob = Injector.ioScope().launch {
+            runCatching { previousSave?.join() }
             try {
-                bookRepository.updateReadingProgress(book.id, page, _totalPages.value, locatorJson, now)
+                bookRepository.updateReadingProgress(book.id, page, totalPagesSnapshot, locatorJson, now)
                 if (elapsed > 0) {
                     bookRepository.addReadingTime(book.id, elapsed)
                     // Record daily reading session
@@ -1591,15 +1611,6 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                 Timber.e(e, "Failed to save reading progress")
             }
         }
-        getApplication<Application>()
-            .getSharedPreferences("reader_prefs", Context.MODE_PRIVATE)
-            .edit()
-            .putFloat("reader_font_size", _fontSize.value.toFloat())
-            .putString("reader_theme", _themeKey.value)
-            .putFloat("reader_brightness", _brightness.value)
-            .putBoolean("reader_scroll", _scrollMode.value)
-            .apply()
-        readingStartTime = now
     }
 
     // ── Chapter refresh / delete ──────────────────────────────────────
@@ -3512,6 +3523,14 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     companion object {
+        @Volatile
+        private var pendingSaveJob: Job? = null
+
+        /** 等待正在进行的阅读进度异步落库完成（供详情页返回刷新时避免竞态读取旧页码）。 */
+        suspend fun awaitPendingSave() {
+            pendingSaveJob?.join()
+        }
+
         /** 云端/本地合成批句数。批越大请求越少、缓冲越厚（避免卡顿）；批内逐句时间由静音检测得到，不再受批大小影响。 */
         const val TTS_BATCH_SIZE = 6
         /** 云端 TTS 并发合成批次数（降低开始朗读前的等待）。 */
