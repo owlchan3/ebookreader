@@ -12,6 +12,7 @@ import com.ebookreader.domain.model.ChatMessage
 import com.ebookreader.domain.model.Conversation
 import com.ebookreader.domain.model.DecomposedChapter
 import com.ebookreader.domain.model.LorebookEntry
+import com.ebookreader.domain.model.PromptCategory
 import com.ebookreader.domain.model.PromptPreset
 import com.ebookreader.domain.model.PromptProfile
 import com.ebookreader.domain.prompt.AssembledPrompt
@@ -19,6 +20,8 @@ import com.ebookreader.domain.prompt.LorebookMatcher
 import com.ebookreader.domain.prompt.PromptKeys
 import com.ebookreader.domain.prompt.PromptStackAssembler
 import com.ebookreader.domain.rag.ChunkPosition
+import com.ebookreader.domain.rag.CitationParser
+import com.ebookreader.domain.rag.CitationRef
 import com.ebookreader.domain.rag.ClassicalQueryBridger
 import com.ebookreader.domain.rag.EntityArcTracker
 import com.ebookreader.domain.rag.LongArcResult
@@ -154,6 +157,20 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private val _spoilerCutoff = MutableStateFlow<SpoilerCutoff?>(null)
     val spoilerCutoff: StateFlow<SpoilerCutoff?> = _spoilerCutoff.asStateFlow()
 
+    /** P0 划词快捷动作预设（供阅读器选词浮层与悬浮窗一键触发）。 */
+    private val _selectionActionPresets = MutableStateFlow<List<PromptPreset>>(emptyList())
+    val selectionActionPresets: StateFlow<List<PromptPreset>> = _selectionActionPresets.asStateFlow()
+
+    /** 已落库 AI 消息对应的可跳转原文引用来源（messageId -> CitationRef list）。 */
+    private val _messageCitations = MutableStateFlow<Map<Long, List<CitationRef>>>(emptyMap())
+    val messageCitations: StateFlow<Map<Long, List<CitationRef>>> = _messageCitations.asStateFlow()
+
+    /** 当前流式生成轮次对应的引用来源（生成结束写入 messageCitations 后清空）。 */
+    private val _activeTurnCitations = MutableStateFlow<List<CitationRef>>(emptyList())
+    val activeTurnCitations: StateFlow<List<CitationRef>> = _activeTurnCitations.asStateFlow()
+
+    private var initializedBookId: Long? = null
+
     private data class LoadedPromptContext(
         val activeProfile: PromptProfile,
         val activeBlocks: List<PromptPreset>,
@@ -207,6 +224,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun init(bookId: Long) {
+        if (initializedBookId == bookId) return
+        initializedBookId = bookId
         this.bookId = bookId
         _isLoadingBook.value = true
         _loadError.value = null
@@ -308,6 +327,13 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             bookRepository.getAllBooks().collect { _allBooks.value = it }
         }
+        viewModelScope.launch {
+            promptPresetRepository.observeAll().collect { all ->
+                _selectionActionPresets.value = all
+                    .filter { it.category == PromptCategory.SELECTION_ACTION && it.isEnabled }
+                    .sortedBy { it.sortOrder }
+            }
+        }
     }
 
     /**
@@ -358,15 +384,33 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private suspend fun ensureActiveConversation(): Long {
+        _selectedConversationId.value?.let { return it }
+        if (_book.value == null && bookId > 0L) {
+            val loaded = bookRepository.getBookById(bookId)
+            _book.value = loaded
+            if (loaded != null) bookMetaCache[bookId] = loaded
+        }
+        val title = _book.value?.title?.let { "与《$it》的对话" } ?: "新对话"
+        val id = chatRepository.createConversation(bookId, title)
+        selectConversation(id)
+        return id
+    }
+
     // ── Multi-step retrieval pipeline ──────────────────────────────────────
 
     fun sendMessage(text: String) {
-        val convId = _selectedConversationId.value ?: return
         val trimmed = text.trim()
         if (trimmed.isEmpty()) return
-        _activeConversationId.value = convId
 
         viewModelScope.launch {
+            val convId = try {
+                ensureActiveConversation()
+            } catch (e: Exception) {
+                _diagnostic.value = "创建对话失败: ${e.message}"
+                return@launch
+            }
+            _activeConversationId.value = convId
             try {
                 // Save user message
                 chatRepository.addMessage(convId, "user", trimmed)
@@ -555,7 +599,12 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     _tokenEstimate.value = "约" + String.format("%,d", estTokens) + " tokens"
 
                     // Stream response
-                    startStreamingResponse(convId, messagesForApi, systemPrompt)
+                    startStreamingResponse(
+                        convId = convId,
+                        recentMessages = messagesForApi,
+                        systemPrompt = systemPrompt,
+                        turnCitations = CitationParser.fromChunks(chapterFilterChunks, bookId),
+                    )
                     return@launch
                 }
 
@@ -622,7 +671,12 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                         val estTokens = (systemPrompt.length + assembled.dynamicUserPrefix.length + recentMessages.sumOf { it.content.length }) / 2
                         _tokenEstimate.value = "约" + String.format("%,d", estTokens) + " tokens"
 
-                        startStreamingResponse(convId, messagesForApi, systemPrompt)
+                        startStreamingResponse(
+                            convId = convId,
+                            recentMessages = messagesForApi,
+                            systemPrompt = systemPrompt,
+                            turnCitations = CitationParser.fromChunks(arcResult.windows.map { it.chunk }, bookId),
+                        )
                         return@launch
                     } else {
                         diag.appendLine("长线追踪: ${arcMs}ms 未提取到书中命中实体，回退混合检索")
@@ -692,7 +746,12 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
                     _tokenEstimate.value = "约" + String.format("%,d", (systemPrompt.length + assembled.dynamicUserPrefix.length + recentMessages.sumOf { it.content.length }) / 2) + " tokens"
 
-                    startStreamingResponse(convId, messagesForApi, systemPrompt)
+                    startStreamingResponse(
+                        convId = convId,
+                        recentMessages = messagesForApi,
+                        systemPrompt = systemPrompt,
+                        turnCitations = CitationParser.fromChunks(selected, bookId),
+                    )
                     return@launch
                 }
 
@@ -835,7 +894,12 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 _tokenEstimate.value = "约" + String.format("%,d", estTokens) + " tokens"
 
                 // Step 6: Stream response
-                startStreamingResponse(convId, messagesForApi, systemPrompt)
+                startStreamingResponse(
+                    convId = convId,
+                    recentMessages = messagesForApi,
+                    systemPrompt = systemPrompt,
+                    turnCitations = CitationParser.fromChunks(selectedChunks, bookId),
+                )
             } catch (e: Exception) {
                 // Top-level catch: ensure user always sees an error
                 _isThinking.value = false
@@ -1094,6 +1158,145 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
+    fun sendMessageWithSelectionContext(
+        question: String,
+        selectedText: String,
+        chapterTitle: String,
+    ) {
+        val q = question.trim()
+        if (q.isEmpty()) return
+        val snippet = selectedText.trim().take(200).let { if (selectedText.trim().length > 200) "$it…" else it }
+        val chPart = if (chapterTitle.isNotBlank()) "（$chapterTitle）" else ""
+        val combined = if (snippet.isNotEmpty()) {
+            "针对选段$chPart：「$snippet」\n\n$q"
+        } else {
+            q
+        }
+        sendMessage(combined)
+    }
+
+    /**
+     * P1-b 划词快捷动作：单轮轻量检索（跳过 LLM 扩展/重排），渲染 P0 `SELECTION_ACTION` 预设并流式回答。
+     */
+    fun sendSelectionAction(
+        preset: PromptPreset,
+        selectedText: String,
+        chapterTitle: String,
+    ) {
+        val cleanText = selectedText.trim()
+        if (cleanText.isEmpty()) return
+
+        viewModelScope.launch {
+            val convId = try {
+                ensureActiveConversation()
+            } catch (e: Exception) {
+                _diagnostic.value = "创建对话失败: ${e.message}"
+                return@launch
+            }
+            _activeConversationId.value = convId
+            try {
+                val preview = cleanText.take(160).let { if (cleanText.length > 160) "$it…" else it }
+                val chLabel = if (chapterTitle.isNotBlank()) "（$chapterTitle）" else ""
+                chatRepository.addMessage(convId, "user", "【${preset.name}】$chLabel\n「$preview」")
+                _isThinking.value = true
+
+                if (_book.value == null && bookId > 0L) {
+                    val b = bookRepository.getBookById(bookId)
+                    _book.value = b
+                    if (b != null) bookMetaCache[bookId] = b
+                }
+                if (_importedBookIds.value.isEmpty() && bookId > 0L) {
+                    _importedBookIds.value = setOf(bookId)
+                }
+
+                try {
+                    chatRepository.ensureIndexed(bookId)
+                } catch (_: Exception) {}
+
+                val promptCtx = loadPromptContext()
+                val activeCutoff = if (_antiSpoilerEnabled.value) refreshSpoilerCutoff() else null
+                val antiSpoilerActive = _antiSpoilerEnabled.value && activeCutoff != null
+                val spoilerLimitMap = if (antiSpoilerActive && activeCutoff != null) {
+                    mapOf(bookId to activeCutoff.maxChunkIndex)
+                } else {
+                    emptyMap()
+                }
+
+                val lightTopK = if (preset.id == PromptKeys.SELECTION_CHARACTER_LOOKUP) 12 else 4
+                val retrieved = try {
+                    chatRepository.searchChunks(
+                        bookIds = setOf(bookId),
+                        queries = listOf(cleanText.take(120)),
+                        topK = lightTopK,
+                        preferEarlierChunks = false,
+                        maxChunkIndexByBook = spoilerLimitMap,
+                    )
+                } catch (_: Exception) {
+                    emptyList()
+                }
+
+                val variables = mapOf(
+                    "book_title" to (_book.value?.title.orEmpty()),
+                    "author" to (_book.value?.author.orEmpty()),
+                    "chapter_title" to chapterTitle.ifBlank { "未知章节" },
+                    "selected_text" to cleanText.take(2_000),
+                )
+                val rendered = promptPresetRepository.resolveTemplate(preset.id, variables)
+                val dynamicSb = StringBuilder()
+                if (rendered.systemPrompt.isNotBlank()) {
+                    dynamicSb.append("━━━ 快捷动作要求 ━━━\n").append(rendered.systemPrompt.trim()).append("\n\n")
+                }
+                if (rendered.userPrompt.isNotBlank()) {
+                    dynamicSb.append(rendered.userPrompt.trim()).append("\n\n")
+                }
+                if (retrieved.isNotEmpty()) {
+                    dynamicSb.append("━━━ 书中相关原文参考 ━━━\n")
+                    for (chunk in retrieved.take(lightTopK)) {
+                        val header = if (chunk.chapterTitle.isNotBlank()) "【${chunk.chapterTitle}】\n" else ""
+                        dynamicSb.append(header).append(chunk.content.take(900)).append("\n\n")
+                    }
+                }
+                if (antiSpoilerActive) {
+                    dynamicSb.append("防剧透约束：当前已截断至读者当前阅读进度，严禁推测或剧透未读章节的后续剧情、结局或身份反转。\n")
+                }
+
+                val allMessages = try {
+                    chatRepository.getMessagesOnce(convId)
+                } catch (_: Exception) {
+                    emptyList()
+                }
+                val recentMessages = allMessages.takeLast(12)
+                val assembled = assembleWithStack(
+                    query = cleanText.take(120),
+                    recentMessages = recentMessages,
+                    chunksForScan = retrieved,
+                    staticBookContext = "",
+                    dynamicRagContext = dynamicSb.toString(),
+                    promptCtx = promptCtx,
+                    diag = StringBuilder(),
+                )
+                val messagesForApi = attachDynamicPrefix(recentMessages, assembled.dynamicUserPrefix)
+                val estTokens = (assembled.staticSystemPrompt.length + assembled.dynamicUserPrefix.length + recentMessages.sumOf { it.content.length }) / 2
+                _tokenEstimate.value = "约" + String.format("%,d", estTokens) + " tokens"
+
+                startStreamingResponse(
+                    convId = convId,
+                    recentMessages = messagesForApi,
+                    systemPrompt = assembled.staticSystemPrompt,
+                    turnCitations = CitationParser.fromChunks(retrieved, bookId),
+                )
+            } catch (e: Exception) {
+                _isThinking.value = false
+                _isStreaming.value = false
+                _activeConversationId.value = null
+                _activeTurnCitations.value = emptyList()
+                try {
+                    chatRepository.addMessage(convId, "assistant", "[错误] ${e.message}")
+                } catch (_: Exception) {}
+            }
+        }
+    }
+
     /**
      * Shared streaming-launch block used by both the chapter-filter and BM25 pipelines.
      * Switches UI state from thinking → streaming, then invokes [DeepSeekClient.streamChat].
@@ -1102,7 +1305,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         convId: Long,
         recentMessages: List<ChatMessage>,
         systemPrompt: String,
+        turnCitations: List<CitationRef> = emptyList(),
     ) {
+        _activeTurnCitations.value = turnCitations
         _streamingContent.value = ""
         _reasoningContent.value = ""
         _thinkingTimeMs.value = 0L
@@ -1150,7 +1355,11 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     } else {
                         fullContent.toString()
                     }
-                    chatRepository.addMessage(convId, "assistant", finalContent)
+                    val savedMsgId = chatRepository.addMessage(convId, "assistant", finalContent)
+                    if (turnCitations.isNotEmpty()) {
+                        _messageCitations.value = _messageCitations.value + (savedMsgId to turnCitations)
+                    }
+                    _activeTurnCitations.value = emptyList()
                     _streamingContent.value = ""
                     _reasoningContent.value = ""
                     _isStreaming.value = false
@@ -1164,6 +1373,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 viewModelScope.launch {
                     val errMsg = "[错误] ${error.message}"
                     chatRepository.addMessage(convId, "assistant", errMsg)
+                    _activeTurnCitations.value = emptyList()
                     _streamingContent.value = ""
                     _reasoningContent.value = ""
                     _isStreaming.value = false

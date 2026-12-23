@@ -803,22 +803,6 @@ fun ChatScreen(
     }
 }
 
-/** Parses stored message content to separate reasoning from answer body. */
-private data class ParsedMessage(val reasoning: String, val answer: String)
-
-private fun parseStoredMessage(content: String): ParsedMessage {
-    val reasoningMarker = "[思考过程]"
-    val answerMarker = "[正文]"
-    val rStart = content.indexOf(reasoningMarker)
-    val aStart = content.indexOf(answerMarker)
-    if (rStart >= 0 && aStart > rStart) {
-        val reasoning = content.substring(rStart + reasoningMarker.length, aStart).trim()
-        val answer = content.substring(aStart + answerMarker.length).trim()
-        return ParsedMessage(reasoning, answer)
-    }
-    return ParsedMessage("", content)
-}
-
 @Composable
 internal fun MessageBubble(
     msg: com.ebookreader.domain.model.ChatMessage,
@@ -1008,63 +992,4 @@ private fun formatTimestamp(ts: Long): String {
         val sdf = SimpleDateFormat("MM-dd HH:mm", Locale.getDefault())
         sdf.format(Date(ts))
     } catch (_: Exception) { "" }
-}
-
-/**
- * 轻量 markdown 渲染：把 AI 答案里的 `**加粗**`、`*斜体*`、`` `代码` ``、
- * `# / ## / ### 标题`、`- 列表` 转成 AnnotatedString，其余按原样输出。
- * 刻意只做最常见标记，避免引入完整 markdown 库；未闭合的标记按普通文本处理（流式截断容错）。
- */
-private fun parseMarkdown(text: String): AnnotatedString = buildAnnotatedString {
-    val lines = text.split('\n')
-    for ((idx, rawLine) in lines.withIndex()) {
-        if (idx > 0) append('\n')
-        val t = rawLine.trim()
-        when {
-            t.startsWith("### ") -> withStyle(SpanStyle(fontWeight = FontWeight.Bold)) {
-                appendInlineMarkdown(t.removePrefix("### "))
-            }
-            t.startsWith("## ") -> withStyle(SpanStyle(fontWeight = FontWeight.Bold)) {
-                appendInlineMarkdown(t.removePrefix("## "))
-            }
-            t.startsWith("# ") -> withStyle(SpanStyle(fontWeight = FontWeight.Bold)) {
-                appendInlineMarkdown(t.removePrefix("# "))
-            }
-            t.startsWith("- ") -> {
-                append("• ")
-                appendInlineMarkdown(t.removePrefix("- "))
-            }
-            else -> appendInlineMarkdown(rawLine)
-        }
-    }
-}
-
-private fun AnnotatedString.Builder.appendInlineMarkdown(text: String) {
-    var i = 0
-    while (i < text.length) {
-        when {
-            text.startsWith("**", i) -> {
-                val end = text.indexOf("**", i + 2)
-                if (end > i + 2) {
-                    withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(text, i + 2, end) }
-                    i = end + 2
-                } else { append(text[i]); i++ }
-            }
-            text.startsWith("*", i) -> {
-                val end = text.indexOf("*", i + 1)
-                if (end > i + 1) {
-                    withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { append(text, i + 1, end) }
-                    i = end + 1
-                } else { append(text[i]); i++ }
-            }
-            text.startsWith("`", i) -> {
-                val end = text.indexOf("`", i + 1)
-                if (end > i + 1) {
-                    withStyle(SpanStyle(fontFamily = FontFamily.Monospace)) { append(text, i + 1, end) }
-                    i = end + 1
-                } else { append(text[i]); i++ }
-            }
-            else -> { append(text[i]); i++ }
-        }
-    }
 }

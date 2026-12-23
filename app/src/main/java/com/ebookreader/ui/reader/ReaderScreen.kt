@@ -54,6 +54,8 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.ebookreader.di.Injector
+import com.ebookreader.domain.model.PromptCategory
+import com.ebookreader.ui.chat.ChatViewModel
 import com.ebookreader.ui.common.AppConfirmDialog
 import com.ebookreader.ui.common.readerPaperTextureOverlay
 import com.ebookreader.ui.theme.EBookTheme
@@ -62,6 +64,8 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.consumeAsFlow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import org.readium.navigator.common.InputListener
 import org.readium.navigator.common.TapContext
@@ -134,8 +138,30 @@ fun ReaderScreen(
     val tocRefreshMessage by viewModel.tocRefreshMessage.collectAsState()
     val ttsState by viewModel.ttsState.collectAsState()
     val ttsSynthesisProgress by viewModel.ttsSynthesisProgress.collectAsState()
+    val returnReadingAnchor by viewModel.returnReadingAnchor.collectAsState()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+
+    val aiEnabled = remember { Injector.apiKeyManager().isEnabled() }
+    var aiOverlayMode by remember(bookId) { mutableStateOf(ReaderAiOverlayMode.HIDDEN) }
+    var aiSelectionAnchor by remember(bookId) { mutableStateOf<AiSelectionAnchor?>(null) }
+    var aiInitialized by remember(bookId) { mutableStateOf(false) }
+    val aiChatViewModel: ChatViewModel = viewModel(key = "reader_ai_chat_$bookId")
+    LaunchedEffect(aiInitialized, bookId, aiEnabled) {
+        if (aiEnabled && aiInitialized) {
+            aiChatViewModel.init(bookId)
+        }
+    }
+    val selectionActionPresets by remember(aiEnabled) {
+        if (aiEnabled) {
+            Injector.promptPresetRepository().observeAll().map { list ->
+                list.filter { it.category == PromptCategory.SELECTION_ACTION && it.isEnabled }
+                    .sortedBy { it.sortOrder }
+            }
+        } else {
+            flowOf(emptyList())
+        }
+    }.collectAsState(initial = emptyList())
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -191,8 +217,9 @@ fun ReaderScreen(
         }
     }
 
-    LaunchedEffect(isUiVisible, isDraggingProgress, drawerState.isOpen, showBookmarksSheet, showAnnotationsSheet, showSearchSheet, showSettingsSheet) {
-        val panelOpen = showBookmarksSheet || showAnnotationsSheet || showSearchSheet || showSettingsSheet
+    LaunchedEffect(isUiVisible, isDraggingProgress, drawerState.isOpen, showBookmarksSheet, showAnnotationsSheet, showSearchSheet, showSettingsSheet, aiOverlayMode) {
+        val panelOpen = showBookmarksSheet || showAnnotationsSheet || showSearchSheet || showSettingsSheet ||
+            aiOverlayMode == ReaderAiOverlayMode.EXPANDED
         if (isUiVisible && !isDraggingProgress && !drawerState.isOpen && !panelOpen) {
             delay(3000)
             isUiVisible = false
@@ -408,6 +435,49 @@ fun ReaderScreen(
                                 onExtendEnd = { offset ->
                                     dragChannel.trySend(SelectionDragOp.ExtendEnd(offset))
                                 },
+                                aiEnabled = aiEnabled,
+                                selectionActions = selectionActionPresets,
+                                onAskAiFreeform = {
+                                    scope.launch {
+                                        val sel = controller?.currentSelection()
+                                        val text = listOfNotNull(sel?.text, selectedText).firstOrNull { it.isNotBlank() }
+                                        val locator = sel?.location?.toLocator() ?: selectedLocator
+                                        controller?.clearSelection()
+                                        if (!text.isNullOrBlank() && locator != null) {
+                                            aiSelectionAnchor = AiSelectionAnchor(
+                                                text = text,
+                                                locator = locator,
+                                                pageIndex = currentPageIndex,
+                                                chapterTitle = currentChapterTitle,
+                                            )
+                                            aiInitialized = true
+                                            aiChatViewModel.init(bookId)
+                                            aiOverlayMode = ReaderAiOverlayMode.EXPANDED
+                                            isUiVisible = false
+                                        }
+                                    }
+                                },
+                                onSelectionAction = { preset ->
+                                    scope.launch {
+                                        val sel = controller?.currentSelection()
+                                        val text = listOfNotNull(sel?.text, selectedText).firstOrNull { it.isNotBlank() }
+                                        val locator = sel?.location?.toLocator() ?: selectedLocator
+                                        controller?.clearSelection()
+                                        if (!text.isNullOrBlank() && locator != null) {
+                                            aiSelectionAnchor = AiSelectionAnchor(
+                                                text = text,
+                                                locator = locator,
+                                                pageIndex = currentPageIndex,
+                                                chapterTitle = currentChapterTitle,
+                                            )
+                                            aiInitialized = true
+                                            aiChatViewModel.init(bookId)
+                                            aiOverlayMode = ReaderAiOverlayMode.EXPANDED
+                                            isUiVisible = false
+                                            aiChatViewModel.sendSelectionAction(preset, text, currentChapterTitle)
+                                        }
+                                    }
+                                },
                             )
                         }
                     }
@@ -529,9 +599,19 @@ fun ReaderScreen(
                 ReaderTopOverlayBar(
                     bookTitle = book?.title ?: "阅读",
                     pageLabel = pageLabel,
-                    aiEnabled = Injector.apiKeyManager().isEnabled(),
+                    aiEnabled = aiEnabled,
                     onBack = { viewModel.saveProgress(); onBack() },
-                    onChatClick = { viewModel.saveProgress(); onChatClick() },
+                    onChatClick = {
+                        viewModel.saveProgress()
+                        aiInitialized = true
+                        aiChatViewModel.init(bookId)
+                        aiOverlayMode = if (aiOverlayMode == ReaderAiOverlayMode.EXPANDED) {
+                            ReaderAiOverlayMode.COLLAPSED
+                        } else {
+                            ReaderAiOverlayMode.EXPANDED
+                        }
+                        isUiVisible = false
+                    },
                     onOpenToc = { scope.launch { drawerState.open() } },
                 )
             }
@@ -595,6 +675,105 @@ fun ReaderScreen(
                     onShowSettings = { showSettingsSheet = true },
                     onToggleTts = { startTtsWithNotificationPermission() },
                 )
+            }
+
+            // 引用跳转后的独立返回胶囊（悬浮窗收起/隐藏时显示）
+            val currentReturnAnchor = returnReadingAnchor
+            if (currentReturnAnchor != null && aiOverlayMode != ReaderAiOverlayMode.EXPANDED) {
+                ReaderReturnFromCitationPill(
+                    anchor = currentReturnAnchor,
+                    onReturn = { viewModel.returnFromCitation() },
+                    onDismiss = { viewModel.dismissReturnAnchor() },
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 58.dp, end = 12.dp)
+                        .zIndex(3f),
+                )
+            }
+
+            // 阅读器内嵌可折叠 AI 陪读悬浮窗（零系统悬浮窗权限）
+            if (aiEnabled && aiOverlayMode != ReaderAiOverlayMode.HIDDEN) {
+                val aiMessages by aiChatViewModel.messages.collectAsState()
+                val aiStreamingContent by aiChatViewModel.streamingContent.collectAsState()
+                val aiReasoningContent by aiChatViewModel.reasoningContent.collectAsState()
+                val aiIsReasoning by aiChatViewModel.isReasoning.collectAsState()
+                val aiIsThinking by aiChatViewModel.isThinking.collectAsState()
+                val aiIsStreaming by aiChatViewModel.isStreaming.collectAsState()
+                val aiTokenEstimate by aiChatViewModel.tokenEstimate.collectAsState()
+                val aiAntiSpoilerEnabled by aiChatViewModel.antiSpoilerEnabled.collectAsState()
+                val aiSpoilerCutoff by aiChatViewModel.spoilerCutoff.collectAsState()
+                val aiInputText by aiChatViewModel.inputText.collectAsState()
+                val aiMessageCitations by aiChatViewModel.messageCitations.collectAsState()
+                val tocTitleList = remember(tocItems) { tocItems.map { it.title } }
+
+                Box(Modifier.fillMaxSize().zIndex(4f)) {
+                    ReaderAiFloatingOverlay(
+                        mode = aiOverlayMode,
+                        messages = aiMessages,
+                        streamingContent = aiStreamingContent,
+                        reasoningContent = aiReasoningContent,
+                        isReasoning = aiIsReasoning,
+                        isThinking = aiIsThinking,
+                        isStreaming = aiIsStreaming,
+                        tokenEstimate = aiTokenEstimate,
+                        antiSpoilerEnabled = aiAntiSpoilerEnabled,
+                        spoilerCutoff = aiSpoilerCutoff,
+                        selectionAnchor = aiSelectionAnchor,
+                        selectionActions = selectionActionPresets,
+                        returnReadingAnchor = returnReadingAnchor,
+                        tocTitles = tocTitleList,
+                        messageCitations = aiMessageCitations,
+                        inputText = aiInputText,
+                        onInputTextChange = { aiChatViewModel.setInputText(it) },
+                        onSend = { text ->
+                            aiInitialized = true
+                            aiChatViewModel.init(bookId)
+                            aiChatViewModel.sendMessage(text)
+                        },
+                        onSendWithSelection = { question, anchor ->
+                            aiInitialized = true
+                            aiChatViewModel.init(bookId)
+                            aiChatViewModel.sendMessageWithSelectionContext(
+                                question = question,
+                                selectedText = anchor.text,
+                                chapterTitle = anchor.chapterTitle,
+                            )
+                        },
+                        onRunSelectionAction = { preset, anchor ->
+                            aiInitialized = true
+                            aiChatViewModel.init(bookId)
+                            aiChatViewModel.sendSelectionAction(
+                                preset = preset,
+                                selectedText = anchor.text,
+                                chapterTitle = anchor.chapterTitle,
+                            )
+                        },
+                        onClearSelectionAnchor = { aiSelectionAnchor = null },
+                        onToggleAntiSpoiler = { aiChatViewModel.toggleAntiSpoiler() },
+                        onJumpToCitation = { target ->
+                            val totalChunks = aiSpoilerCutoff?.totalChunks ?: 0
+                            viewModel.jumpToCitation(target, totalChunks = totalChunks) { msg ->
+                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                        onReturnFromCitation = { viewModel.returnFromCitation() },
+                        onCopyText = { text ->
+                            copyToClipboard(context, text)
+                            Toast.makeText(context, "已复制", Toast.LENGTH_SHORT).show()
+                        },
+                        onSaveAsAnnotation = { answer, anchor, done ->
+                            viewModel.saveAiAnswerAsAnnotation(answer, anchor) { ok, msg ->
+                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                done(ok)
+                            }
+                        },
+                        onModeChange = { nextMode -> aiOverlayMode = nextMode },
+                        onOpenFullChat = {
+                            viewModel.saveProgress()
+                            onChatClick()
+                        },
+                    )
+                }
             }
         }
     }

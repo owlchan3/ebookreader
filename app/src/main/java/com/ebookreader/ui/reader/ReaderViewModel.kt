@@ -72,6 +72,8 @@ import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.persistentMapOf
 import kotlinx.collections.immutable.toPersistentList
 import kotlinx.collections.immutable.toPersistentMap
+import com.ebookreader.domain.rag.CitationParser
+import com.ebookreader.domain.rag.CitationTarget
 import org.readium.r2.shared.publication.Locator
 import org.readium.r2.shared.publication.Publication
 import org.readium.r2.shared.publication.services.search.SearchIterator
@@ -154,6 +156,9 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
 
     private val _pendingHighlight = MutableStateFlow<PendingSelection?>(null)
     val pendingHighlight: StateFlow<PendingSelection?> = _pendingHighlight.asStateFlow()
+
+    private val _returnReadingAnchor = MutableStateFlow<ReturnReadingAnchor?>(null)
+    val returnReadingAnchor: StateFlow<ReturnReadingAnchor?> = _returnReadingAnchor.asStateFlow()
 
     private val _pendingAnnotation = MutableStateFlow<PendingSelection?>(null)
     val pendingAnnotation: StateFlow<PendingSelection?> = _pendingAnnotation.asStateFlow()
@@ -312,6 +317,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
     fun loadBook(bookId: Long) {
         if (loadedBookId == bookId) return // Already loaded, skip re-initialization
         loadedBookId = bookId
+        _returnReadingAnchor.value = null
         stopTts() // Kill any TTS from a previous book to avoid stale-state interference
         viewModelScope.launch {
             val b = bookRepository.getBookById(bookId)
@@ -1246,6 +1252,154 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
 
     fun removeAnnotation(annotationId: Long) {
         viewModelScope.launch { annotationRepository.deleteAnnotation(annotationId) }
+    }
+
+    /**
+     * P1-b 引用跳转：首次点击时记录原阅读位置（连续点多个引用仍可返回最初阅读处），
+     * 优先用正文短句搜索精确定位，其次匹配目录 href 跳章。
+     */
+    fun jumpToCitation(
+        target: CitationTarget,
+        totalChunks: Int = 0,
+        onFeedback: (String) -> Unit = {},
+    ) {
+        if (_returnReadingAnchor.value == null) {
+            _returnReadingAnchor.value = ReturnReadingAnchor(
+                locatorJson = getCurrentLocatorJson(),
+                pageIndex = _currentPageIndex.value,
+                chapterTitle = _currentChapterTitle.value,
+                pageLabel = _currentPageLabel.value,
+            )
+        }
+        val matchedHref = CitationParser.matchTocHref(
+            targetChapterTitle = target.chapterTitle,
+            tocEntries = _tocItems.value.map { it.title to it.href },
+        )
+        when (val state = _uiState.value) {
+            is ReaderUiState.Ready -> {
+                val ctrl = state.controller ?: run {
+                    onFeedback("阅读器尚未就绪")
+                    return
+                }
+                viewModelScope.launch {
+                    val needle = target.excerpt.trim()
+                    if (needle.isNotBlank()) {
+                        var found: Locator? = null
+                        val pub = activePublication
+                        if (pub != null) {
+                            val iter = pub.search(needle)
+                            if (iter != null) {
+                                try {
+                                    var pagesChecked = 0
+                                    while (pagesChecked < 3) {
+                                        val page = iter.next().getOrElse { null } ?: break
+                                        pagesChecked++
+                                        val targetClean = matchedHref?.substringBefore('#')?.trimStart('/')
+                                        val exactHrefHit = if (targetClean != null) {
+                                            page.locators.firstOrNull { loc ->
+                                                loc.href.toString().substringBefore('#').trimStart('/') == targetClean
+                                            }
+                                        } else null
+                                        if (exactHrefHit != null) {
+                                            found = exactHrefHit
+                                            break
+                                        }
+                                        if (found == null) {
+                                            found = page.locators.firstOrNull()
+                                        }
+                                        if (found != null && targetClean == null) break
+                                    }
+                                } finally {
+                                    try { iter.close() } catch (_: Exception) {}
+                                }
+                            }
+                        }
+                        if (found != null) {
+                            ctrl.goTo(ReflowableWebGoLocation(locator = found))
+                            onFeedback("已定位至：${target.chapterTitle.ifBlank { target.label }}")
+                            return@launch
+                        }
+                    }
+                    if (matchedHref != null) {
+                        val url = Url.fromDecodedPath(matchedHref) ?: Url(matchedHref)
+                        if (url != null) {
+                            ctrl.goTo(url)
+                            onFeedback("已跳转至：${target.chapterTitle}")
+                            return@launch
+                        }
+                    }
+                    onFeedback("未在正文中找到该引用位置")
+                }
+            }
+            is ReaderUiState.PdfReady -> {
+                if (target.chunkIndex != null && totalChunks > 0 && pdfPageCount > 0) {
+                    val page = ((target.chunkIndex.toDouble() / totalChunks) * pdfPageCount)
+                        .toInt()
+                        .coerceIn(0, pdfPageCount - 1)
+                    goToPdfPage(page)
+                    onFeedback("已大致定位至第 ${page + 1} 页")
+                } else {
+                    onFeedback("PDF 暂不支持按章节名精确跳转")
+                }
+            }
+            else -> onFeedback("当前视图不支持引用跳转")
+        }
+    }
+
+    fun returnFromCitation() {
+        val anchor = _returnReadingAnchor.value ?: return
+        _returnReadingAnchor.value = null
+        if (_uiState.value is ReaderUiState.PdfReady) {
+            goToPdfPage(anchor.pageIndex)
+        } else if (anchor.locatorJson != "{}") {
+            goToLocator(anchor.locatorJson)
+        } else {
+            goToPage(anchor.pageIndex)
+        }
+    }
+
+    fun dismissReturnAnchor() {
+        _returnReadingAnchor.value = null
+    }
+
+    /**
+     * P1-b 一键将 AI 回答转存为批注（若有选区锚点则挂到选区上，否则挂到当前阅读位置）。
+     */
+    fun saveAiAnswerAsAnnotation(
+        answerText: String,
+        anchor: AiSelectionAnchor?,
+        onResult: (Boolean, String) -> Unit = { _, _ -> },
+    ) {
+        val note = CitationParser.formatAiAnnotationNote(answerText)
+        if (note.isBlank()) {
+            onResult(false, "回答内容为空")
+            return
+        }
+        val book = _book.value ?: run {
+            onResult(false, "书籍信息未就绪")
+            return
+        }
+        val locatorJson = if (anchor != null) locatorToJson(anchor.locator) else getCurrentLocatorJson()
+        val selectedText = if (anchor != null) anchor.text else _currentChapterTitle.value.ifBlank { "AI 陪读笔记" }
+        val pageIndex = anchor?.pageIndex ?: _currentPageIndex.value
+        viewModelScope.launch {
+            try {
+                annotationRepository.insertAnnotation(
+                    Annotation(
+                        bookId = book.id,
+                        locatorJson = locatorJson,
+                        selectedText = selectedText,
+                        pageIndex = pageIndex,
+                        style = AnnotationStyle.UNDERLINE,
+                        color = 0xFFFF9800.toInt(),
+                        note = note,
+                    )
+                )
+                onResult(true, if (anchor != null) "已转存为选区批注" else "已存为当前页 AI 批注")
+            } catch (e: Exception) {
+                onResult(false, "保存批注失败: ${e.message}")
+            }
+        }
     }
 
     /** 批注 / 划线所在位置的百分比标签（如 "45%"）。位置在创建时固化，跳转用 pageIndex 即可。 */
