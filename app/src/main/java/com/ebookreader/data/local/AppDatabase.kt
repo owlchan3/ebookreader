@@ -14,12 +14,17 @@ import com.ebookreader.data.local.dao.ChatDao
 import com.ebookreader.data.local.dao.TagDao
 import com.ebookreader.data.local.dao.BookChunkDao
 import com.ebookreader.data.local.dao.BookDecompositionDao
+import com.ebookreader.data.local.dao.ChapterEntityDao
 import com.ebookreader.data.local.dao.ChunkEmbeddingDao
 import com.ebookreader.data.local.dao.DailyBookReadingDao
 import com.ebookreader.data.local.dao.DailyReadingSessionDao
+import com.ebookreader.data.local.dao.LorebookDao
+import com.ebookreader.data.local.dao.PromptPresetDao
+import com.ebookreader.data.local.dao.PromptProfileDao
 import com.ebookreader.data.local.entity.AnnotationEntity
 import com.ebookreader.data.local.entity.BookChunkEntity
 import com.ebookreader.data.local.entity.BookDecompositionEntity
+import com.ebookreader.data.local.entity.ChapterEntityLedgerEntity
 import com.ebookreader.data.local.entity.ChunkEmbeddingEntity
 import com.ebookreader.data.local.entity.BookEntity
 import com.ebookreader.data.local.entity.BookKeywordEntity
@@ -31,6 +36,9 @@ import com.ebookreader.data.local.entity.ChatMessageEntity
 import com.ebookreader.data.local.entity.ConversationEntity
 import com.ebookreader.data.local.entity.DailyBookReadingEntity
 import com.ebookreader.data.local.entity.DailyReadingSessionEntity
+import com.ebookreader.data.local.entity.LorebookEntryEntity
+import com.ebookreader.data.local.entity.PromptPresetEntity
+import com.ebookreader.data.local.entity.PromptProfileEntity
 import com.ebookreader.data.local.entity.TagEntity
 import com.ebookreader.data.local.entity.TagGroupEntity
 
@@ -51,9 +59,13 @@ import com.ebookreader.data.local.entity.TagGroupEntity
         DailyReadingSessionEntity::class,
         DailyBookReadingEntity::class,
         BookDecompositionEntity::class,
+        ChapterEntityLedgerEntity::class,
         BookKeywordEntity::class,
+        PromptPresetEntity::class,
+        PromptProfileEntity::class,
+        LorebookEntryEntity::class,
     ],
-    version = 22,
+    version = 25,
     exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -66,8 +78,12 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun bookChunkDao(): BookChunkDao
     abstract fun chunkEmbeddingDao(): ChunkEmbeddingDao
     abstract fun bookDecompositionDao(): BookDecompositionDao
+    abstract fun chapterEntityDao(): ChapterEntityDao
     abstract fun dailyReadingSessionDao(): DailyReadingSessionDao
     abstract fun dailyBookReadingDao(): DailyBookReadingDao
+    abstract fun promptPresetDao(): PromptPresetDao
+    abstract fun promptProfileDao(): PromptProfileDao
+    abstract fun lorebookDao(): LorebookDao
 
     /** 压缩数据库文件，回收删除数据后未释放的空间。需在后台线程调用。 */
     fun vacuum() {
@@ -302,6 +318,175 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_22_23 = object : Migration(22, 23) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS prompt_presets (
+                        id TEXT NOT NULL,
+                        category TEXT NOT NULL,
+                        modality TEXT NOT NULL,
+                        name TEXT NOT NULL,
+                        description TEXT NOT NULL,
+                        systemPrompt TEXT NOT NULL,
+                        userPrompt TEXT NOT NULL,
+                        isBuiltIn INTEGER NOT NULL,
+                        isEnabled INTEGER NOT NULL,
+                        sortOrder INTEGER NOT NULL,
+                        updatedAt INTEGER NOT NULL,
+                        PRIMARY KEY (id)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_prompt_presets_category ON prompt_presets(category)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_prompt_presets_modality ON prompt_presets(modality)")
+            }
+        }
+
+        val MIGRATION_23_24 = object : Migration(23, 24) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS prompt_profiles (
+                        id TEXT NOT NULL,
+                        name TEXT NOT NULL,
+                        description TEXT NOT NULL,
+                        modality TEXT NOT NULL,
+                        enabledBlockIdsJson TEXT NOT NULL,
+                        isBuiltIn INTEGER NOT NULL,
+                        isActive INTEGER NOT NULL,
+                        sortOrder INTEGER NOT NULL,
+                        updatedAt INTEGER NOT NULL,
+                        PRIMARY KEY (id)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS lorebook_entries (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        scopeType TEXT NOT NULL,
+                        scopeId TEXT NOT NULL,
+                        title TEXT NOT NULL,
+                        keysText TEXT NOT NULL,
+                        content TEXT NOT NULL,
+                        triggerMode TEXT NOT NULL,
+                        priority INTEGER NOT NULL,
+                        isEnabled INTEGER NOT NULL,
+                        source TEXT NOT NULL,
+                        updatedAt INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_lorebook_entries_scopeType_scopeId ON lorebook_entries(scopeType, scopeId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_lorebook_entries_triggerMode ON lorebook_entries(triggerMode)")
+            }
+        }
+
+        val MIGRATION_24_25 = object : Migration(24, 25) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // 1. 无损重建 book_decomposition：从单书唯一主键演进为自增 id 多报告并存 + 5 模态/定向视角/原句池/校验报告字段
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS book_decomposition_new (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        bookId INTEGER NOT NULL,
+                        bookType TEXT NOT NULL,
+                        modality TEXT NOT NULL,
+                        tier TEXT NOT NULL,
+                        reportTitle TEXT NOT NULL,
+                        focusPrompt TEXT NOT NULL,
+                        focusPresetId TEXT NOT NULL,
+                        outlineJson TEXT NOT NULL,
+                        chapterSummariesJson TEXT NOT NULL,
+                        bookSummary TEXT NOT NULL,
+                        charactersJson TEXT NOT NULL,
+                        timelineJson TEXT NOT NULL,
+                        quotesJson TEXT NOT NULL,
+                        characterBiosJson TEXT NOT NULL,
+                        worldSettingJson TEXT NOT NULL,
+                        chapterOverviewJson TEXT NOT NULL,
+                        extendedReadingJson TEXT NOT NULL,
+                        quotePoolJson TEXT NOT NULL,
+                        verificationJson TEXT NOT NULL,
+                        status TEXT NOT NULL,
+                        updatedAt INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    INSERT INTO book_decomposition_new (
+                        bookId, bookType, modality, tier, reportTitle, focusPrompt, focusPresetId,
+                        outlineJson, chapterSummariesJson, bookSummary,
+                        charactersJson, timelineJson, quotesJson, characterBiosJson,
+                        worldSettingJson, chapterOverviewJson, extendedReadingJson,
+                        quotePoolJson, verificationJson, status, updatedAt
+                    )
+                    SELECT
+                        bookId,
+                        bookType,
+                        CASE
+                            WHEN bookType IN ('stem') THEN 'concept_stem'
+                            WHEN bookType IN ('history', 'history_academic') THEN 'classical_history'
+                            WHEN bookType IN ('humanities') THEN 'argument'
+                            WHEN bookType IN ('collection', 'collection_fanfic', 'poetry', 'dictionary', 'reference') THEN 'discrete_ref'
+                            ELSE 'narrative'
+                        END,
+                        tier,
+                        CASE tier
+                            WHEN 'compact' THEN '极速导读'
+                            WHEN 'standard' THEN '标准分析'
+                            ELSE '深度分析'
+                        END,
+                        '',
+                        '',
+                        outlineJson,
+                        chapterSummariesJson,
+                        bookSummary,
+                        charactersJson,
+                        timelineJson,
+                        quotesJson,
+                        characterBiosJson,
+                        worldSettingJson,
+                        chapterOverviewJson,
+                        extendedReadingJson,
+                        '[]',
+                        '',
+                        status,
+                        updatedAt
+                    FROM book_decomposition
+                    """.trimIndent()
+                )
+                db.execSQL("DROP TABLE book_decomposition")
+                db.execSQL("ALTER TABLE book_decomposition_new RENAME TO book_decomposition")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_book_decomposition_bookId ON book_decomposition(bookId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_book_decomposition_bookId_status_updatedAt ON book_decomposition(bookId, status, updatedAt)")
+
+                // 2. 新增 L2 结构化实体-章节倒排账本表 chapter_entities
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS chapter_entities (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        decompositionId INTEGER NOT NULL,
+                        bookId INTEGER NOT NULL,
+                        chapterIndex INTEGER NOT NULL,
+                        chapterTitle TEXT NOT NULL,
+                        entityName TEXT NOT NULL,
+                        entityType TEXT NOT NULL,
+                        roleOrAction TEXT NOT NULL,
+                        quoteSnippet TEXT NOT NULL,
+                        FOREIGN KEY (decompositionId) REFERENCES book_decomposition(id) ON DELETE CASCADE
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_chapter_entities_bookId ON chapter_entities(bookId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_chapter_entities_decompositionId ON chapter_entities(decompositionId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_chapter_entities_bookId_entityName ON chapter_entities(bookId, entityName)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_chapter_entities_decompositionId_chapterIndex ON chapter_entities(decompositionId, chapterIndex)")
+            }
+        }
+
         // 降级迁移：早期版本短暂引入过「术语库」表（v19），现已回退到 v18。
         // 已升级到 v19 的旧库在降级时删除该表，避免 Room 因缺少 19→18 迁移而崩溃。
         val MIGRATION_19_18 = object : Migration(19, 18) {
@@ -317,7 +502,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "ebook_reader.db",
                 )
-                    .addMigrations(MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18, MIGRATION_18_19, MIGRATION_19_20, MIGRATION_20_21, MIGRATION_21_22, MIGRATION_19_18)
+                    .addMigrations(MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18, MIGRATION_18_19, MIGRATION_19_20, MIGRATION_20_21, MIGRATION_21_22, MIGRATION_22_23, MIGRATION_23_24, MIGRATION_24_25, MIGRATION_19_18)
                     .fallbackToDestructiveMigrationFrom(1, 2, 3, 4)
                     .build().also { INSTANCE = it }
             }

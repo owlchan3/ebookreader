@@ -1,5 +1,6 @@
 package com.ebookreader.ui.tags
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -137,8 +138,10 @@ private fun ShelfCard(
 
     Card(
         modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        shape = RoundedCornerShape(EBookTheme.radius.card),
+        colors = CardDefaults.cardColors(containerColor = EBookTheme.colors.surfacePrimary),
+        border = BorderStroke(0.6.dp, EBookTheme.colors.divider),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Row(
@@ -150,7 +153,8 @@ private fun ShelfCard(
                 Spacer(Modifier.width(8.dp))
                 Text(
                     text = group.name,
-                    style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
+                    style = EBookTheme.typography.bodyPrimary.copy(fontWeight = FontWeight.SemiBold),
+                    color = EBookTheme.colors.textPrimary,
                     modifier = Modifier.weight(1f),
                 )
                 IconButton(onClick = onDelete) {

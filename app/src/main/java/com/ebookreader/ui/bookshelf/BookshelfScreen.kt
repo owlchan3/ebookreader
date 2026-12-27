@@ -3,6 +3,9 @@ package com.ebookreader.ui.bookshelf
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -10,6 +13,12 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -17,8 +26,10 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.runtime.mutableIntStateOf
 import kotlinx.coroutines.coroutineScope
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.verticalScroll
@@ -81,14 +92,14 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.InputChip
 import androidx.compose.material3.InputChipDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.SuggestionChip
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import com.ebookreader.ui.common.AppTextField
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -108,6 +119,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -129,8 +141,8 @@ import com.ebookreader.ui.common.LiquidFillChip
 import com.ebookreader.ui.common.VerticalScrollbar
 import com.ebookreader.ui.common.archivalPaperBackground
 import com.ebookreader.ui.common.computeCoverProgressFraction
-import com.ebookreader.ui.common.computeScrollFraction
-import com.ebookreader.ui.common.fractionToScrollPosition
+import com.ebookreader.ui.common.computeLazyGridScrollFraction
+import com.ebookreader.ui.common.scrollLazyGridToFraction
 import com.ebookreader.ui.theme.EBookTheme
 import com.ebookreader.ui.theme.readTagChipColors
 import kotlinx.coroutines.delay
@@ -264,11 +276,37 @@ fun BookshelfScreen(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         containerColor = Color.Transparent,
         topBar = {
-            when {
-                isSelectionMode -> {
+            val topBarMode = when {
+                isSelectionMode -> 2
+                showSearch -> 1
+                else -> 0
+            }
+            AnimatedContent(
+                targetState = topBarMode,
+                transitionSpec = {
+                    when {
+                        targetState == 1 -> {
+                            (expandVertically(tween(240, easing = FastOutSlowInEasing), expandFrom = Alignment.Top) +
+                                fadeIn(tween(200))) togetherWith
+                                (fadeOut(tween(130)) + shrinkVertically(tween(180), shrinkTowards = Alignment.Top))
+                        }
+                        initialState == 1 -> {
+                            (fadeIn(tween(220)) + slideInVertically(tween(220, easing = FastOutSlowInEasing)) { -it / 4 }) togetherWith
+                                (shrinkVertically(tween(220, easing = FastOutSlowInEasing), shrinkTowards = Alignment.Top) +
+                                    fadeOut(tween(150)))
+                        }
+                        else -> {
+                            (fadeIn(tween(200)) + slideInVertically(tween(220, easing = FastOutSlowInEasing)) { -it / 5 }) togetherWith
+                                fadeOut(tween(150))
+                        }
+                    }.using(SizeTransform(clip = false))
+                },
+                label = "bookshelf_top_bar_mode",
+            ) { mode ->
+                when (mode) {
+                2 -> {
                     EditorialTopBar(
                         title = "已选 ${selectedIds.size} 本",
-                        archiveCode = "SELECT",
                         containerColor = EBookTheme.colors.accentContainer,
                         showBottomRule = true,
                         navigationIcon = {
@@ -292,7 +330,7 @@ fun BookshelfScreen(
                         },
                     )
                 }
-                showSearch -> {
+                1 -> {
                     Column(
                         Modifier
                             .fillMaxWidth()
@@ -329,45 +367,50 @@ fun BookshelfScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
-                                SuggestionChip(
+                                OperatorTokenChip(
+                                    label = "AND",
+                                    bg = EBookTheme.colors.tokenAndBg,
+                                    fg = EBookTheme.colors.tokenAndText,
                                     onClick = {
                                         haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
                                         viewModel.insertAnd()
                                     },
-                                    label = { Text("AND", fontSize = 11.sp, fontWeight = FontWeight.Bold) },
-                                    modifier = Modifier.height(28.dp),
                                 )
-                                SuggestionChip(
+                                OperatorTokenChip(
+                                    label = "OR",
+                                    bg = EBookTheme.colors.tokenOrBg,
+                                    fg = EBookTheme.colors.tokenOrText,
                                     onClick = {
                                         haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
                                         viewModel.insertOr()
                                     },
-                                    label = { Text("OR", fontSize = 11.sp, fontWeight = FontWeight.Bold) },
-                                    modifier = Modifier.height(28.dp),
                                 )
-                                SuggestionChip(
+                                OperatorTokenChip(
+                                    label = "NO",
+                                    bg = EBookTheme.colors.tokenNoBg,
+                                    fg = EBookTheme.colors.tokenNoText,
                                     onClick = {
                                         haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
                                         viewModel.insertNo()
                                     },
-                                    label = { Text("NO", fontSize = 11.sp, fontWeight = FontWeight.Bold) },
-                                    modifier = Modifier.height(28.dp),
                                 )
-                                SuggestionChip(
+                                OperatorTokenChip(
+                                    label = "(",
+                                    bg = EBookTheme.colors.tokenParenBase.copy(alpha = 0.24f),
+                                    fg = EBookTheme.colors.tokenParenText,
                                     onClick = {
                                         haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
                                         viewModel.insertOpenParen()
                                     },
-                                    label = { Text("(", fontSize = 12.sp, fontWeight = FontWeight.Bold) },
-                                    modifier = Modifier.height(28.dp),
                                 )
-                                SuggestionChip(
+                                OperatorTokenChip(
+                                    label = ")",
+                                    bg = EBookTheme.colors.tokenParenBase.copy(alpha = 0.24f),
+                                    fg = EBookTheme.colors.tokenParenText,
                                     onClick = {
                                         haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
                                         viewModel.insertCloseParen()
                                     },
-                                    label = { Text(")", fontSize = 12.sp, fontWeight = FontWeight.Bold) },
-                                    modifier = Modifier.height(28.dp),
                                 )
                                 Box(
                                     Modifier
@@ -510,57 +553,68 @@ fun BookshelfScreen(
                         },
                     )
                 }
+                }
             }
         },
         snackbarHost = { SnackbarHost(snackbarHostState) },
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(top = padding.calculateTopPadding())) {
             // 命名书架快捷筛选栏：无边框温润胶囊，左右边距与下方书架网格严格对齐
-            if (tagGroups.isNotEmpty() && !isSelectionMode) {
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = EBookTheme.spacing.lg, vertical = EBookTheme.spacing.xs),
-                    horizontalArrangement = Arrangement.spacedBy(EBookTheme.spacing.sm),
-                ) {
-                    LiquidFillChip(
-                        label = "全部",
-                        selected = selectedTagGroupId == null,
-                        onClick = {
-                            haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
-                            viewModel.clearTagGroup()
-                        },
-                        unselectedContainerColor = EBookTheme.colors.surfaceElevated,
-                        selectedContainerColor = EBookTheme.colors.accentContainer,
-                        unselectedLabelColor = EBookTheme.colors.textSecondary,
-                        selectedLabelColor = EBookTheme.colors.onAccentContainer,
-                    )
-                    tagGroups.forEach { group ->
-                        key(group.id) {
-                            val isActive = selectedTagGroupId == group.id
-                            LiquidFillChip(
-                                label = group.name,
-                                selected = isActive,
-                                onClick = {
-                                    haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
-                                    if (isActive) viewModel.clearTagGroup()
-                                    else viewModel.selectTagGroup(group)
-                                },
-                                unselectedContainerColor = EBookTheme.colors.surfaceElevated,
-                                selectedContainerColor = EBookTheme.colors.accentContainer,
-                                unselectedLabelColor = EBookTheme.colors.textSecondary,
-                                selectedLabelColor = EBookTheme.colors.onAccentContainer,
-                            )
+            AnimatedVisibility(
+                visible = tagGroups.isNotEmpty() && !isSelectionMode,
+                enter = expandVertically(tween(220, easing = FastOutSlowInEasing)) + fadeIn(tween(180)),
+                exit = shrinkVertically(tween(180, easing = FastOutSlowInEasing)) + fadeOut(tween(140)),
+            ) {
+                Column {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = EBookTheme.spacing.lg, vertical = EBookTheme.spacing.xs),
+                        horizontalArrangement = Arrangement.spacedBy(EBookTheme.spacing.sm),
+                    ) {
+                        LiquidFillChip(
+                            label = "全部",
+                            selected = selectedTagGroupId == null,
+                            onClick = {
+                                haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                                viewModel.clearTagGroup()
+                            },
+                            unselectedContainerColor = EBookTheme.colors.surfaceElevated,
+                            selectedContainerColor = EBookTheme.colors.accentContainer,
+                            unselectedLabelColor = EBookTheme.colors.textSecondary,
+                            selectedLabelColor = EBookTheme.colors.onAccentContainer,
+                        )
+                        tagGroups.forEach { group ->
+                            key(group.id) {
+                                val isActive = selectedTagGroupId == group.id
+                                LiquidFillChip(
+                                    label = group.name,
+                                    selected = isActive,
+                                    onClick = {
+                                        haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                                        if (isActive) viewModel.clearTagGroup()
+                                        else viewModel.selectTagGroup(group)
+                                    },
+                                    unselectedContainerColor = EBookTheme.colors.surfaceElevated,
+                                    selectedContainerColor = EBookTheme.colors.accentContainer,
+                                    unselectedLabelColor = EBookTheme.colors.textSecondary,
+                                    selectedLabelColor = EBookTheme.colors.onAccentContainer,
+                                )
+                            }
                         }
                     }
+                    Spacer(Modifier.height(EBookTheme.spacing.xs))
                 }
-                Spacer(Modifier.height(EBookTheme.spacing.xs))
             }
 
 
             // 轻量化馆藏计数细栏（衔接顶栏与书封网格）
-            if (books.isNotEmpty() && !isSelectionMode && !showSearch) {
+            AnimatedVisibility(
+                visible = books.isNotEmpty() && !isSelectionMode && !showSearch,
+                enter = expandVertically(tween(200, easing = FastOutSlowInEasing)) + fadeIn(tween(180)),
+                exit = shrinkVertically(tween(160, easing = FastOutSlowInEasing)) + fadeOut(tween(130)),
+            ) {
                 val sortLabel = when (sortMode) {
                     SortMode.RECENT -> "最近阅读"
                     SortMode.TITLE -> "按书名"
@@ -595,20 +649,48 @@ fun BookshelfScreen(
             }
 
             // Book grid
-            if (books.isEmpty() && !isImporting) {
-                Box(Modifier.fillMaxSize().weight(1f), contentAlignment = Alignment.Center) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Icon(ArcaneIcons.LibraryArchive, null, Modifier.size(56.dp),
-                            tint = EBookTheme.colors.accent.copy(alpha = 0.5f))
+            AnimatedContent(
+                targetState = books.isEmpty() && !isImporting,
+                transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(160)) },
+                modifier = Modifier.weight(1f),
+                label = "bookshelf_content_empty_or_grid",
+            ) { isEmptyState ->
+            if (isEmptyState) {
+                val isSearchFiltered = showSearch && (searchQuery.isNotBlank() || tokens.isNotEmpty())
+                val isShelfEmpty = selectedTagGroupId != null
+                val (emptyTitle, emptyHint) = when {
+                    isSearchFiltered -> "未找到匹配书籍" to "试试清空关键词，或切换书名 / 标签检索模式"
+                    isShelfEmpty -> "当前书架暂无藏书" to "可为书籍添加对应标签，或在标签管理中调整书架规则"
+                    else -> "书架空空如也" to "点击右上角 + 导入你的第一本书"
+                }
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.padding(horizontal = EBookTheme.spacing.xl),
+                    ) {
+                        Icon(
+                            if (isSearchFiltered) ArcaneIcons.SearchLens else ArcaneIcons.LibraryArchive,
+                            null,
+                            Modifier.size(56.dp),
+                            tint = EBookTheme.colors.accent.copy(alpha = 0.5f),
+                        )
                         Spacer(Modifier.height(EBookTheme.spacing.lg))
-                        Text("书架空空如也", style = EBookTheme.typography.sectionTitle, color = EBookTheme.colors.textSecondary)
+                        Text(
+                            emptyTitle,
+                            style = EBookTheme.typography.sectionTitle,
+                            color = EBookTheme.colors.textSecondary,
+                        )
                         Spacer(Modifier.height(EBookTheme.spacing.xs))
-                        Text("点击右上角 + 导入你的第一本书",
-                            color = EBookTheme.colors.textTertiary, fontSize = 14.sp)
+                        Text(
+                            emptyHint,
+                            color = EBookTheme.colors.textTertiary,
+                            fontSize = 14.sp,
+                            textAlign = TextAlign.Center,
+                        )
                     }
                 }
             } else {
-                Box(Modifier.weight(1f)) {
+                Box(Modifier.fillMaxSize()) {
                     LazyVerticalGrid(
                         columns = GridCells.Fixed(3),
                         contentPadding = PaddingValues(
@@ -622,8 +704,12 @@ fun BookshelfScreen(
                         modifier = Modifier.fillMaxSize(),
                         state = gridState,
                     ) {
-                        if (isImporting) item { ImportingCard(importProgress) }
-                        items(books.size, key = { idx -> books[idx].id }) { idx ->
+                        if (isImporting) item(contentType = "importing") { ImportingCard(importProgress) }
+                        items(
+                            count = books.size,
+                            key = { idx -> books[idx].id },
+                            contentType = { "book" },
+                        ) { idx ->
                             val book = books[idx]
                             val isEntering = transitionNonce > 0 && book.id !in previousBookIds
                             BookCard(
@@ -654,28 +740,16 @@ fun BookshelfScreen(
                             )
                         }
                     }
-                    val gridInfo = gridState.layoutInfo
-                    val firstVisible = gridInfo.visibleItemsInfo.firstOrNull()
-                    val itemExtent = firstVisible?.size?.height?.toFloat() ?: 0f
-                    val viewportExtent = (gridInfo.viewportEndOffset - gridInfo.viewportStartOffset).toFloat()
-                    val scrollFraction = computeScrollFraction(
-                        firstVisibleIndex = gridState.firstVisibleItemIndex,
-                        firstVisibleScrollOffset = gridState.firstVisibleItemScrollOffset,
-                        itemExtent = itemExtent,
-                        totalItems = gridInfo.totalItemsCount,
-                        columns = 3,
-                        viewportExtent = viewportExtent,
-                    )
                     VerticalScrollbar(
-                        fraction = scrollFraction,
+                        fraction = computeLazyGridScrollFraction(gridState, columns = 3),
                         onScrollFraction = { frac ->
-                            val (index, offset) = fractionToScrollPosition(frac, itemExtent, gridInfo.totalItemsCount, 3, viewportExtent)
-                            scope.launch { gridState.scrollToItem(index, offset) }
+                            scope.launch { scrollLazyGridToFraction(gridState, columns = 3, fraction = frac) }
                         },
                         modifier = Modifier.align(Alignment.CenterEnd),
-                        canScroll = gridInfo.totalItemsCount > gridInfo.visibleItemsInfo.size,
+                        canScroll = gridState.canScrollForward || gridState.canScrollBackward,
                     )
                 }
+            }
             }
         }
     }
@@ -763,15 +837,21 @@ fun BookshelfScreen(
                 }
             }
             Spacer(Modifier.height(EBookTheme.spacing.md))
-            if (showNewTagInput) {
-                OutlinedTextField(
-                    value = newTagName,
-                    onValueChange = { newTagName = it },
-                    label = { Text("新标签名") },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                )
-                Spacer(Modifier.height(EBookTheme.spacing.sm))
+            AnimatedVisibility(
+                visible = showNewTagInput,
+                enter = expandVertically(tween(200, easing = FastOutSlowInEasing)) + fadeIn(tween(180)),
+                exit = shrinkVertically(tween(160, easing = FastOutSlowInEasing)) + fadeOut(tween(130)),
+            ) {
+                Column {
+                    AppTextField(
+                        value = newTagName,
+                        onValueChange = { newTagName = it },
+                        label = { Text("新标签名") },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                    )
+                    Spacer(Modifier.height(EBookTheme.spacing.sm))
+                }
             }
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -815,7 +895,7 @@ fun BookshelfScreen(
                 color = EBookTheme.colors.textSecondary,
             )
             Spacer(Modifier.height(EBookTheme.spacing.sm))
-            OutlinedTextField(
+            AppTextField(
                 value = newGroupName,
                 onValueChange = { newGroupName = it },
                 label = { Text("书架名称") },
@@ -1021,5 +1101,35 @@ private fun ImportingCard(progress: Pair<Int, Int>?) {
         Spacer(Modifier.height(EBookTheme.spacing.sm))
         Text("正在解析书籍", style = EBookTheme.typography.bookCardTitle, color = EBookTheme.colors.textSecondary, maxLines = 1)
         Text(" ", style = EBookTheme.typography.caption)
+    }
+}
+
+@Composable
+private fun OperatorTokenChip(
+    label: String,
+    bg: Color,
+    fg: Color,
+    onClick: () -> Unit,
+) {
+    Surface(
+        modifier = Modifier
+            .height(28.dp)
+            .clip(RoundedCornerShape(EBookTheme.radius.pill))
+            .clickable(onClick = onClick),
+        shape = RoundedCornerShape(EBookTheme.radius.pill),
+        color = bg,
+        border = BorderStroke(0.6.dp, fg.copy(alpha = 0.25f)),
+    ) {
+        Box(
+            modifier = Modifier.padding(horizontal = 10.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = label,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                color = fg,
+            )
+        }
     }
 }

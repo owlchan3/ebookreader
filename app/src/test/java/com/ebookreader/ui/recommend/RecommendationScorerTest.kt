@@ -99,4 +99,94 @@ class RecommendationScorerTest {
         assertTrue(expanded.containsKey("星舰"))
         assertFalse(expanded.containsKey("朝堂"))
     }
+
+    @Test
+    fun collectionWeight_followsBellCurveAndProtectsSmallLibraries() {
+        // 极小书库（<=3 本）不误杀共享题材词
+        assertEquals(1.0, RecommendationScorer.collectionWeight(df = 2, totalBooks = 2), 1e-6)
+        assertEquals(1.0, RecommendationScorer.collectionWeight(df = 3, totalBooks = 3), 1e-6)
+
+        // 100 本书库：孤立专名 (df=1) 低、中频题材词 (df=5) 峰值最高、全库泛词 (df=65) 强衰减
+        val wUnique = RecommendationScorer.collectionWeight(df = 1, totalBooks = 100)
+        val wSweetSpot = RecommendationScorer.collectionWeight(df = 5, totalBooks = 100)
+        val wGeneric = RecommendationScorer.collectionWeight(df = 65, totalBooks = 100)
+        assertTrue("Sweet spot ($wSweetSpot) should beat unique proper noun ($wUnique)", wSweetSpot > wUnique * 5)
+        assertTrue("Sweet spot ($wSweetSpot) should strongly beat generic filler ($wGeneric)", wSweetSpot > wGeneric * 5)
+    }
+
+    @Test
+    fun expandByCooccurrence_skipsUbiquitousGenericWords() {
+        // 10 本书里有 8 本含「主角」（80% > 35%），不应经由它做共现扩展
+        val map = (1L..10L).associateWith { id ->
+            val list = mutableListOf<Keyword>()
+            if (id <= 8L) list.add(Keyword("主角", 1.0f, 0))
+            if (id <= 8L) list.add(Keyword("世界", 0.9f, 1))
+            if (id <= 2L) {
+                list.add(Keyword("赛博朋克", 1.0f, 2))
+                list.add(Keyword("义体", 0.8f, 3))
+            }
+            list
+        }
+        val index = RecommendationScorer.buildCooccurrenceIndex(map)
+        val expanded = RecommendationScorer.expandByCooccurrence(
+            seed = mapOf("主角" to 1.0, "赛博朋克" to 1.0),
+            index = index,
+            totalBooks = 10,
+        )
+        assertTrue("Niche cooccurring term '义体' should be expanded", expanded.containsKey("义体"))
+        assertFalse("Generic filler '世界' must not be expanded via '主角'", expanded.containsKey("世界"))
+    }
+
+    @Test
+    fun scoreLocalFusion_prefersUnreadMatchWhileKeepingReadRevisitAndApplyingNegativeFeedback() {
+        val profile = RecommendationScorer.Profile(
+            preferredGenres = emptyList(),
+            topKeywords = listOf("星舰" to 1.0),
+            topAuthors = listOf("刘慈欣"),
+            authorPenalties = mapOf("不喜作者" to -1.2),
+            tagPenalties = mapOf("劝退题材" to -0.9),
+        )
+        val unread = RecommendationScorer.scoreLocalFusion(
+            seedTagWeights = mapOf("硬科幻" to 3.0),
+            seedKeywordWeights = mapOf("星舰" to 2.0, "引力" to 1.5),
+            seedAuthors = setOf("刘慈欣"),
+            seedMetaWords = setOf("宇宙"),
+            candTags = setOf("硬科幻"),
+            candKeywords = mapOf("星舰" to 1.8, "引力" to 1.2),
+            candAuthor = "阿西莫夫",
+            candMetaWords = setOf("宇宙"),
+            isReadOrFinished = false,
+            isSeedBook = false,
+            profile = profile,
+        )
+        val readClassic = RecommendationScorer.scoreLocalFusion(
+            seedTagWeights = mapOf("硬科幻" to 3.0),
+            seedKeywordWeights = mapOf("星舰" to 2.0, "引力" to 1.5),
+            seedAuthors = setOf("刘慈欣"),
+            seedMetaWords = setOf("宇宙"),
+            candTags = setOf("硬科幻"),
+            candKeywords = mapOf("星舰" to 1.8, "引力" to 1.2),
+            candAuthor = "阿西莫夫",
+            candMetaWords = setOf("宇宙"),
+            isReadOrFinished = true,
+            isSeedBook = false,
+            profile = profile,
+        )
+        val penalized = RecommendationScorer.scoreLocalFusion(
+            seedTagWeights = mapOf("硬科幻" to 3.0),
+            seedKeywordWeights = mapOf("星舰" to 2.0),
+            seedAuthors = emptySet(),
+            seedMetaWords = emptySet(),
+            candTags = setOf("硬科幻", "劝退题材"),
+            candKeywords = mapOf("星舰" to 1.8),
+            candAuthor = "不喜作者",
+            candMetaWords = emptySet(),
+            isReadOrFinished = false,
+            isSeedBook = false,
+            profile = profile,
+        )
+        assertTrue("Unread (${unread.score}) > read revisit (${readClassic.score})", unread.score > readClassic.score)
+        assertTrue("Read classic should still remain revisitable (> 0)", readClassic.score > 0.0)
+        assertTrue("Negative feedback should reduce score (${penalized.score} < ${unread.score})", penalized.score < unread.score)
+    }
 }

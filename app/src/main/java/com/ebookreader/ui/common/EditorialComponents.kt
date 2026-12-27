@@ -43,10 +43,17 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.AlignmentLine
+import androidx.compose.ui.layout.FirstBaseline
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.layoutId
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ebookreader.ui.navigation.BottomNavItem
@@ -64,6 +71,7 @@ fun EditorialTopBar(
     archiveCode: String? = null,
     containerColor: Color = EBookTheme.colors.background,
     showBottomRule: Boolean = false,
+    titleAlpha: Float = 1f,
     navigationIcon: (@Composable () -> Unit)? = null,
     actions: @Composable RowScope.() -> Unit = {},
 ) {
@@ -86,40 +94,50 @@ fun EditorialTopBar(
                 navigationIcon()
                 Spacer(Modifier.width(2.dp))
             }
-            Row(
-                modifier = Modifier.weight(1f),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = title,
-                    fontFamily = EBookTheme.typography.bookTitleFamily,
-                    fontSize = 19.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 0.5.sp,
-                    color = EBookTheme.colors.textPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (!archiveCode.isNullOrBlank()) {
-                    Box(
-                        modifier = Modifier
-                            .padding(horizontal = 9.dp)
-                            .width(0.8.dp)
-                            .height(14.dp)
-                            .background(EBookTheme.colors.accent.copy(alpha = 0.45f)),
-                    )
+            BilingualHeaderRow(
+                modifier = Modifier
+                    .weight(1f)
+                    .graphicsLayer { alpha = titleAlpha },
+                title = { titleMod ->
                     Text(
-                        text = archiveCode.lowercase().replaceFirstChar { it.uppercase() },
-                        fontFamily = FontFamily.Cursive,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Normal,
+                        text = title,
+                        modifier = titleMod,
+                        fontFamily = EBookTheme.typography.bookTitleFamily,
+                        fontSize = 19.sp,
+                        fontWeight = FontWeight.Bold,
                         letterSpacing = 0.5.sp,
-                        color = EBookTheme.colors.accent.copy(alpha = 0.82f),
+                        color = EBookTheme.colors.textPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                }
-            }
+                },
+                divider = if (!archiveCode.isNullOrBlank()) {
+                    { divMod ->
+                        Box(
+                            modifier = divMod
+                                .padding(horizontal = 9.dp)
+                                .width(0.8.dp)
+                                .height(13.dp)
+                                .background(EBookTheme.colors.accent.copy(alpha = 0.45f)),
+                        )
+                    }
+                } else null,
+                english = if (!archiveCode.isNullOrBlank()) {
+                    { engMod ->
+                        Text(
+                            text = archiveCode.lowercase().replaceFirstChar { it.uppercase() },
+                            modifier = engMod,
+                            fontFamily = FontFamily.Cursive,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Normal,
+                            letterSpacing = 0.5.sp,
+                            color = EBookTheme.colors.accent.copy(alpha = 0.82f),
+                            maxLines = 1,
+                        )
+                    }
+                } else null,
+                dividerBottomOffset = 1.dp,
+            )
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 content = actions,
@@ -132,6 +150,115 @@ fun EditorialTopBar(
                     .height(0.5.dp)
                     .background(EBookTheme.colors.divider),
             )
+        }
+    }
+}
+
+/**
+ * 馆藏刊头中英文双语排版容器：
+ * - 中文主标题与英文副标采用文字基线（FirstBaseline）视觉底部对齐；
+ * - 单次测量阶段自动判定剩余宽度：若英文无法完整显示，则整段隐藏分隔线与英文，永不出现残缺截断。
+ */
+@Composable
+internal fun BilingualHeaderRow(
+    modifier: Modifier = Modifier,
+    title: @Composable (Modifier) -> Unit,
+    divider: (@Composable (Modifier) -> Unit)? = null,
+    english: (@Composable (Modifier) -> Unit)? = null,
+    gapBeforeEnglish: Dp = 8.dp,
+    dividerBottomOffset: Dp = 1.dp,
+) {
+    if (english == null) {
+        Box(modifier = modifier, contentAlignment = Alignment.CenterStart) {
+            title(Modifier)
+        }
+        return
+    }
+    val gapPx = with(LocalDensity.current) { gapBeforeEnglish.roundToPx() }
+    val divBottomPx = with(LocalDensity.current) { dividerBottomOffset.roundToPx() }
+    Layout(
+        modifier = modifier,
+        content = {
+            title(Modifier.layoutId("title"))
+            if (divider != null) {
+                divider(Modifier.layoutId("divider"))
+            }
+            english(Modifier.layoutId("english"))
+        },
+    ) { measurables, constraints ->
+        val titleMeasurable = measurables.first { it.layoutId == "title" }
+        val dividerMeasurable = measurables.firstOrNull { it.layoutId == "divider" }
+        val englishMeasurable = measurables.first { it.layoutId == "english" }
+
+        val looseUnbounded = Constraints(
+            minWidth = 0,
+            maxWidth = Constraints.Infinity,
+            minHeight = 0,
+            maxHeight = constraints.maxHeight,
+        )
+        val englishPlaceable = englishMeasurable.measure(looseUnbounded)
+        val dividerPlaceable = dividerMeasurable?.measure(looseUnbounded)
+        val accessoryWidth = if (dividerPlaceable != null) {
+            dividerPlaceable.width + englishPlaceable.width
+        } else {
+            gapPx + englishPlaceable.width
+        }
+
+        val titlePlaceable = titleMeasurable.measure(
+            constraints.copy(minWidth = 0, minHeight = 0),
+        )
+        val canFitEnglish = titlePlaceable.width + accessoryWidth <= constraints.maxWidth
+
+        if (!canFitEnglish) {
+            val w = titlePlaceable.width.coerceIn(constraints.minWidth, constraints.maxWidth)
+            val h = titlePlaceable.height.coerceIn(constraints.minHeight, constraints.maxHeight)
+            return@Layout layout(w, h) {
+                titlePlaceable.placeRelative(0, (h - titlePlaceable.height) / 2)
+            }
+        }
+
+        val titleBaseline = titlePlaceable[FirstBaseline]
+        val englishBaseline = englishPlaceable[FirstBaseline]
+        val hasBaselines =
+            titleBaseline != AlignmentLine.Unspecified && englishBaseline != AlignmentLine.Unspecified
+
+        val titleY: Int
+        val englishY: Int
+        val totalHeight: Int
+        if (hasBaselines) {
+            val maxBaseline = maxOf(titleBaseline, englishBaseline)
+            titleY = maxBaseline - titleBaseline
+            englishY = maxBaseline - englishBaseline
+            totalHeight = maxOf(titleY + titlePlaceable.height, englishY + englishPlaceable.height)
+                .coerceIn(constraints.minHeight, constraints.maxHeight)
+        } else {
+            totalHeight = maxOf(titlePlaceable.height, englishPlaceable.height)
+                .coerceIn(constraints.minHeight, constraints.maxHeight)
+            titleY = totalHeight - titlePlaceable.height
+            englishY = totalHeight - englishPlaceable.height
+        }
+
+        val totalWidth = (titlePlaceable.width + accessoryWidth)
+            .coerceIn(constraints.minWidth, constraints.maxWidth)
+
+        layout(totalWidth, totalHeight) {
+            var x = 0
+            titlePlaceable.placeRelative(x, titleY)
+            x += titlePlaceable.width
+            if (dividerPlaceable != null) {
+                val baselineAnchor = if (hasBaselines) {
+                    maxOf(titleBaseline, englishBaseline) + divBottomPx
+                } else {
+                    totalHeight - divBottomPx
+                }
+                val divY = (baselineAnchor - dividerPlaceable.height)
+                    .coerceIn(0, (totalHeight - dividerPlaceable.height).coerceAtLeast(0))
+                dividerPlaceable.placeRelative(x, divY)
+                x += dividerPlaceable.width
+            } else {
+                x += gapPx
+            }
+            englishPlaceable.placeRelative(x, englishY)
         }
     }
 }

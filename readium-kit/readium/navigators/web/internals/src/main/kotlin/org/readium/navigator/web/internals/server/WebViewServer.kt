@@ -145,16 +145,23 @@ public class WebViewServer(
         )
     }
 
-    private fun urlFromContainer(url: Url): Url? {
-        return container.entries.firstOrNull { entry ->
-            entry.isEquivalent(
-                url.removeFragment()
-            )
-        } ?: container.entries.firstOrNull { entry ->
-            entry.isEquivalent(
-                url.removeFragment().removeQuery()
-            )
+    /**
+     * EBookReader patch (模块 F)：容器条目「规范化 URL 字符串 → 原始条目」哈希索引，
+     * 把每个 WebView 资源请求的 `container.entries` 线性扫描（千章书 × 每章多次请求）降为 O(1)。
+     * 保留「先按原 URL、再去掉 query」的两级匹配顺序，以及同键首个条目优先的原语义。
+     */
+    private val normalizedEntryIndex: Map<String, Url> by lazy {
+        val index = HashMap<String, Url>(container.entries.size * 2)
+        for (entry in container.entries) {
+            index.putIfAbsent(entry.normalize().toString(), entry)
         }
+        index
+    }
+
+    private fun urlFromContainer(url: Url): Url? {
+        val withoutFragment = url.removeFragment()
+        return normalizedEntryIndex[withoutFragment.normalize().toString()]
+            ?: normalizedEntryIndex[withoutFragment.removeQuery().normalize().toString()]
     }
 
     private fun servePublicationResourceWithHref(

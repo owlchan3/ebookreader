@@ -5,9 +5,19 @@ import android.content.Intent
 import android.content.SharedPreferences
 import android.net.Uri
 import android.os.Bundle
+import android.os.Looper
+import android.webkit.WebView
+import java.util.concurrent.atomic.AtomicBoolean
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Scaffold
@@ -44,6 +54,23 @@ class MainActivity : ComponentActivity() {
                 MainScreen()
             }
         }
+        scheduleWebViewIdleWarmup()
+    }
+
+    /**
+     * 主页首帧绘制完成后，在主线程完全空闲时机预热一次 Chromium WebView 底层进程与库加载，
+     * 把首次点击打开书籍时的 300–800ms 冷启耗时前置消化在书架浏览间隙中。
+     */
+    private fun scheduleWebViewIdleWarmup() {
+        if (!webViewWarmedUp.compareAndSet(false, true)) return
+        window.decorView.post {
+            Looper.myQueue().addIdleHandler {
+                runCatching {
+                    WebView(applicationContext).destroy()
+                }
+                false
+            }
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -67,6 +94,8 @@ class MainActivity : ComponentActivity() {
     }
 
     companion object {
+        private val webViewWarmedUp = AtomicBoolean(false)
+
         @Volatile
         var pendingDecompose: Pair<Long, String>? = null
 
@@ -114,7 +143,11 @@ fun MainScreen() {
     Scaffold(
         containerColor = EBookTheme.colors.background,
         bottomBar = {
-            if (showBottomBar) {
+            AnimatedVisibility(
+                visible = showBottomBar,
+                enter = slideInVertically(tween(220, easing = FastOutSlowInEasing)) { it } + fadeIn(tween(180)),
+                exit = slideOutVertically(tween(180, easing = FastOutSlowInEasing)) { it } + fadeOut(tween(140)),
+            ) {
                 EditorialBottomBar(
                     items = navItems,
                     currentRoute = currentRoute,

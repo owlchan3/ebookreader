@@ -19,7 +19,7 @@
     "nameRule": "novelname",
     "authorRule": "authorname",
     "coverRule": "",
-    "descRule": "",
+    "descRule": "novelintroshort",
     "urlRule": "https://www.jjwxc.net/onebook.php?novelid={{$.novelid}}",
     "keyPrefix": "jj"
   },
@@ -31,8 +31,56 @@
     "nameRule": "strong@text",
     "authorRule": "a[href*=\"/Club/\"]@text",
     "coverRule": "img@src",
-    "descRule": "",
+    "descRule": "li.Conjunction@text",
     "urlRule": "a@href",
     "keyPrefix": "sf"
+  },
+  {
+    "sourceName": "纵横",
+    "baseUrl": "https://search.zongheng.com",
+    "searchUrl": "/s?keyword={{key}}",
+    "bookList": "div.search-result-list",
+    "nameRule": "h2.tit@a@text",
+    "authorRule": "div.bookinfo@a.0@text",
+    "coverRule": "img@src",
+    "descRule": "p@text",
+    "urlRule": "h2.tit@a@href",
+    "keyPrefix": "zh"
+  },
+  {
+    "sourceName": "刺猬猫",
+    "baseUrl": "https://www.ciweimao.com",
+    "searchUrl": "/get-search-book-list/0-0-0-0-0-0/全部/{{key}}/1",
+    "bookList": "ul.rank-book-list@li",
+    "nameRule": "p.tit@a@text",
+    "authorRule": "p.desc@a.0@text",
+    "coverRule": "img@data-original",
+    "descRule": "div.desc@text",
+    "urlRule": "p.tit@a@href",
+    "keyPrefix": "cwm"
+  },
+  {
+    "sourceName": "红袖",
+    "baseUrl": "https://www.hongxiu.com",
+    "searchUrl": "/search?kw={{key}}",
+    "bookList": "div.book-img-text@ul@li",
+    "nameRule": "h4@a@text",
+    "authorRule": "a.name@text",
+    "coverRule": "img@src",
+    "descRule": "p.intro@text",
+    "urlRule": "h4@a@href",
+    "keyPrefix": "hx"
+  },
+  {
+    "sourceName": "塔读",
+    "baseUrl": "https://www.tadu.com",
+    "searchUrl": "/search?query={{key}}",
+    "bookList": "ul.bookList@li",
+    "nameRule": "a.bookNm@text",
+    "authorRule": "a.authorNm@text",
+    "coverRule": "img@data-src",
+    "descRule": "p.bookIntro@text",
+    "urlRule": "a.bookNm@href",
+    "keyPrefix": "td"
   }
 ]

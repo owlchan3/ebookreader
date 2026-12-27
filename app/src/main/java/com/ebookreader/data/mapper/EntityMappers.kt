@@ -8,6 +8,9 @@ import com.ebookreader.data.local.entity.BookmarkEntity
 import com.ebookreader.data.local.entity.ChapterEntity
 import com.ebookreader.data.local.entity.ChatMessageEntity
 import com.ebookreader.data.local.entity.ConversationEntity
+import com.ebookreader.data.local.entity.LorebookEntryEntity
+import com.ebookreader.data.local.entity.PromptPresetEntity
+import com.ebookreader.data.local.entity.PromptProfileEntity
 import com.ebookreader.data.local.entity.TagEntity
 import com.ebookreader.data.local.entity.TagGroupEntity
 import com.ebookreader.domain.model.Annotation
@@ -17,9 +20,17 @@ import com.ebookreader.domain.model.AnnotationStyle
 import com.ebookreader.domain.model.Bookmark
 import com.ebookreader.domain.model.Chapter
 import com.ebookreader.domain.model.ChatMessage
+import com.ebookreader.domain.model.BookModality
 import com.ebookreader.domain.model.Conversation
 import com.ebookreader.domain.model.Keyword
+import com.ebookreader.domain.model.LoreScopeType
+import com.ebookreader.domain.model.LoreTriggerMode
+import com.ebookreader.domain.model.LorebookEntry
+import com.ebookreader.domain.model.PromptCategory
+import com.ebookreader.domain.model.PromptPreset
+import com.ebookreader.domain.model.PromptProfile
 import com.ebookreader.domain.model.Tag
+import com.ebookreader.domain.prompt.LorebookMatcher
 import com.ebookreader.domain.model.TagGroup
 
 fun BookEntity.toDomain(): Book = Book(
@@ -221,4 +232,96 @@ fun BookChunk.toEntity(): BookChunkEntity = BookChunkEntity(
     charOffset = charOffset,
     fileModified = 0L, // caller should set this
     eventSummary = eventSummary,
+)
+
+fun PromptPresetEntity.toDomain(): PromptPreset = PromptPreset(
+    id = id,
+    category = PromptCategory.fromKey(category),
+    modality = BookModality.fromKey(modality),
+    name = name,
+    description = description,
+    systemPrompt = systemPrompt,
+    userPrompt = userPrompt,
+    isBuiltIn = isBuiltIn,
+    isEnabled = isEnabled,
+    sortOrder = sortOrder,
+    updatedAt = updatedAt,
+)
+
+fun PromptPreset.toEntity(): PromptPresetEntity = PromptPresetEntity(
+    id = id,
+    category = category.key,
+    modality = modality.key,
+    name = name,
+    description = description,
+    systemPrompt = systemPrompt,
+    userPrompt = userPrompt,
+    isBuiltIn = isBuiltIn,
+    isEnabled = isEnabled,
+    sortOrder = sortOrder,
+    updatedAt = updatedAt,
+)
+
+fun PromptProfileEntity.toDomain(): PromptProfile {
+    val blockIds = enabledBlockIdsJson
+        .trim()
+        .removePrefix("[")
+        .removeSuffix("]")
+        .split(",")
+        .map { it.trim().trim('"').trim('\'').trim() }
+        .filter { it.isNotEmpty() }
+    return PromptProfile(
+        id = id,
+        name = name,
+        description = description,
+        modality = BookModality.fromKey(modality),
+        enabledBlockIds = blockIds,
+        isBuiltIn = isBuiltIn,
+        isActive = isActive,
+        sortOrder = sortOrder,
+        updatedAt = updatedAt,
+    )
+}
+
+fun PromptProfile.toEntity(): PromptProfileEntity = PromptProfileEntity(
+    id = id,
+    name = name,
+    description = description,
+    modality = modality.key,
+    enabledBlockIdsJson = enabledBlockIds
+        .map { it.trim().replace("\"", "") }
+        .filter { it.isNotEmpty() }
+        .joinToString(prefix = "[", postfix = "]", separator = ",") { "\"$it\"" },
+    isBuiltIn = isBuiltIn,
+    isActive = isActive,
+    sortOrder = sortOrder,
+    updatedAt = updatedAt,
+)
+
+fun LorebookEntryEntity.toDomain(): LorebookEntry = LorebookEntry(
+    id = id,
+    scopeType = LoreScopeType.fromKey(scopeType),
+    scopeId = scopeId,
+    title = title,
+    keys = LorebookMatcher.parseKeys(keysText),
+    content = content,
+    triggerMode = LoreTriggerMode.fromKey(triggerMode),
+    priority = priority,
+    isEnabled = isEnabled,
+    source = source,
+    updatedAt = updatedAt,
+)
+
+fun LorebookEntry.toEntity(): LorebookEntryEntity = LorebookEntryEntity(
+    id = id,
+    scopeType = scopeType.key,
+    scopeId = scopeId,
+    title = title,
+    keysText = LorebookMatcher.formatKeys(keys),
+    content = content,
+    triggerMode = triggerMode.key,
+    priority = priority,
+    isEnabled = isEnabled,
+    source = source,
+    updatedAt = updatedAt,
 )

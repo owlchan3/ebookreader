@@ -144,30 +144,33 @@ internal fun AppBottomSheetSurfaceContent(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Row(
+            BilingualHeaderRow(
                 modifier = Modifier.weight(1f),
-                verticalAlignment = Alignment.Bottom,
-            ) {
-                Text(
-                    text = title,
-                    style = EBookTheme.typography.sectionTitle,
-                    color = EBookTheme.colors.textPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (!archiveCode.isNullOrBlank()) {
-                    Spacer(Modifier.width(8.dp))
+                title = { titleMod ->
                     Text(
-                        text = "✦ $archiveCode",
-                        fontSize = 9.sp,
-                        fontWeight = FontWeight.Medium,
-                        letterSpacing = 1.6.sp,
-                        color = EBookTheme.colors.accent.copy(alpha = 0.75f),
+                        text = title,
+                        modifier = titleMod,
+                        style = EBookTheme.typography.sectionTitle,
+                        color = EBookTheme.colors.textPrimary,
                         maxLines = 1,
-                        modifier = Modifier.padding(bottom = 2.dp),
+                        overflow = TextOverflow.Ellipsis,
                     )
-                }
-            }
+                },
+                english = if (!archiveCode.isNullOrBlank()) {
+                    { engMod ->
+                        Text(
+                            text = "✦ $archiveCode",
+                            modifier = engMod,
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Medium,
+                            letterSpacing = 1.6.sp,
+                            color = EBookTheme.colors.accent.copy(alpha = 0.75f),
+                            maxLines = 1,
+                        )
+                    }
+                } else null,
+                gapBeforeEnglish = 8.dp,
+            )
             if (headerAction != null) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,

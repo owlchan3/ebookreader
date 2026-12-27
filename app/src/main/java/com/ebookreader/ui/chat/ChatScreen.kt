@@ -1,6 +1,13 @@
 package com.ebookreader.ui.chat
 
 import android.content.Intent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -48,7 +55,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -77,7 +83,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.ebookreader.domain.model.Book
+import com.ebookreader.domain.model.Conversation
 import com.ebookreader.ui.common.AppBottomSheet
+import com.ebookreader.ui.common.AppConfirmDialog
+import com.ebookreader.ui.common.AppTextField
 import com.ebookreader.ui.common.ArcaneIcons
 import com.ebookreader.ui.common.archivalPaperBackground
 import com.ebookreader.ui.common.EditorialTopBar
@@ -110,10 +119,6 @@ fun ChatScreen(
     // 只有「正在处理的对话」与「当前选中的对话」一致时，才显示流式/思考气泡
     val isActiveConversation = activeConversationId == selectedConvId
     val showDrawer by viewModel.showConversationDrawer.collectAsState()
-    val allBooks by viewModel.allBooks.collectAsState()
-    val showImportDialog by viewModel.showImportDialog.collectAsState()
-    val importedIds by viewModel.importedBookIds.collectAsState()
-    val decomposedBookIds by viewModel.decomposedBookIds.collectAsState()
     val isLoadingBook by viewModel.isLoadingBook.collectAsState()
     val loadError by viewModel.loadError.collectAsState()
     val diagnostic by viewModel.diagnostic.collectAsState()
@@ -121,11 +126,14 @@ fun ChatScreen(
     val tokenEstimate by viewModel.tokenEstimate.collectAsState()
     val chapterFilter by viewModel.chapterFilter.collectAsState()
     val allChapters by viewModel.allChapters.collectAsState()
+    val antiSpoilerEnabled by viewModel.antiSpoilerEnabled.collectAsState()
+    val spoilerCutoff by viewModel.spoilerCutoff.collectAsState()
 
     val context = LocalContext.current
     val listState = rememberLazyListState()
     val inputText by viewModel.inputText.collectAsState()
     var showDiagnostic by remember { mutableStateOf(false) }
+    var pendingDeleteConversation by remember { mutableStateOf<Conversation?>(null) }
 
     // Scroll to bottom when new messages arrive (always)
     LaunchedEffect(messages.size) {
@@ -156,7 +164,6 @@ fun ChatScreen(
         topBar = {
             EditorialTopBar(
                 title = book?.title ?: "AI 对话",
-                archiveCode = "DIALOGUE",
                 showBottomRule = true,
                 navigationIcon = {
                     IconButton(onClick = onBack) {
@@ -203,7 +210,13 @@ fun ChatScreen(
         Box(Modifier.fillMaxSize().padding(padding).imePadding()) {
             Row(Modifier.fillMaxSize()) {
                 // Conversation drawer
-                if (showDrawer) {
+                AnimatedVisibility(
+                    visible = showDrawer,
+                    enter = expandHorizontally(tween(240, easing = FastOutSlowInEasing), expandFrom = Alignment.Start) +
+                        fadeIn(tween(180)),
+                    exit = shrinkHorizontally(tween(200, easing = FastOutSlowInEasing), shrinkTowards = Alignment.Start) +
+                        fadeOut(tween(150)),
+                ) {
                     Column(
                         Modifier
                             .width(280.dp)
@@ -243,10 +256,10 @@ fun ChatScreen(
                                                     color = EBookTheme.colors.textTertiary)
                                             }
                                             IconButton(
-                                                onClick = { viewModel.deleteConversation(conv.id) },
-                                                modifier = Modifier.size(28.dp),
+                                                onClick = { pendingDeleteConversation = conv },
+                                                modifier = Modifier.size(32.dp),
                                             ) {
-                                                Icon(Icons.Default.Delete, "删除", Modifier.size(16.dp),
+                                                Icon(ArcaneIcons.TrashCanister, "删除", Modifier.size(16.dp),
                                                     tint = EBookTheme.colors.danger)
                                             }
                                         }
@@ -431,14 +444,16 @@ fun ChatScreen(
                             item { Spacer(Modifier.height(8.dp)) }
                         }
 
-                        // ── Chapter filter (dialog-based, friendly for hundreds of chapters) ──
+                        // ── Compact control strip: chapter filter + optional anti-spoiler pill ──
                         val flatChapters = allChapters.values.flatten().distinct()
-                        if (flatChapters.isNotEmpty()) {
-                            var showChapterDialog by remember { mutableStateOf(false) }
-                            Row(
-                                Modifier.fillMaxWidth().padding(horizontal = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
+                        var showChapterDialog by remember { mutableStateOf(false) }
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            if (flatChapters.isNotEmpty()) {
                                 Icon(
                                     Icons.AutoMirrored.Filled.MenuBook,
                                     contentDescription = null,
@@ -450,21 +465,27 @@ fun ChatScreen(
                                 )
                                 Spacer(Modifier.width(EBookTheme.spacing.xs))
                                 Text(
-                                    if (chapterFilter.isEmpty()) "指定章节："
-                                    else "已选 ${chapterFilter.size} 章：",
+                                    if (chapterFilter.isEmpty()) "指定章节"
+                                    else "已选 ${chapterFilter.size} 章",
                                     fontSize = 11.sp,
                                     color = EBookTheme.colors.textSecondary,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(EBookTheme.radius.small))
+                                        .clickable { showChapterDialog = true }
+                                        .padding(horizontal = 4.dp, vertical = 2.dp),
                                 )
                                 if (chapterFilter.isNotEmpty()) {
                                     // Show selected chapter names as compact chips
-                                    chapterFilter.take(3).forEach { name ->
+                                    chapterFilter.take(2).forEach { name ->
                                         Spacer(Modifier.width(EBookTheme.spacing.xs))
                                         Text(
                                             name,
                                             fontSize = 10.sp,
                                             color = EBookTheme.colors.onAccentContainer,
                                             maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
                                             modifier = Modifier
+                                                .widthIn(max = 72.dp)
                                                 .background(
                                                     EBookTheme.colors.accentContainer,
                                                     RoundedCornerShape(EBookTheme.radius.small),
@@ -472,9 +493,9 @@ fun ChatScreen(
                                                 .padding(horizontal = 6.dp, vertical = 2.dp),
                                         )
                                     }
-                                    if (chapterFilter.size > 3) {
+                                    if (chapterFilter.size > 2) {
                                         Text(
-                                            " +${chapterFilter.size - 3}",
+                                            " +${chapterFilter.size - 2}",
                                             fontSize = 10.sp,
                                             color = EBookTheme.colors.textSecondary,
                                         )
@@ -483,26 +504,58 @@ fun ChatScreen(
                                     TextButton(
                                         onClick = { viewModel.clearChapterFilter() },
                                         modifier = Modifier.height(24.dp),
-                                        contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
+                                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 4.dp),
                                     ) {
                                         Text("清空", fontSize = 10.sp)
                                     }
                                 }
-                                Spacer(Modifier.weight(1f))
+                            }
+                            Spacer(Modifier.weight(1f))
+                            // Lightweight optional anti-spoiler pill
+                            val spoilerLabel = when {
+                                !antiSpoilerEnabled -> "防剧透"
+                                spoilerCutoff != null -> "防剧透 · ${spoilerCutoff!!.progressPercent}%"
+                                else -> "防剧透 · 未开读"
+                            }
+                            Text(
+                                text = spoilerLabel,
+                                fontSize = 10.sp,
+                                fontWeight = if (antiSpoilerEnabled) FontWeight.Medium else FontWeight.Normal,
+                                color = if (antiSpoilerEnabled) {
+                                    EBookTheme.colors.onAccentContainer
+                                } else {
+                                    EBookTheme.colors.textSecondary
+                                },
+                                maxLines = 1,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(EBookTheme.radius.pill))
+                                    .background(
+                                        if (antiSpoilerEnabled) {
+                                            EBookTheme.colors.accentContainer
+                                        } else {
+                                            EBookTheme.colors.surfaceElevated
+                                        }
+                                    )
+                                    .clickable { viewModel.toggleAntiSpoiler() }
+                                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                            )
+                            if (flatChapters.isNotEmpty()) {
+                                Spacer(Modifier.width(4.dp))
                                 TextButton(
                                     onClick = { showChapterDialog = true },
                                     modifier = Modifier.height(24.dp),
-                                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp),
+                                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp),
                                 ) {
                                     Text(
-                                        if (chapterFilter.isEmpty()) "选择章节" else "修改",
+                                        if (chapterFilter.isEmpty()) "选章" else "改章",
                                         fontSize = 11.sp,
                                     )
                                 }
                             }
+                        }
 
-                            // Chapter selection bottom sheet
-                            if (showChapterDialog) {
+                        // Chapter selection bottom sheet
+                        if (flatChapters.isNotEmpty() && showChapterDialog) {
                                 var searchText by remember { mutableStateOf("") }
                                 val filtered = if (searchText.isBlank()) flatChapters
                                 else flatChapters.filter { it.contains(searchText) }
@@ -518,7 +571,7 @@ fun ChatScreen(
                                         )
                                     },
                                 ) {
-                                    OutlinedTextField(
+                                    AppTextField(
                                         value = searchText,
                                         onValueChange = { searchText = it },
                                         modifier = Modifier.fillMaxWidth(),
@@ -591,20 +644,12 @@ fun ChatScreen(
                                         }
                                     }
                                 }
-                            }
                         }
 
                         // Input bar
                         Row(Modifier.fillMaxWidth().padding(8.dp),
                             verticalAlignment = Alignment.Bottom) {
-                            IconButton(
-                                onClick = { viewModel.showImportDialog() },
-                                modifier = Modifier.size(40.dp),
-                            ) {
-                                Icon(ArcaneIcons.OpenTome, "导入书籍", Modifier.size(21.dp),
-                                    tint = EBookTheme.colors.accent)
-                            }
-                            OutlinedTextField(
+                            AppTextField(
                                 value = inputText,
                                 onValueChange = { viewModel.setInputText(it) },
                                 modifier = Modifier.weight(1f),
@@ -629,153 +674,25 @@ fun ChatScreen(
                                     else EBookTheme.colors.textTertiary)
                             }
                         }
-
-                        // Imported books chips
-                        if (importedIds.size > 1) {
-                            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                importedIds.forEach { id ->
-                                    val b = allBooks.find { it.id == id }
-                                    if (b != null) {
-                                        Card(
-                                            shape = RoundedCornerShape(12.dp),
-                                            colors = CardDefaults.cardColors(
-                                                containerColor = MaterialTheme.colorScheme.secondaryContainer),
-                                        ) {
-                                            Row(Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                                verticalAlignment = Alignment.CenterVertically) {
-                                                Text(b.title, fontSize = 11.sp, maxLines = 1)
-                                                if (id != bookId) {
-                                                    Spacer(Modifier.width(4.dp))
-                                                    IconButton(
-                                                        onClick = { viewModel.removeImportedBook(id) },
-                                                        modifier = Modifier.size(16.dp),
-                                                    ) {
-                                                        Icon(Icons.Default.Close, "移除", Modifier.size(12.dp))
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
                     }
                 }
             }
         }
     }
 
-    // Import book bottom sheet
-    if (showImportDialog) {
-        var searchQuery by remember { mutableStateOf("") }
-        val filteredBooks = allBooks.filter { b ->
-            b.id != bookId && !importedIds.contains(b.id) &&
-                (searchQuery.isEmpty() || b.title.contains(searchQuery, ignoreCase = true) ||
-                    b.author.contains(searchQuery, ignoreCase = true))
-        }.sortedWith(
-            compareByDescending<Book> { it.id in decomposedBookIds }
-                .thenByDescending { it.addedTimestamp }
+    pendingDeleteConversation?.let { conv ->
+        AppConfirmDialog(
+            title = "删除对话",
+            message = "确定要删除历史对话「${conv.title}」吗？该对话的所有消息记录将被清除且无法恢复。",
+            confirmText = "删除",
+            isDanger = true,
+            onConfirm = {
+                viewModel.deleteConversation(conv.id)
+                pendingDeleteConversation = null
+            },
+            onDismiss = { pendingDeleteConversation = null },
         )
-        AppBottomSheet(
-            title = "导入参考书籍",
-            archiveCode = "REFERENCES",
-            onDismissRequest = { viewModel.dismissImportDialog() },
-        ) {
-            Text(
-                "选择加入对话上下文的书籍，AI 将交叉参考所选书籍内容回答提问。",
-                fontSize = 12.sp,
-                color = EBookTheme.colors.textSecondary,
-            )
-            Spacer(Modifier.height(EBookTheme.spacing.sm))
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = { searchQuery = it },
-                label = { Text("搜索书籍") },
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true,
-                leadingIcon = { Icon(ArcaneIcons.SearchLens, null, Modifier.size(18.dp)) },
-            )
-            Spacer(Modifier.height(EBookTheme.spacing.sm))
-            if (filteredBooks.isEmpty()) {
-                Text(
-                    if (searchQuery.isEmpty()) "没有更多可导入的书籍" else "未找到匹配的书籍",
-                    color = EBookTheme.colors.textTertiary,
-                    fontSize = 13.sp,
-                )
-            } else {
-                LazyColumn(Modifier.heightIn(max = 320.dp)) {
-                    items(filteredBooks.take(30)) { b ->
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(EBookTheme.radius.small))
-                                .clickable { viewModel.importBook(b.id) }
-                                .padding(vertical = 8.dp, horizontal = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column(Modifier.weight(1f)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(b.title, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                                    if (b.id in decomposedBookIds) {
-                                        Spacer(Modifier.width(6.dp))
-                                        Text(
-                                            "已分析",
-                                            fontSize = 10.sp,
-                                            color = EBookTheme.colors.accent,
-                                            fontWeight = FontWeight.Bold,
-                                            modifier = Modifier
-                                                .background(
-                                                    EBookTheme.colors.accentContainer,
-                                                    RoundedCornerShape(EBookTheme.spacing.xs),
-                                                )
-                                                .padding(horizontal = 5.dp, vertical = 1.dp),
-                                        )
-                                    }
-                                }
-                                if (b.author.isNotEmpty()) {
-                                    Text(b.author, fontSize = 12.sp, color = EBookTheme.colors.textSecondary)
-                                }
-                            }
-                            IconButton(
-                                onClick = { viewModel.importBook(b.id) },
-                                modifier = Modifier.size(32.dp),
-                            ) {
-                                Icon(ArcaneIcons.CrossPlus, "导入", Modifier.size(18.dp), tint = EBookTheme.colors.accent)
-                            }
-                        }
-                    }
-                }
-            }
-            Spacer(Modifier.height(EBookTheme.spacing.sm))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                Button(
-                    onClick = { viewModel.dismissImportDialog() },
-                    shape = RoundedCornerShape(EBookTheme.radius.pill),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = EBookTheme.colors.accent,
-                        contentColor = EBookTheme.colors.onAccent,
-                    ),
-                ) { Text("完成") }
-            }
-        }
     }
-}
-
-/** Parses stored message content to separate reasoning from answer body. */
-private data class ParsedMessage(val reasoning: String, val answer: String)
-
-private fun parseStoredMessage(content: String): ParsedMessage {
-    val reasoningMarker = "[思考过程]"
-    val answerMarker = "[正文]"
-    val rStart = content.indexOf(reasoningMarker)
-    val aStart = content.indexOf(answerMarker)
-    if (rStart >= 0 && aStart > rStart) {
-        val reasoning = content.substring(rStart + reasoningMarker.length, aStart).trim()
-        val answer = content.substring(aStart + answerMarker.length).trim()
-        return ParsedMessage(reasoning, answer)
-    }
-    return ParsedMessage("", content)
 }
 
 @Composable
@@ -967,63 +884,4 @@ private fun formatTimestamp(ts: Long): String {
         val sdf = SimpleDateFormat("MM-dd HH:mm", Locale.getDefault())
         sdf.format(Date(ts))
     } catch (_: Exception) { "" }
-}
-
-/**
- * 轻量 markdown 渲染：把 AI 答案里的 `**加粗**`、`*斜体*`、`` `代码` ``、
- * `# / ## / ### 标题`、`- 列表` 转成 AnnotatedString，其余按原样输出。
- * 刻意只做最常见标记，避免引入完整 markdown 库；未闭合的标记按普通文本处理（流式截断容错）。
- */
-private fun parseMarkdown(text: String): AnnotatedString = buildAnnotatedString {
-    val lines = text.split('\n')
-    for ((idx, rawLine) in lines.withIndex()) {
-        if (idx > 0) append('\n')
-        val t = rawLine.trim()
-        when {
-            t.startsWith("### ") -> withStyle(SpanStyle(fontWeight = FontWeight.Bold)) {
-                appendInlineMarkdown(t.removePrefix("### "))
-            }
-            t.startsWith("## ") -> withStyle(SpanStyle(fontWeight = FontWeight.Bold)) {
-                appendInlineMarkdown(t.removePrefix("## "))
-            }
-            t.startsWith("# ") -> withStyle(SpanStyle(fontWeight = FontWeight.Bold)) {
-                appendInlineMarkdown(t.removePrefix("# "))
-            }
-            t.startsWith("- ") -> {
-                append("• ")
-                appendInlineMarkdown(t.removePrefix("- "))
-            }
-            else -> appendInlineMarkdown(rawLine)
-        }
-    }
-}
-
-private fun AnnotatedString.Builder.appendInlineMarkdown(text: String) {
-    var i = 0
-    while (i < text.length) {
-        when {
-            text.startsWith("**", i) -> {
-                val end = text.indexOf("**", i + 2)
-                if (end > i + 2) {
-                    withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(text, i + 2, end) }
-                    i = end + 2
-                } else { append(text[i]); i++ }
-            }
-            text.startsWith("*", i) -> {
-                val end = text.indexOf("*", i + 1)
-                if (end > i + 1) {
-                    withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { append(text, i + 1, end) }
-                    i = end + 1
-                } else { append(text[i]); i++ }
-            }
-            text.startsWith("`", i) -> {
-                val end = text.indexOf("`", i + 1)
-                if (end > i + 1) {
-                    withStyle(SpanStyle(fontFamily = FontFamily.Monospace)) { append(text, i + 1, end) }
-                    i = end + 1
-                } else { append(text[i]); i++ }
-            }
-            else -> { append(text[i]); i++ }
-        }
-    }
 }

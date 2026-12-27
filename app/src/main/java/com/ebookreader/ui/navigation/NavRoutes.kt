@@ -9,12 +9,15 @@ sealed class Screen(val route: String) {
     data object BookDetail : Screen("book_detail/{bookId}") {
         fun createRoute(bookId: Long) = "book_detail/$bookId"
     }
-    data object Reader : Screen("reader/{bookId}") {
-        fun createRoute(bookId: Long) = "reader/$bookId"
+    data object Reader : Screen("reader/{bookId}?targetChapter={targetChapter}") {
+        fun createRoute(bookId: Long, targetChapter: String = ""): String =
+            if (targetChapter.isBlank()) "reader/$bookId"
+            else "reader/$bookId?targetChapter=${android.net.Uri.encode(targetChapter)}"
     }
     data object Tags : Screen("tags")
     data object Settings : Screen("settings")
     data object SettingsAi : Screen("settings/ai")
+    data object SettingsPrompts : Screen("settings/prompts")
     data object SettingsTts : Screen("settings/tts")
     data object SettingsRecommend : Screen("settings/recommend")
     data object SettingsStorage : Screen("settings/storage")

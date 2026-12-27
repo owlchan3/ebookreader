@@ -52,6 +52,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.DpRect
 import androidx.compose.ui.unit.dp
@@ -81,6 +82,8 @@ internal fun CustomSelectionOverlay(
     onDismiss: () -> Unit,
     onExtendStart: (DpOffset) -> Unit,
     onExtendEnd: (DpOffset) -> Unit,
+    aiEnabled: Boolean = false,
+    onAskAi: () -> Unit = {},
 ) {
     val density = LocalDensity.current
 
@@ -123,8 +126,8 @@ internal fun CustomSelectionOverlay(
             )
         }
 
-        // 2 行 × 3 列紧凑浮层（6 项带图标与中文标签，兼顾清晰度与防误触）
-        val menuWidth = 224.dp
+        // 2 行紧凑浮层（6 项 3+3；启用 AI 时 4+3，高度与样式保持完全一致）
+        val menuWidth = if (aiEnabled) 266.dp else 224.dp
         val menuHeight = 116.dp
         val menuX = (rect.left + (rect.right - rect.left) / 2 - menuWidth / 2)
             .coerceIn(0.dp, (maxWidth - menuWidth).coerceAtLeast(0.dp))
@@ -187,6 +190,8 @@ internal fun CustomSelectionOverlay(
                     onHighlight = onHighlight,
                     onAnnotate = onAnnotate,
                     onNewChapterTitle = onNewChapterTitle,
+                    aiEnabled = aiEnabled,
+                    onAskAi = onAskAi,
                     modifier = Modifier.pointerInput(Unit) {
                         // 消费卡片内边距/间隙的触摸事件，避免点到按钮缝隙时漏给父层误关闭选区
                         awaitEachGesture {
@@ -208,7 +213,10 @@ internal fun SelectionFloatingMenu(
     onAnnotate: () -> Unit,
     onNewChapterTitle: () -> Unit,
     modifier: Modifier = Modifier,
+    aiEnabled: Boolean = false,
+    onAskAi: () -> Unit = {},
 ) {
+    val itemWidth = if (aiEnabled) 62.dp else 68.dp
     Card(
         modifier = modifier,
         shape = RoundedCornerShape(EBookTheme.radius.floating),
@@ -220,17 +228,21 @@ internal fun SelectionFloatingMenu(
     ) {
         Column(
             modifier = Modifier.padding(horizontal = 6.dp, vertical = EBookTheme.spacing.xs),
+            horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                SelectionActionItem(ArcaneIcons.CopySheets, "复制", onCopy)
-                SelectionActionItem(ArcaneIcons.ShareConstellation, "分享", onShare)
-                SelectionActionItem(ArcaneIcons.OpenTome, "词典", onDictionary)
+                SelectionActionItem(ArcaneIcons.CopySheets, "复制", onCopy, itemWidth)
+                SelectionActionItem(ArcaneIcons.ShareConstellation, "分享", onShare, itemWidth)
+                SelectionActionItem(ArcaneIcons.OpenTome, "词典", onDictionary, itemWidth)
+                if (aiEnabled) {
+                    SelectionActionItem(ArcaneIcons.ArcaneStar, "问 AI", onAskAi, itemWidth)
+                }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                SelectionActionItem(ArcaneIcons.HighlightMarker, "划线", onHighlight)
-                SelectionActionItem(ArcaneIcons.DialogueScroll, "批注", onAnnotate)
-                SelectionActionItem(ArcaneIcons.ChapterHeading, "新建标题", onNewChapterTitle)
+                SelectionActionItem(ArcaneIcons.HighlightMarker, "划线", onHighlight, itemWidth)
+                SelectionActionItem(ArcaneIcons.DialogueScroll, "批注", onAnnotate, itemWidth)
+                SelectionActionItem(ArcaneIcons.ChapterHeading, "新建标题", onNewChapterTitle, itemWidth)
             }
         }
     }
@@ -241,11 +253,12 @@ private fun SelectionActionItem(
     icon: ImageVector,
     label: String,
     onClick: () -> Unit,
+    width: Dp = 68.dp,
 ) {
     val haptic = LocalHapticFeedback.current
     Column(
         modifier = Modifier
-            .width(68.dp)
+            .width(width)
             .clip(RoundedCornerShape(EBookTheme.radius.small))
             .clickable {
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)

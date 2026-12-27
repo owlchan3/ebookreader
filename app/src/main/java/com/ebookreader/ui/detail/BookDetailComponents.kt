@@ -60,7 +60,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import androidx.compose.ui.platform.LocalContext
 import com.ebookreader.domain.model.Book
+import com.ebookreader.ui.common.AppConfirmDialog
 import com.ebookreader.ui.common.ArcaneIcons
 import com.ebookreader.ui.common.BookCover
 import com.ebookreader.ui.common.LiquidDropletSegmentedPill
@@ -81,9 +84,10 @@ internal fun BookDetailHeaderSection(
     onReadClick: () -> Unit,
     onDecomposeAction: () -> Unit,
     topBarClearance: Boolean = false,
-    scrollOffsetPx: Int = 0,
+    scrollOffsetProvider: () -> Int = { 0 },
 ) {
     val bg = EBookTheme.colors.background
+    val context = LocalContext.current
     val swatch = rememberPaperCoverSwatch(book.title)
     val hasStarted = book.currentPage > 0 || book.lastReadTimestamp > 0L || !book.currentLocator.isNullOrEmpty()
     val displayPage = if (hasStarted && book.totalPages > 0) {
@@ -94,15 +98,22 @@ internal fun BookDetailHeaderSection(
     } else 0f
 
     Box(modifier = Modifier.fillMaxWidth().clipToBounds()) {
-        // 氛围渐变头图底衬（随页面上滑 0.4x 视差上移）
+        // 氛围渐变头图底衬（随页面上滑 0.4x 视差上移；在 graphicsLayer 绘制阶段读取偏移，零重组开销）
         Box(
             modifier = Modifier
                 .matchParentSize()
-                .graphicsLayer { translationY = scrollOffsetPx * 0.4f },
+                .graphicsLayer { translationY = scrollOffsetProvider() * 0.4f },
         ) {
             if (book.coverPath != null) {
+                val blurredCoverRequest = remember(book.coverPath) {
+                    ImageRequest.Builder(context)
+                        .data(book.coverPath)
+                        .size(160, 220)
+                        .crossfade(true)
+                        .build()
+                }
                 AsyncImage(
-                    model = book.coverPath,
+                    model = blurredCoverRequest,
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
@@ -403,6 +414,7 @@ internal fun RelatedBookCard(
     onClick: () -> Unit,
     onRemove: () -> Unit,
 ) {
+    var showConfirmRemove by remember(book.id) { mutableStateOf(false) }
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val pressScale by animateFloatAsState(
@@ -458,24 +470,42 @@ internal fun RelatedBookCard(
                 )
             }
         }
-        // 右上角柔和半透明移除按钮，避免裸露红叉贴在封面上产生刺眼杂色
+        // 右上角柔和半透明移除按钮（外层 32.dp 触控热区，内层 20.dp 视觉圆章）
         Box(
             modifier = Modifier
                 .align(Alignment.TopEnd)
-                .padding(4.dp)
-                .size(20.dp)
-                .clip(CircleShape)
-                .background(Color.Black.copy(alpha = 0.36f))
-                .clickable(onClick = onRemove),
+                .size(32.dp)
+                .clickable { showConfirmRemove = true },
             contentAlignment = Alignment.Center,
         ) {
-            Icon(
-                ArcaneIcons.CloseCross,
-                contentDescription = "移除关联",
-                modifier = Modifier.size(12.dp),
-                tint = Color.White,
-            )
+            Box(
+                modifier = Modifier
+                    .size(20.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.42f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    ArcaneIcons.CloseCross,
+                    contentDescription = "移除关联",
+                    modifier = Modifier.size(12.dp),
+                    tint = Color.White,
+                )
+            }
         }
+    }
+    if (showConfirmRemove) {
+        AppConfirmDialog(
+            title = "移除关联书籍",
+            message = "确定要解除与《${book.title}》的关联关系吗？",
+            confirmText = "移除",
+            isDanger = true,
+            onConfirm = {
+                showConfirmRemove = false
+                onRemove()
+            },
+            onDismiss = { showConfirmRemove = false },
+        )
     }
 }
 

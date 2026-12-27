@@ -22,9 +22,11 @@ import com.ebookreader.di.Injector
 import com.ebookreader.domain.model.Book
 import com.ebookreader.domain.model.Keyword
 import com.ebookreader.domain.model.Tag
+import com.ebookreader.domain.prompt.PromptKeys
 import com.ebookreader.domain.repository.BookRepository
 import com.ebookreader.domain.repository.ChatRepository
 import com.ebookreader.domain.repository.KeywordRepository
+import com.ebookreader.domain.repository.PromptPresetRepository
 import com.ebookreader.domain.repository.TagRepository
 import com.ebookreader.ui.recommend.RecommendationItem
 import com.ebookreader.ui.recommend.RecommendationScorer
@@ -48,6 +50,7 @@ class BookDetailViewModel(application: Application) : AndroidViewModel(applicati
     private val apiKeyManager: ApiKeyManager = Injector.apiKeyManager()
     private val chatRepository: ChatRepository = Injector.chatRepository()
     private val deepSeekClient: DeepSeekClient = Injector.deepSeekClient()
+    private val promptPresetRepository: PromptPresetRepository = Injector.promptPresetRepository()
     private val keywordRepository: KeywordRepository = Injector.keywordRepository()
     private val keywordExtractor: KeywordExtractor = Injector.keywordExtractor()
     private val decomposeDao = Injector.appDatabase().bookDecompositionDao()
@@ -136,6 +139,7 @@ class BookDetailViewModel(application: Application) : AndroidViewModel(applicati
     fun reloadBook() {
         if (currentBookId == 0L) return
         viewModelScope.launch {
+            com.ebookreader.ui.reader.ReaderViewModel.awaitPendingSave()
             _book.value = bookRepository.getBookById(currentBookId)
         }
         refreshDecomposeStatus(currentBookId)
@@ -155,6 +159,7 @@ class BookDetailViewModel(application: Application) : AndroidViewModel(applicati
     fun loadBook(bookId: Long) {
         currentBookId = bookId
         reloadBook()
+        Injector.keywordUpgradeManager().prioritizeBookIfNeeded(bookId)
         viewModelScope.launch {
             tagRepository.getTagsForBook(bookId).collect { _tags.value = it }
         }
@@ -181,6 +186,10 @@ class BookDetailViewModel(application: Application) : AndroidViewModel(applicati
             try {
                 val keywords = keywordExtractor.extract(book.id, forceReindex = true)
                 keywordRepository.replaceKeywords(book.id, keywords)
+                apiKeyManager.markKeywordUpgraded(
+                    com.ebookreader.data.ml.KeywordUpgradeManager.CURRENT_VERSION,
+                    book.id,
+                )
             } catch (e: Exception) {
                 _keywordMessage.value = "关键词提取失败：${e.message ?: "未知错误"}"
             } finally {
@@ -234,6 +243,10 @@ class BookDetailViewModel(application: Application) : AndroidViewModel(applicati
                 try {
                     val keywords = keywordExtractor.extract(updated.id, forceReindex = true)
                     keywordRepository.replaceKeywords(updated.id, keywords)
+                    apiKeyManager.markKeywordUpgraded(
+                        com.ebookreader.data.ml.KeywordUpgradeManager.CURRENT_VERSION,
+                        updated.id,
+                    )
                 } catch (_: Exception) {
                     // 关键词提取失败不影响文件替换
                 }
@@ -278,9 +291,11 @@ class BookDetailViewModel(application: Application) : AndroidViewModel(applicati
         )
         val xiu2Client = Xiu2BookSourceClient(getApplication(), "official_sources.json")
 
-        // 种子信号：标签 / 作者 / 书名题材 / 简介关键词 / 正文关键词
-        val seedTags = tagRepository.getTagsForBookSync(seed.id).map { it.name.trim() }
-            .filter { it.isNotBlank() }.toSet()
+        // 一次性批量加载全库「书 → 标签」映射，彻底消除循环内 O(B×T) 级联查库；排除「已阅/置顶」系统标签
+        val allBookTags = tagRepository.getAllBookTags()
+        val seedTags = com.ebookreader.ui.recommend.UserPreferenceProfileBuilder.extractCustomTags(
+            allBookTags[seed.id].orEmpty()
+        )
         val seedAuthor = seed.author.trim()
         val seedTitleKw = keywordExtractor.extractTitleKeywords(seed.title).toSet()
         val seedDescKw = keywordExtractor.extractTitleKeywords(seed.description).toSet()
@@ -300,22 +315,31 @@ class BookDetailViewModel(application: Application) : AndroidViewModel(applicati
         // 本地候选：与种子做五路相关性，排除种子自身
         val allBooks = bookRepository.getAllBooks().first()
         val allKeywords = keywordRepository.getAllKeywordsByBook()
-        // 跨书库文档频率：词 → 含该词的书数；对正文关键词降权主角名/地名、上浮主题词
+        // 跨书库文档频率：词 → 含该词的书数；使用钟形词频权重压低单书专名与全库高频泛词
+        val totalKeywordBooks = allKeywords.size
         val df = HashMap<String, Int>()
         for ((_, kws) in allKeywords) for (kw in kws) {
             df[kw.keyword] = (df[kw.keyword] ?: 0) + 1
         }
-        seedContentKw = seedContentKw.mapValues { (kw, w) -> w * RecommendationScorer.collectionWeight(df[kw] ?: 1) }
-        // 共现语义迁移：对权重极高的关键词，提升与其在同一批书中共现的近邻词权重（词嵌入的轻量离线替代）
+        seedContentKw = seedContentKw.mapValues { (kw, w) ->
+            w * RecommendationScorer.collectionWeight(df[kw] ?: 1, totalKeywordBooks)
+        }
+        // 共现语义迁移：对权重极高的关键词，提升与其在同一批书中共现的近邻词权重（跳过全库泛词）
         val cooccurrenceIndex = RecommendationScorer.buildCooccurrenceIndex(allKeywords)
-        seedContentKw = RecommendationScorer.expandByCooccurrence(seedContentKw, cooccurrenceIndex)
+        seedContentKw = RecommendationScorer.expandByCooccurrence(
+            seed = seedContentKw,
+            index = cooccurrenceIndex,
+            totalBooks = totalKeywordBooks,
+        )
+        val dismissed = apiKeyManager.getDismissedRecommendations()
         val localItems = mutableListOf<RecommendationItem>()
         for (cand in allBooks) {
             if (cand.id == seed.id) continue
-            val candTags = tagRepository.getTagsForBookSync(cand.id).map { it.name.trim() }
-                .filter { it.isNotBlank() }.toSet()
+            val candTags = com.ebookreader.ui.recommend.UserPreferenceProfileBuilder.extractCustomTags(
+                allBookTags[cand.id].orEmpty()
+            )
             val candContentKw = (allKeywords[cand.id]?.associate { it.keyword to it.weight.toDouble() } ?: emptyMap())
-                .mapValues { (kw, w) -> w * RecommendationScorer.collectionWeight(df[kw] ?: 1) }
+                .mapValues { (kw, w) -> w * RecommendationScorer.collectionWeight(df[kw] ?: 1, totalKeywordBooks) }
             val candTitleKw = keywordExtractor.extractTitleKeywords(cand.title).toSet()
             val candDescKw = keywordExtractor.extractTitleKeywords(cand.description).toSet()
             val sim0 = RecommendationScorer.relevance(
@@ -342,7 +366,10 @@ class BookDetailViewModel(application: Application) : AndroidViewModel(applicati
             )
         }
 
-        val onlineItems = fetchOnlineForBook(seed, seedTags, seedAuthor, seedTitleKw, seedDescKw, seedContentKw, bookClient, pixivClient, xiu2Client)
+        val onlineItems = fetchOnlineForBook(
+            seed, seedTags, seedAuthor, seedTitleKw, seedDescKw, seedContentKw,
+            bookClient, pixivClient, xiu2Client, dismissed,
+        )
 
         // 本地/联网统一分数竞争：总数 ≤10；联网保底 3 本（若有）、软上限 6 本（≤60%）
         val maxOnline = 6
@@ -362,6 +389,7 @@ class BookDetailViewModel(application: Application) : AndroidViewModel(applicati
         bookClient: BookRecommendClient,
         pixivClient: PixivClient,
         xiu2Client: Xiu2BookSourceClient,
+        dismissed: Set<String> = emptySet(),
     ): List<RecommendationItem> {
         // 搜索命中的书本身即相关：作者搜索给更高保底分（音译名无法精确匹配也能兜住），题材搜索次之，Pixiv 推荐最低
         data class Pending(val d: Deferred<List<OnlineBook>>, val bonus: Double, val verifyAuthor: Boolean = false)
@@ -375,26 +403,37 @@ class BookDetailViewModel(application: Application) : AndroidViewModel(applicati
                 .distinct().take(6)
             for (q in searchKeywords) {
                 val olQuery = RecommendationScorer.englishSearchTag(q)
-                fire({ bookClient.searchGoogleBooks(q, 12) }, 0.15)
-                fire({ bookClient.searchOpenLibrary(olQuery, 12) }, 0.15)
-                fire({ bookClient.searchDouban(q, 20) }, 0.15)
+                fire({ bookClient.searchGoogleBooks(q, 10) }, 0.15)
+                if (com.ebookreader.data.network.GenreTranslations.hasEnglishQuery(q)) {
+                    fire({ bookClient.searchOpenLibrary(olQuery, 10) }, 0.15)
+                }
+                fire({ bookClient.searchDouban(q, 15) }, 0.15)
+                fire({ bookClient.searchWeRead(q, 8) }, 0.15)
+                fire({ bookClient.searchBangumi(q, 8) }, 0.15)
+                fire({ bookClient.searchAppleBooks(q, 8) }, 0.15)
                 fire({ pixivClient.searchNovels(q, 8) }, 0.15)
-                fire({ xiu2Client.search(q, 8) }, 0.15)
+                fire({ xiu2Client.searchAllParallel(q, perSourceMax = 2) }, 0.15)
             }
             // 书名搜索：在各个源搜索与本书相似/相同的书名（先用书名找到书，再借源的推荐）
             val titleQ = seed.title.trim()
             if (titleQ.isNotBlank()) {
                 fire({ bookClient.searchGoogleBooks(titleQ, 10) }, 0.22)
-                fire({ bookClient.searchOpenLibrary(RecommendationScorer.englishSearchTag(titleQ), 10) }, 0.22)
+                if (com.ebookreader.data.network.GenreTranslations.hasEnglishQuery(titleQ)) {
+                    fire({ bookClient.searchOpenLibrary(RecommendationScorer.englishSearchTag(titleQ), 10) }, 0.22)
+                }
                 fire({ bookClient.searchDouban(titleQ, 15) }, 0.22)
+                fire({ bookClient.searchWeRead(titleQ, 8) }, 0.22)
+                fire({ bookClient.searchBangumi(titleQ, 8) }, 0.22)
+                fire({ bookClient.searchAppleBooks(titleQ, 8) }, 0.22)
                 fire({ pixivClient.searchNovelsByTitle(titleQ, 6) }, 0.12)
-                fire({ xiu2Client.search(titleQ, 8) }, 0.22)
+                fire({ xiu2Client.searchAllParallel(titleQ, perSourceMax = 2) }, 0.22)
             }
             if (seedAuthor.isNotBlank() && RecommendationScorer.isSafeSearchAuthor(seedAuthor)) {
-                fire({ bookClient.searchGoogleBooks(seedAuthor, 12) }, 0.25, verifyAuthor = true)
-                fire({ bookClient.searchOpenLibrary(seedAuthor, 12) }, 0.25, verifyAuthor = true)
+                fire({ bookClient.searchGoogleBooks(seedAuthor, 10) }, 0.25, verifyAuthor = true)
                 fire({ bookClient.searchDouban(seedAuthor, 15) }, 0.25, verifyAuthor = true)
-                fire({ xiu2Client.search(seedAuthor, 8) }, 0.25, verifyAuthor = true)
+                fire({ bookClient.searchWeRead(seedAuthor, 8) }, 0.25, verifyAuthor = true)
+                fire({ bookClient.searchAppleBooks(seedAuthor, 8) }, 0.25, verifyAuthor = true)
+                fire({ xiu2Client.searchAllParallel(seedAuthor, perSourceMax = 2) }, 0.25, verifyAuthor = true)
             }
             fire({ pixivClient.recommendedNovels(6) }, 0.05)
         }
@@ -405,6 +444,7 @@ class BookDetailViewModel(application: Application) : AndroidViewModel(applicati
         val books = mutableListOf<Pair<OnlineBook, Double>>()
         for (p in pending) {
             for (b in p.d.await()) {
+                if (b.key in dismissed) continue
                 if ("${b.title}|${b.author}" == seedKey) continue
                 // 作者搜索只保留「真同作者」，过滤「搜作者名却回来书名命中」的噪声（此前会带 0.25 保底分挤进结果）
                 if (p.verifyAuthor && !RecommendationScorer.sameAuthor(seedAuthor, b.author)) continue
@@ -443,6 +483,7 @@ class BookDetailViewModel(application: Application) : AndroidViewModel(applicati
             relatedPending.flatMap { (d, bonus) -> d.await().map { it to bonus } }
         }
         for ((b, bonus) in related) {
+            if (b.key in dismissed) continue
             if ("${b.title}|${b.author}" == seedKey) continue
             if (!seen.add("${b.title}|${b.author}")) continue
             if (!RecommendationScorer.qualityGatePass(b)) continue
@@ -487,12 +528,13 @@ class BookDetailViewModel(application: Application) : AndroidViewModel(applicati
             )
         }
 
-        // 每源限额，防单源霸榜（轻量）
+        // 每源限额，防单源霸榜（覆盖新增的微信读书/Bangumi/Apple Books/新网文源）
         fun cap(prefix: String, n: Int) =
             items.filter { it.dismissKey.startsWith(prefix) }.sortedByDescending { it.score }.take(n)
-        val known = listOf("db:", "gb:", "ol:", "pixiv:", "qd:", "jj:", "sf:")
-        return cap("db:", 5) + cap("gb:", 5) + cap("ol:", 5) + cap("pixiv:", 2) +
-            cap("qd:", 3) + cap("jj:", 3) + cap("sf:", 3) +
+        val known = listOf("db:", "wr:", "bgm:", "ab:", "gb:", "ol:", "pg:", "pixiv:", "qd:", "jj:", "sf:", "zh:", "cwm:", "hx:", "td:")
+        return cap("db:", 4) + cap("wr:", 4) + cap("bgm:", 4) + cap("ab:", 4) +
+            cap("gb:", 4) + cap("ol:", 3) + cap("pg:", 2) + cap("pixiv:", 2) +
+            cap("qd:", 3) + cap("jj:", 3) + cap("sf:", 3) + cap("zh:", 2) + cap("cwm:", 2) + cap("hx:", 2) + cap("td:", 2) +
             items.filter { item -> known.none { item.dismissKey.startsWith(it) } }
     }
 
@@ -562,9 +604,15 @@ class BookDetailViewModel(application: Application) : AndroidViewModel(applicati
                     _isGeneratingDesc.value = false
                     return@launch
                 }
-                val prompt = "以下是一本书前1000字的内容：\n\n$sample"
-                val systemPrompt = "你是一个专业的图书编辑。根据提供的书籍内容片段，提取或推断出一段简洁的书籍简介（100字以内，中文）。只返回简介本身，不要包含任何前缀或解释。"
-                val result = deepSeekClient.complete(prompt, systemPrompt)
+                val rendered = promptPresetRepository.resolveTemplate(
+                    PromptKeys.BOOK_DESCRIPTION_GENERATE,
+                    mapOf(
+                        "book_title" to book.title,
+                        "author" to book.author.ifBlank { "未知" },
+                        "sample" to sample,
+                    ),
+                )
+                val result = deepSeekClient.complete(rendered.userPrompt, rendered.systemPrompt)
                 result.onSuccess { desc ->
                     onResult(desc)
                 }

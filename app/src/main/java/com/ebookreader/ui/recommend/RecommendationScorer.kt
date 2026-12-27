@@ -4,6 +4,9 @@ import com.ebookreader.data.network.GenreTranslations
 import com.ebookreader.data.network.OnlineBook
 import com.ebookreader.data.network.PreferredGenre
 import com.ebookreader.domain.model.Keyword
+import kotlin.math.exp
+import kotlin.math.ln
+import kotlin.math.pow
 
 /**
  * 推荐打分纯逻辑（主推荐页与单本书推荐共用）。
@@ -11,14 +14,18 @@ import com.ebookreader.domain.model.Keyword
  */
 object RecommendationScorer {
 
-    /** 推荐画像（供联网题材/关键词/作者命中打分）。 */
+    /** 推荐画像（供联网题材/关键词/标签/作者命中打分与负反馈衰减）。 */
     data class Profile(
         val preferredGenres: List<PreferredGenre>,   // 用户手动输入的偏好题材（带权重）
         val topKeywords: List<Pair<String, Double>>, // 自动提取的题材 -> 权重，降序
         val topAuthors: List<String>,
+        val topTags: List<Pair<String, Double>> = emptyList(), // 用户高喜爱度自定义标签 -> 权重
+        val topAuthorWeights: Map<String, Double> = emptyMap(),
+        val authorPenalties: Map<String, Double> = emptyMap(), // 负反馈作者惩罚（<= 0）
+        val tagPenalties: Map<String, Double> = emptyMap(),    // 负反馈题材/标签惩罚（<= 0）
     )
 
-    /** 命中题材得分 + 返回命中的最高分题材名（用于推荐理由），并加热度分与语言优先。 */
+    /** 命中题材得分 + 返回命中的最高分题材名（用于推荐理由），并加热度分、语言优先与负反馈衰减。 */
     fun scoreCandidate(
         title: String,
         description: String,
@@ -26,8 +33,9 @@ object RecommendationScorer {
         popularity: Double,
         profile: Profile,
         searchTag: String?,
+        author: String = "",
     ): Pair<Double, String?> {
-        val text = title + description + tags.joinToString(" ")
+        val text = "$title $description ${tags.joinToString(" ")}"
         // 语言优先：简体 > 繁体 > 其他语言
         var score = languageBoost(title + description)
         var topGenre: String? = null
@@ -38,6 +46,14 @@ object RecommendationScorer {
                 if (g.weight > topContribution) { topContribution = g.weight; topGenre = g.name }
             }
         }
+        val maxTag = profile.topTags.maxOfOrNull { it.second } ?: 1.0
+        for ((tag, w) in profile.topTags) {
+            if (genreMatches(text, tag)) {
+                val c = (w / maxTag) * 0.75
+                score += c
+                if (c > topContribution) { topContribution = c; topGenre = tag }
+            }
+        }
         val maxAuto = profile.topKeywords.maxOfOrNull { it.second } ?: 1.0
         for ((kw, w) in profile.topKeywords) {
             if (genreMatches(text, kw)) {
@@ -46,28 +62,75 @@ object RecommendationScorer {
                 if (c > topContribution) { topContribution = c; topGenre = kw }
             }
         }
+        // 同热门作者加成
+        val cleanAuthor = author.trim()
+        if (cleanAuthor.isNotBlank() && cleanAuthor != "未知作者") {
+            val authorWeight = profile.topAuthorWeights[cleanAuthor]
+                ?: if (cleanAuthor in profile.topAuthors) 0.7 else 0.0
+            if (authorWeight > 0.0) {
+                score += 0.55 * authorWeight
+            }
+        }
         // 搜索 tag 命中：直接视为命中（题材搜索据此过滤），并作为推荐理由
         if (searchTag != null && genreMatches(text, searchTag)) {
-            score += 1.0
-            topGenre = searchTag
+            score += 0.9
+            if (topGenre == null) topGenre = searchTag
         }
-        // 热度加分（优先热门/经典）
-        score += popularity * 0.15
+        // 负反馈衰减（作者 + 命中标签/搜索词）
+        score += computeNegativePenalty(cleanAuthor, tags, searchTag, text, profile)
+        // 热度加分（温和封顶，防单源靠热度碾压相关度）
+        score += (popularity.coerceIn(0.0, 5.0)) * 0.12
         return score to topGenre
+    }
+
+    /** 计算候选书命中的负反馈惩罚总分（<= 0，封顶 -2.0）。 */
+    fun computeNegativePenalty(
+        author: String,
+        tags: Collection<String>,
+        searchTag: String?,
+        text: String,
+        profile: Profile,
+    ): Double {
+        var penalty = 0.0
+        val cleanAuthor = author.trim()
+        if (cleanAuthor.isNotBlank()) {
+            penalty += profile.authorPenalties[cleanAuthor] ?: 0.0
+        }
+        var tagPenaltySum = 0.0
+        var tagPenaltyHits = 0
+        for ((negTag, negScore) in profile.tagPenalties) {
+            val hit = (searchTag != null && searchTag == negTag) ||
+                tags.any { it.equals(negTag, ignoreCase = true) || genreMatches(it, negTag) } ||
+                genreMatches(text, negTag)
+            if (hit) {
+                tagPenaltySum += negScore
+                tagPenaltyHits++
+            }
+        }
+        if (tagPenaltyHits > 0) {
+            // 多个负面标签同时命中时温和封顶，避免单书断崖掉分
+            penalty += tagPenaltySum.coerceAtLeast(-1.2)
+        }
+        return penalty.coerceIn(-2.0, 0.0)
     }
 
     // ── 来源信誉 + 评分可信度（软排序）+ 低质硬门控 ──
 
     /** 来源信誉基线（无评分的源靠它兜底）。 */
     fun sourceBaseline(source: String): Double = when (source) {
+        "微信读书" -> 0.62
         "Google Books" -> 0.60
-        "豆瓣" -> 0.55
-        "Open Library" -> 0.50
+        "Bangumi" -> 0.60
+        "Apple Books" -> 0.60
+        "豆瓣" -> 0.58
+        "Gutenberg" -> 0.55
         "Pixiv" -> 0.55
         "起点" -> 0.55
         "晋江" -> 0.55
         "菠萝包" -> 0.55
-        else -> 0.25
+        "纵横", "刺猬猫", "红袖", "塔读" -> 0.52
+        "Open Library" -> 0.50
+        else -> 0.30
     }
 
     /** 书籍质量分（0~1）：来源基线 + 评分可信度 + 元数据加成，封顶 1.0。 */
@@ -75,20 +138,21 @@ object RecommendationScorer {
         var q = sourceBaseline(b.source)
         val rating = b.rating?.toDoubleOrNull()
         when (b.source) {
-            // Google 评分 0~5，人数从 popularity(log10(人数+1)) 反解，对数加权
-            "Google Books" -> {
+            // 5 分制（Google Books / Apple Books），按评分人数对数置信度加权
+            "Google Books", "Apple Books" -> {
                 if (rating != null && rating > 0) {
                     val count = Math.pow(10.0, b.popularity) - 1.0
-                    val conf = (Math.log10(count + 1.0) / Math.log10(50.0)).coerceIn(0.0, 1.0)
+                    val conf = (Math.log10(count + 1.0) / Math.log10(50.0)).coerceIn(0.25, 1.0)
                     q += 0.35 * (rating / 5.0) * conf
                 }
             }
-            // 豆瓣 10 分制
-            "豆瓣" -> {
+            // 10 分制（豆瓣 / Bangumi / 微信读书）
+            "豆瓣", "Bangumi", "微信读书" -> {
                 if (rating != null && rating > 0) q += 0.35 * (rating / 10.0)
             }
         }
-        if (!b.description.isNullOrBlank()) q += 0.05
+        if (!b.description.isNullOrBlank() && b.description.length >= 15) q += 0.05
+        if (!b.coverUrl.isNullOrBlank()) q += 0.03
         return q.coerceIn(0.0, 1.0)
     }
 
@@ -133,11 +197,29 @@ object RecommendationScorer {
         return if (hasTraditional) 0.5 else 1.0
     }
 
-    // ── 单本书推荐：本地/联网统一相关性 ──
+    // ── 单本书推荐 & 本地四路融合：钟形词频 + 共现扩展 ──
 
-    /** 跨书库文档频率权重：df 越大（越多书含此词）越是通用主题词，权重越高；
-     *  df=1 的专名（主角名/地名）压低，避免污染相似度。 */
-    fun collectionWeight(df: Int): Double = Math.log(1.0 + df)
+    /**
+     * 中频优先钟形跨书库词频权重（修复旧版 `ln(1 + df)` 偏向全库高频泛词的问题）：
+     * - 极小书库（`totalBooks <= 3`）：返回平坦权重 `1.0`，避免少量书共享题材词被误杀；
+     * - `df <= 1`（孤立专名/主角名）：压低至 `0.15`；
+     * - `df >= 2` 且 `df / totalBooks <= 0.35`（中频细分题材词甜蜜区）：平滑 IDF × 上升沿，权重最高；
+     * - `df / totalBooks > 0.35`（跨书泛词如「主角/世界/时候」）：强二次衰减压至 `0.05` 附近。
+     */
+    fun collectionWeight(df: Int, totalBooks: Int = 0): Double {
+        if (totalBooks <= 3) return 1.0
+        if (df <= 1) return 0.15
+        val clampedDf = df.coerceAtMost(totalBooks)
+        val ratio = (clampedDf.toDouble() / totalBooks.toDouble()).coerceIn(0.0, 1.0)
+        val idf = ln(1.0 + (totalBooks - clampedDf + 0.5) / (clampedDf + 0.5))
+        val rise = 1.0 - exp(-clampedDf.toDouble() / 2.0)
+        val highFreqDecay = if (ratio <= 0.35) {
+            1.0
+        } else {
+            ((1.0 - ratio) / 0.65).coerceAtLeast(0.0).pow(2.5)
+        }
+        return (idf * rise * highFreqDecay).coerceIn(0.05, 3.5)
+    }
 
     /** 书名互相包含（归一化、长度≥2）：同人书名通常含原作书名，是强相关信号。 */
     fun titleContainment(a: String, b: String): Boolean {
@@ -160,7 +242,7 @@ object RecommendationScorer {
     /** 对高权重关键词做共现扩展（查询扩展）：
      *  权重 ≥ maxWeight×minWeightFraction 的词 K，找「含 K 的书集」Jaccard 相似 ≥ jaccardMin 的近邻，
      *  按 K 权重 × 相似度 × decay 注入近邻权重（取 topM）。近邻不覆盖原词、不替换已有词。
-     *  只对极高权重词迁移，避免「主角/男主」这类万能词与谁都共现而污染。 */
+     *  当 `totalBooks > 3` 时自动跳过 `df / totalBooks > 0.35` 的全库高频泛词，杜绝泛词污染。 */
     fun expandByCooccurrence(
         seed: Map<String, Double>,
         index: Map<String, Set<Long>>,
@@ -168,19 +250,22 @@ object RecommendationScorer {
         jaccardMin: Double = 0.25,
         topM: Int = 5,
         decay: Double = 0.4,
+        totalBooks: Int = 0,
     ): Map<String, Double> {
         if (seed.isEmpty() || index.isEmpty()) return seed
         val maxW = seed.values.maxOrNull() ?: return seed
         if (maxW <= 0.0) return seed
         val threshold = maxW * minWeightFraction
+        val maxAllowedDf = if (totalBooks > 3) (totalBooks * 0.35).toInt().coerceAtLeast(2) else Int.MAX_VALUE
         val out = seed.toMutableMap()
         for ((kw, w) in seed) {
             if (w < threshold) continue
             val books = index[kw] ?: continue
-            if (books.size <= 1) continue
+            if (books.size <= 1 || books.size > maxAllowedDf) continue
             val neighbors = ArrayList<Pair<String, Double>>()
             for ((other, otherBooks) in index) {
                 if (other == kw || other in out) continue
+                if (otherBooks.size > maxAllowedDf) continue
                 val inter = books.intersect(otherBooks).size
                 if (inter == 0) continue
                 val union = books.size + otherBooks.size - inter
@@ -193,6 +278,116 @@ object RecommendationScorer {
             }
         }
         return out
+    }
+
+    /** 本地推荐四路融合结果（附可读推荐理由与命中题材列表，供负反馈记录使用）。 */
+    data class LocalFusionScore(
+        val score: Double,
+        val reason: String,
+        val matchedTags: List<String>,
+    )
+
+    /**
+     * 主推荐页本地四路融合评分：
+     * - 自定义标签相似度（0.35）
+     * - 正文关键词加权余弦（0.30）
+     * - 同作者匹配（0.20）
+     * - 书名 + 简介题材词重叠（0.15）
+     * 当种子池无标签或无简介词时自动对可用通道重归一化；未读/在读给 1.25× 加成，已阅/读完降权 0.35×（保留老书重温机会）。
+     */
+    fun scoreLocalFusion(
+        seedTagWeights: Map<String, Double>,
+        seedKeywordWeights: Map<String, Double>,
+        seedAuthors: Set<String>,
+        seedMetaWords: Set<String>,
+        candTags: Set<String>,
+        candKeywords: Map<String, Double>,
+        candAuthor: String,
+        candMetaWords: Set<String>,
+        isReadOrFinished: Boolean,
+        isSeedBook: Boolean,
+        profile: Profile,
+    ): LocalFusionScore {
+        val tagSim = if (seedTagWeights.isNotEmpty() && candTags.isNotEmpty()) {
+            val total = seedTagWeights.values.sum().coerceAtLeast(1e-9)
+            val hit = candTags.sumOf { seedTagWeights[it] ?: 0.0 }
+            (hit / total).coerceIn(0.0, 1.0)
+        } else 0.0
+
+        val kwSim = weightedCosine(seedKeywordWeights, candKeywords)
+
+        val cleanAuthor = candAuthor.trim()
+        val authorMatch = cleanAuthor.isNotBlank() && cleanAuthor != "未知作者" &&
+            (seedAuthors.any { sameAuthor(it, cleanAuthor) } || profile.topAuthors.any { sameAuthor(it, cleanAuthor) })
+        val authorSim = if (authorMatch) 1.0 else 0.0
+
+        val metaSim = jaccard(seedMetaWords, candMetaWords)
+
+        // 按种子侧实际可用的信号通道动态重归一化权重，避免无标签书库整体分值坍塌
+        var activeWeight = 0.0
+        var weightedSum = 0.0
+        if (seedTagWeights.isNotEmpty()) { activeWeight += 0.35; weightedSum += 0.35 * tagSim }
+        if (seedKeywordWeights.isNotEmpty()) { activeWeight += 0.30; weightedSum += 0.30 * kwSim }
+        activeWeight += 0.20; weightedSum += 0.20 * authorSim
+        if (seedMetaWords.isNotEmpty()) { activeWeight += 0.15; weightedSum += 0.15 * metaSim }
+
+        var score = if (activeWeight > 0.0) weightedSum / activeWeight else 0.0
+
+        // 未读/在读优先，已阅保留重温机会（降权但不硬过滤）
+        score *= if (isReadOrFinished) 0.35 else 1.25
+        // 种子书自身打折，让相似但未当过种子的书上浮
+        if (isSeedBook) score *= 0.2
+
+        // 施加负反馈惩罚（按比例衰减，避免压成负数）
+        val negPenalty = computeNegativePenalty(
+            author = cleanAuthor,
+            tags = candTags,
+            searchTag = null,
+            text = candMetaWords.joinToString(" "),
+            profile = profile,
+        )
+        if (negPenalty < 0.0) {
+            score = (score + negPenalty * 0.25).coerceAtLeast(0.0)
+        }
+
+        // 生成可读推荐理由 + 记录关联题材（供后续负反馈学习）
+        val matchedTagList = candTags.filter { it in seedTagWeights }
+            .sortedByDescending { seedTagWeights[it] ?: 0.0 }
+        val matchedKwList = candKeywords.entries.mapNotNull { (k, w) ->
+            seedKeywordWeights[k]?.let { sw -> k to (sw * w) }
+        }.sortedByDescending { it.second }.take(2).map { it.first }
+
+        val reasons = mutableListOf<String>()
+        if (matchedTagList.isNotEmpty()) {
+            reasons.add("标签 ${matchedTagList.take(2).joinToString("、") { "「$it」" }}")
+        }
+        if (matchedKwList.isNotEmpty()) {
+            reasons.add("关键词 ${matchedKwList.joinToString("、") { "「$it」" }}")
+        }
+        if (authorMatch) reasons.add("同作者")
+        if (reasons.isEmpty() && metaSim > 0.0) {
+            val shared = seedMetaWords.intersect(candMetaWords).take(2)
+            if (shared.isNotEmpty()) reasons.add("题材 ${shared.joinToString("、") { "「$it」" }}")
+        }
+        val reason = if (reasons.isEmpty()) "偏好匹配" else reasons.joinToString(" · ")
+        val genresForFeedback = (matchedTagList + matchedKwList).distinct().take(4)
+
+        return LocalFusionScore(score = score, reason = reason, matchedTags = genresForFeedback)
+    }
+
+    /** 加权余弦相似度（0 ~ 1），比简单点积更抗关键词数量差异。 */
+    fun weightedCosine(a: Map<String, Double>, b: Map<String, Double>): Double {
+        if (a.isEmpty() || b.isEmpty()) return 0.0
+        var dot = 0.0
+        var normA = 0.0
+        var normB = 0.0
+        for ((k, v) in a) {
+            normA += v * v
+            b[k]?.let { bv -> dot += v * bv }
+        }
+        for (v in b.values) normB += v * v
+        val denom = kotlin.math.sqrt(normA * normB)
+        return if (denom < 1e-9) 0.0 else (dot / denom).coerceIn(0.0, 1.0)
     }
 
     /** 五路信号相关性（0~1）：标签 0.35 / 作者 0.20 / 书名题材 0.10 / 简介关键词 0.20 / 正文关键词 0.15。 */

@@ -66,20 +66,17 @@ public class RenditionScrollState(
         // positions and any discontinuous move through the publication adjusts those positions.
         if (firstPage == lastPage) {
             // Set the page that will become visible to the right scroll position.
+            // EBookReader patch (模块 G)：当相邻章 WebView 尚未完成 onCreated（scrollController == null）时，
+            // 不再直接 return available 吞掉整次滑动手势（诗集一章一页快速连续滑动时极易触发锁死）；
+            // 放行交由 Pager 翻章，正向章首默认在 scroll=0，反向待 onDocumentResized 补齐贴尾。
             when {
                 available > 0 -> {
                     val prevPage = pageOnTheLeftOrTop(firstPage.index)
-                    prevPage?.let {
-                        val success = scrollWebviewToEdge(prevPage, max = true)
-                        if (!success) return available
-                    }
+                    prevPage?.let { scrollWebviewToEdge(prevPage, max = true) }
                 }
                 else -> {
                     val nextPage = pageOnTheRightOrBottom(firstPage.index)
-                    nextPage?.let {
-                        val success = scrollWebviewToEdge(nextPage, max = false)
-                        if (!success) return available
-                    }
+                    nextPage?.let { scrollWebviewToEdge(nextPage, max = false) }
                 }
             }
         }
@@ -148,8 +145,10 @@ public class RenditionScrollState(
     }
 
     private fun consumeInWebview(targetPage: Int, available: Float): Float {
+        // EBookReader patch (模块 G)：WebView 尚未创建完成时返回 0f，将手势交给外层 Pager 翻章，
+        // 避免快速连续跨章滑动（如诗集一章一页）被吞掉 delta 导致无法翻页。
         val scrollController = pageStates[targetPage].scrollController.value
-            ?: return available // WebView is not ready, consume everything.
+            ?: return 0f
 
         return -scrollController.scrollBy(-available.mainAxisOffset).mainAxisValue
     }

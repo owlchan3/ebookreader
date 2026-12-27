@@ -17,6 +17,8 @@ import org.readium.r2.shared.publication.services.PositionsService
 import org.readium.r2.shared.publication.services.isProtected
 import org.readium.r2.shared.publication.services.isRestricted
 import org.readium.r2.shared.util.Try
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * Creates components to render a reflowable Web publication.
@@ -81,6 +83,7 @@ public class ReflowableWebRenditionFactory private constructor(
         initialLocation: ReflowableWebGoLocation? = null,
         readingOrder: List<Link> = publication.readingOrder,
         positionsService: PositionsService = this.positionsService,
+        positionCounts: List<Int>? = null,
     ): Try<ReflowableWebRenditionState, Error> {
         // TODO: enable apps not to disable selection when publication is protected
 
@@ -91,8 +94,15 @@ public class ReflowableWebRenditionFactory private constructor(
             )
         }
 
-        val positionNumbers = positionsService.positionsByReadingOrder()
-            .map { it.size }
+        // EBookReader patch (模块 F)：优先复用调用方缓存的逐章 position 计数，完全跳过全书 Locator 生成；
+        // 缓存缺失时也把 positionsByReadingOrder()（长书需分配/复制数万个 Locator）挪到 Default 线程，绝不阻塞主线程。
+        val positionNumbers = positionCounts
+            ?.takeIf { it.size == readingOrder.size }
+            ?.map { it.coerceAtLeast(1) }
+            ?: withContext(Dispatchers.Default) {
+                positionsService.positionsByReadingOrder()
+                    .map { it.size.coerceAtLeast(1) }
+            }
 
         val resourceItems = (publication.readingOrder + publication.resources - readingOrder.toSet()).map {
             ReflowableWebPublication.Item(

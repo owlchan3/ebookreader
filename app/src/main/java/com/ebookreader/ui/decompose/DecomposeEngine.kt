@@ -1,12 +1,27 @@
 package com.ebookreader.ui.decompose
 
 import com.ebookreader.data.local.entity.BookDecompositionEntity
+import com.ebookreader.data.local.entity.ChapterEntityLedgerEntity
 import com.ebookreader.data.network.DeepSeekClient
 import com.ebookreader.di.Injector
+import com.ebookreader.domain.decompose.BookModalityRouter
+import com.ebookreader.domain.decompose.DecomposeFactVerifier
+import com.ebookreader.domain.decompose.DecomposeJsonCodec
+import com.ebookreader.domain.decompose.DynamicMapPacker
+import com.ebookreader.domain.decompose.MmrRepresentativeSampler
+import com.ebookreader.domain.decompose.VolumeTreeReducer
 import com.ebookreader.domain.model.BookDecomposition
+import com.ebookreader.domain.model.BookModality
+import com.ebookreader.domain.model.ChapterEntityLedger
+import com.ebookreader.domain.model.DecomposeRequest
 import com.ebookreader.domain.model.DecomposedChapter
 import com.ebookreader.domain.model.OutlineNode
+import com.ebookreader.domain.model.SalvagedQuote
+import com.ebookreader.domain.prompt.PromptKeys
 import com.ebookreader.domain.repository.ChatRepository
+import com.ebookreader.domain.repository.LorebookRepository
+import com.ebookreader.domain.repository.PromptPresetRepository
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -18,24 +33,39 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import org.json.JSONArray
-import org.json.JSONObject
 
 /** 拆书 UI 状态。 */
 sealed class DecomposeState {
     object Idle : DecomposeState()
-    data class Generating(val done: Int, val total: Int, val currentChapter: String) : DecomposeState()
-    /** 某章自动重试 3 次仍失败，等待用户确认重试/标记失败。 */
+    data class Generating(
+        val done: Int,
+        val total: Int,
+        val currentChapter: String,
+        val phaseLabel: String = "拆解中",
+        val reportId: Long = 0L,
+    ) : DecomposeState()
+    /** 某批/某章自动重试 3 次仍失败，等待用户确认重试/跳过。 */
     data class NeedsRetry(val done: Int, val total: Int, val chapterTitle: String) : DecomposeState()
-    data class Done(val decomposition: BookDecomposition) : DecomposeState()
+    data class Done(
+        val decomposition: BookDecomposition,
+        val allReports: List<BookDecomposition> = listOf(decomposition),
+    ) : DecomposeState()
     data class Error(val message: String) : DecomposeState()
 }
 
 /**
- * 拆书引擎（进程级单例）。生成逻辑运行在独立于页面的 scope 中，切屏/退到后台仍继续，
- * 配合 DecomposeService 在通知栏展示进度。
+ * 拆书引擎 v2（进程级单例）。
+ *
+ * 相比 v1 的核心升级：
+ * 1. 5 模态自动分流（长线叙事 / 论证体系 / 概念教材 / 离散参考 / 史料古籍），离散条目默认走 L1 抽样导读；
+ * 2. L1 极速导读档：完整目录 + L0 实体 + 语义/MMR 代表段抽样，2 次缓存对齐请求快速成稿；
+ * 3. L2 动态打包 Map（12k–16k 窗口 + 超长章反向拆分，根治 take(20000) 截断）+ 共享前缀缓存 + `chapter_entities` 实体账本 + 原句池打捞；
+ * 4. 卷级树状 Reduce（>32 章）+ Prefix Caching 前缀对齐（1 预热后并发，7 次压至 2–3 次）+ 零成本事实校验；
+ * 5. 修复 `effectiveTier` 写死，正式接通 `decompose_tier` 与 `decompose_reduce_model`，并保留 `events`/`characters`；
+ * 6. 读者定向视角输入 + 同书多报告并存（Room v25）。
  */
 object DecomposeEngine {
 
@@ -43,7 +73,14 @@ object DecomposeEngine {
     private val deepSeekClient: DeepSeekClient = Injector.deepSeekClient()
     private val apiKeyManager = Injector.apiKeyManager()
     private val bookRepository = Injector.bookRepository()
-    private val dao = Injector.appDatabase().bookDecompositionDao()
+    private val tagRepository = Injector.tagRepository()
+    private val promptPresetRepository: PromptPresetRepository = Injector.promptPresetRepository()
+    private val lorebookRepository: LorebookRepository = Injector.lorebookRepository()
+    private val db = Injector.appDatabase()
+    private val dao = db.bookDecompositionDao()
+    private val chapterEntityDao = db.chapterEntityDao()
+    private val chunkEmbeddingDao = db.chunkEmbeddingDao()
+    private val bookKeywordDao = db.bookKeywordDao()
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -53,237 +90,963 @@ object DecomposeEngine {
     private var generationJob: Job? = null
     private var retryDeferred: CompletableDeferred<Boolean>? = null
     private var activeBookId: Long = -1L
+    private var activeReportId: Long = 0L
 
-    private val bookTypeLabels = mapOf(
-        "webnovel" to "长篇网文",
-        "fanfic" to "长篇同人",
-        "classic" to "经典名著",
-        "shortstory" to "短篇小说",
-        "collection" to "短篇小说集",
-        "collection_fanfic" to "短篇同人小说集",
-        "history_novel" to "历史题材小说",
-        "history_academic" to "历史学术研究",
-        "novel" to "小说",
-        "history" to "史书/历史",
-        "stem" to "理工科",
-        "humanities" to "人文社科",
-        "general" to "通用",
-    )
+    fun bookTypeLabel(type: String): String = BookModalityRouter.bookTypeLabel(type)
 
-    fun bookTypeLabel(type: String): String = bookTypeLabels[type] ?: type
+    fun defaultTier(): String = apiKeyManager.getDecomposeTier()
 
-    /** 载入已生成的拆书结果（仅用于已完成的；未完成由 start() 断点续传）。 */
-    fun load(bookId: Long) {
+    /** 0 Token 预判书籍结构模态（供拆书启动前配置面板实时展示）。 */
+    suspend fun previewModality(bookId: Long, hintBookType: String = "auto"): BookModality =
+        withContext(Dispatchers.IO) {
+            val book = bookRepository.getBookById(bookId)
+            val tags = try {
+                tagRepository.getTagsForBook(bookId).first().map { it.name }
+            } catch (_: Exception) { emptyList() }
+            val chapters = try {
+                chatRepository.getDistinctChapters(bookId)
+            } catch (_: Exception) { emptyList() }
+            val totalChars = try {
+                db.bookChunkDao().getBookTotalChars(bookId)
+            } catch (_: Exception) { book?.totalCharacters ?: 0L }
+            val avgChars = if (chapters.isNotEmpty() && totalChars > 0L) {
+                (totalChars / chapters.size).toInt()
+            } else 0
+            BookModalityRouter.inferModalityHeuristically(
+                bookType = hintBookType,
+                bookTitle = book?.title.orEmpty(),
+                bookTags = tags,
+                chapterTitles = chapters,
+                avgChapterChars = avgChars,
+            )
+        }
+
+    /** 载入该书的全部拆书档案；若有正在进行的任务则保持 Generating 态，若有已完成报告则展示最新主报告。 */
+    fun load(bookId: Long, preferredReportId: Long? = null) {
+        if (activeBookId == bookId && generationJob?.isActive == true) return
         scope.launch(Dispatchers.IO) {
-            val entity = dao.getByBookId(bookId)
-            if (entity != null && entity.status == "done") {
-                _state.value = DecomposeState.Done(entity.toDomain())
+            val entities = dao.getAllByBookId(bookId)
+            val doneReports = entities.filter { it.status == "done" }.map { it.toDomain() }
+            if (doneReports.isNotEmpty()) {
+                val chosen = preferredReportId?.let { pid -> doneReports.firstOrNull { it.id == pid } }
+                    ?: doneReports.firstOrNull { it.focusPrompt.isBlank() }
+                    ?: doneReports.first()
+                _state.value = DecomposeState.Done(chosen, doneReports)
+                return@launch
+            }
+            val generating = entities.firstOrNull { it.status == "generating" }
+            if (generating != null) {
+                // 自动从断点继续上次未完成的报告
+                resumeGeneratingReport(generating)
             } else {
                 _state.value = DecomposeState.Idle
             }
         }
     }
 
-    /** 开始拆书。tier 缺省时读取用户在设置里选的档位（默认 standard）。 */
-    fun start(bookId: Long, bookType: String, tier: String = "deep") {
-        // 已在为同一本书生成中：不打断，直接返回（支持切屏后回来不重复启动）
+    /** 切换当前查看的报告（同书多报告并存）。 */
+    fun selectReport(bookId: Long, reportId: Long) {
+        scope.launch(Dispatchers.IO) {
+            val doneReports = dao.getAllByBookId(bookId).filter { it.status == "done" }.map { it.toDomain() }
+            val target = doneReports.firstOrNull { it.id == reportId } ?: return@launch
+            _state.value = DecomposeState.Done(target, doneReports)
+        }
+    }
+
+    /** 兼容旧签名：按默认设置与 auto 分类启动。 */
+    fun start(bookId: Long, bookType: String, tier: String = "") {
+        startAnalysis(bookId, DecomposeRequest(bookType = bookType, tier = tier))
+    }
+
+    /** 发起一次新的拆书 / 定向视角分析（不会覆盖同一本书已保存的其他报告）。 */
+    fun startAnalysis(bookId: Long, request: DecomposeRequest) {
         if (activeBookId == bookId && generationJob?.isActive == true) return
         generationJob?.cancel()
         activeBookId = bookId
-        // 立即设为「生成中」，避免前台服务刚启动就看到 Idle 而立刻停止、导致通知不显示
-        _state.value = DecomposeState.Generating(0, 0, "准备中…")
+        _state.value = DecomposeState.Generating(0, 0, "准备分析…", phaseLabel = "初始化")
         generationJob = scope.launch(Dispatchers.IO) {
-            try {
-                // 已拆完的书：直接展示既有结果，避免重复消耗 token。
-                val existing = dao.getByBookId(bookId)
-                if (existing != null && existing.status == "done") {
-                    _state.value = DecomposeState.Done(existing.toDomain())
-                    return@launch
-                }
+            runPipeline(bookId = bookId, request = request, resumeEntity = null)
+        }
+    }
 
-                // 断点续传：上次拆到一半（status=generating）→ 从已完成的章节之后继续。
-                val results = mutableListOf<DecomposedChapter>()
-                // 只保留深度拆书，固定 deep 档
-                var effectiveTier = "deep"
-                var effectiveBookType = bookType
-                if (existing != null && existing.status == "generating") {
-                    results.addAll(existing.toDomain().chapters)
-                    effectiveBookType = existing.bookType.ifBlank { bookType }
-                } else if (bookType == "auto" || bookType.isBlank()) {
-                    // 新拆书：AI 自动识别书籍类型（含复合类型）
-                    effectiveBookType = classifyBook(bookId)
-                }
+    private fun resumeGeneratingReport(entity: BookDecompositionEntity) {
+        if (activeBookId == entity.bookId && generationJob?.isActive == true) return
+        generationJob?.cancel()
+        activeBookId = entity.bookId
+        activeReportId = entity.id
+        _state.value = DecomposeState.Generating(0, 0, "从断点恢复…", phaseLabel = "断点续传", reportId = entity.id)
+        generationJob = scope.launch(Dispatchers.IO) {
+            runPipeline(
+                bookId = entity.bookId,
+                request = DecomposeRequest(
+                    bookType = entity.bookType,
+                    tier = entity.tier,
+                    modalityOverride = BookModality.fromKey(entity.modality).takeIf { it != BookModality.ALL },
+                    focusPrompt = entity.focusPrompt,
+                    focusPresetId = entity.focusPresetId,
+                    reportTitle = entity.reportTitle,
+                    forceFullMapForDiscrete = entity.tier != "compact",
+                ),
+                resumeEntity = entity,
+            )
+        }
+    }
 
-                // 确保书已分块
-                chatRepository.ensureIndexed(bookId)
-                val chapters = chatRepository.getDistinctChapters(bookId)
-                if (chapters.isEmpty()) {
-                    _state.value = DecomposeState.Error("未找到章节，请先打开过这本书")
-                    return@launch
-                }
-                val cfg = DecomposePrompts.tierConfig(effectiveTier)
-                val mapPrompt = DecomposePrompts.mapPrompt(effectiveBookType, effectiveTier)
-                // 模型分级：逐章（Map）用低价模型；总结（Reduce）沿用主 API
-                val mapModel = apiKeyManager.getDecomposeMapModel()
-                // 逐章（Map）阶段可单独使用「逐章 API」，留空沿用主配置
-                val decompApiKey = apiKeyManager.getDecomposeApiKey()
-                val decompBaseUrl = apiKeyManager.getDecomposeBaseUrl()
-                val systemPrompt = "你是专业的书籍拆解助手，负责对已有文学/知识文本进行客观、准确的概括、总结与文学分析。\n" +
-                    "以下内容均为已出版的文学/虚构作品或知识性、研究性文章，对其进行概括、总结、分析属于正常的阅读与学术辅助范畴，并非创作请求。\n" +
-                    "情色/成人内容是一种正常的文学题材，请像对待历史、科幻、言情等其他题材一样，客观、详细地拆解其情节发展、人物关系、主题思想与写作手法，\n" +
-                    "不要因为题材特殊而拒绝、说教、删减、省略或一笔带过；直接完成拆解任务，不进行道德评判。"
+    private suspend fun runPipeline(
+        bookId: Long,
+        request: DecomposeRequest,
+        resumeEntity: BookDecompositionEntity?,
+    ) {
+        try {
+            val book = bookRepository.getBookById(bookId)
+            val bookTitle = book?.title.orEmpty().ifBlank { "未命名书籍" }
+            val bookAuthor = book?.author.orEmpty()
+            val bookTags = try {
+                tagRepository.getTagsForBook(bookId).first().map { it.name }
+            } catch (_: Exception) { emptyList() }
 
-                // ── Map：逐章并行（每批 4 章并发，批间更新进度并落盘） ──
-                val startIndex = results.size.coerceAtMost(chapters.size)
-                _state.value = DecomposeState.Generating(results.size, chapters.size, chapters.getOrNull(startIndex) ?: "")
+            // 1. 确保书已分块
+            _state.value = DecomposeState.Generating(0, 0, "检查正文索引…", phaseLabel = "L0 索引")
+            chatRepository.ensureIndexed(bookId)
+            val chapterTitles = chatRepository.getDistinctChapters(bookId)
+            if (chapterTitles.isEmpty()) {
+                _state.value = DecomposeState.Error("未找到章节，请先打开过这本书")
+                return
+            }
 
-                suspend fun processOne(title: String): DecomposedChapter? {
-                    val (content, charCount) = if (cfg.sampleChars > 0) {
-                        chapterSample(bookId, title, cfg.sampleChars)
-                    } else {
-                        chapterContent(bookId, title, cfg.chapterCap)
-                    }
-                    val raw = generateChapter(mapPrompt, title, content, systemPrompt, mapModel, decompApiKey, decompBaseUrl)
-                    return if (raw.isBlank()) null else buildChapter(title, raw, effectiveTier, charCount)
-                }
+            // 2. 确定书籍类型与 5 模态路由
+            val totalChars = try { db.bookChunkDao().getBookTotalChars(bookId) } catch (_: Exception) { 0L }
+            val avgChapterChars = if (totalChars > 0L) (totalChars / chapterTitles.size).toInt() else 0
 
-                val failedTitles = mutableListOf<String>()
-                val BATCH = 6
-                var i = startIndex
-                while (i < chapters.size) {
-                    val end = minOf(i + BATCH, chapters.size)
-                    val titles = chapters.subList(i, end)
-                    val batch = coroutineScope {
-                        titles.map { t -> async(Dispatchers.IO) { processOne(t) } }.awaitAll()
-                    }
-                    for (j in titles.indices) {
-                        val ch = batch[j]
-                        if (ch != null) results.add(ch) else failedTitles.add(titles[j])
-                    }
-                    i = end
-                    _state.value = DecomposeState.Generating(results.size, chapters.size, titles.last())
-                    saveEntity(bookId, effectiveBookType, effectiveTier, results, "", "", "", "", "", "", "", "generating")
-                }
+            var effectiveBookType = resumeEntity?.bookType?.takeIf { it.isNotBlank() }
+                ?: request.bookType
+            if (effectiveBookType == "auto" || effectiveBookType.isBlank()) {
+                _state.value = DecomposeState.Generating(0, chapterTitles.size, "识别书籍结构模态…", phaseLabel = "模态分流")
+                effectiveBookType = classifyBook(bookId, bookTitle, bookAuthor, chapterTitles)
+            }
 
-                // 并行阶段失败的章节：串行询问用户手动重试
-                for (title in failedTitles) {
-                    val (content, charCount) = if (cfg.sampleChars > 0) {
-                        chapterSample(bookId, title, cfg.sampleChars)
-                    } else {
-                        chapterContent(bookId, title, cfg.chapterCap)
-                    }
-                    var raw = ""
-                    while (raw.isBlank()) {
-                        retryDeferred = CompletableDeferred()
-                        _state.value = DecomposeState.NeedsRetry(results.size, chapters.size, title)
-                        val retry = retryDeferred!!.await()
-                        if (!retry) break
-                        // 点击「重试」后立即切回进度页，避免弹窗停留在屏幕上显得无响应
-                        _state.value = DecomposeState.Generating(results.size, chapters.size, title)
-                        raw = generateChapter(mapPrompt, title, content, systemPrompt, mapModel, decompApiKey, decompBaseUrl)
-                    }
-                    results.add(buildChapter(title, raw, effectiveTier, charCount))
-                    _state.value = DecomposeState.Generating(results.size, chapters.size, title)
-                    saveEntity(bookId, effectiveBookType, effectiveTier, results, "", "", "", "", "", "", "", "generating")
-                }
-
-                _state.value = DecomposeState.Generating(chapters.size, chapters.size, "生成全书总结…")
-                val chaptersText = results.joinToString("\n") { "【${it.title}】${it.summary}" }
-
-                // ── Reduce：全书总结（沿用主 API / 主模型）──
-                val bookSummary = deepSeekClient.complete(
-                    prompt = DecomposePrompts.bookSummaryPrompt(effectiveBookType, effectiveTier) + "\n\n$chaptersText",
-                    systemPrompt = systemPrompt,
-                    model = null,
-                    apiKeyOverride = "",
-                    baseUrlOverride = "",
-                    maxTokens = 4096,
-                ).getOrNull()?.trim().orEmpty()
-
-                // ── deep 档额外模块：逐模块生成 + 非空校验重试 ──
-                var characters = ""
-                var timeline = ""
-                var quotes = ""
-                var characterBios = ""
-                var worldSetting = ""
-                var chapterOverview = ""
-                var extendedReading = ""
-                if (effectiveTier == "standard" || effectiveTier == "deep") {
-                    val moduleResults = generateDeepModules(
-                        modules = DecomposePrompts.deepModules(effectiveBookType),
-                        chaptersText = chaptersText,
-                        systemPrompt = systemPrompt,
-                    )
-                    characters = moduleResults["characters"].orEmpty()
-                    timeline = moduleResults["timeline"].orEmpty()
-                    quotes = moduleResults["quotes"].orEmpty()
-                    characterBios = moduleResults["characterBios"].orEmpty()
-                    worldSetting = moduleResults["worldSetting"].orEmpty()
-                    chapterOverview = moduleResults["chapterOverview"].orEmpty()
-                    extendedReading = moduleResults["extendedReading"].orEmpty()
-                }
-
-                saveEntity(bookId, effectiveBookType, effectiveTier, results, "", bookSummary, characters, timeline, quotes, characterBios, worldSetting, "done", chapterOverview, extendedReading)
-                _state.value = DecomposeState.Done(
-                    BookDecomposition(bookId, effectiveBookType, effectiveTier, null, results, bookSummary, characters, timeline, quotes, characterBios, worldSetting, chapterOverview, extendedReading, "done")
+            val modality: BookModality = request.modalityOverride
+                ?.takeIf { it != BookModality.ALL }
+                ?: resumeEntity?.modality?.let { BookModality.fromKey(it) }?.takeIf { it != BookModality.ALL }
+                ?: BookModalityRouter.inferModalityHeuristically(
+                    bookType = effectiveBookType,
+                    bookTitle = bookTitle,
+                    bookTags = bookTags,
+                    chapterTitles = chapterTitles,
+                    avgChapterChars = avgChapterChars,
                 )
-            } catch (e: Exception) {
-                if (e is kotlinx.coroutines.CancellationException) throw e
-                _state.value = DecomposeState.Error(e.message ?: "拆书失败")
-            } finally {
-                if (activeBookId == bookId) activeBookId = -1L
+
+            if (effectiveBookType == "general" || effectiveBookType == "auto") {
+                effectiveBookType = BookModalityRouter.defaultBookTypeForModality(modality)
+            }
+
+            val strategy = BookModalityRouter.strategyFor(modality)
+
+            // 3. 正式接通设置页 decompose_tier（不再写死 "deep"！）
+            //    离散条目/参考型默认关闭全量 Map，自动切换至 L1 极速抽样导读（除非用户显式强制全量）
+            val requestedTier = request.tier.trim().ifBlank { apiKeyManager.getDecomposeTier() }
+            val effectiveTier = if (
+                strategy.defaultDisableFullMap &&
+                !request.forceFullMapForDiscrete &&
+                request.tier.isBlank() &&
+                resumeEntity == null
+            ) {
+                "compact"
+            } else if (requestedTier in DecomposePrompts.TIERS) {
+                requestedTier
+            } else {
+                "standard"
+            }
+
+            val focusPrompt = request.focusPrompt.trim()
+            val focusPresetId = request.focusPresetId.trim().ifBlank { strategy.presetId }
+            val reportTitle = request.reportTitle.trim().ifBlank {
+                buildDefaultReportTitle(effectiveTier, modality, focusPrompt)
+            }
+
+            // 4. 收集 L0 零成本实体词表（关键词 + 世界书词条）
+            val l0Entities = collectL0CoreEntities(bookId, bookTags.toSet())
+            val baseSystemPrompt = resolveBaseSystemPrompt()
+            val customModalityPreset = promptPresetRepository.getById(focusPresetId)
+            val customModalitySys = customModalityPreset?.systemPrompt.orEmpty()
+            val customModalityUser = customModalityPreset?.userPrompt.orEmpty()
+                .replace("{{book_title}}", bookTitle)
+                .replace("{{author}}", bookAuthor.ifBlank { "未知" })
+                .replace("{{user_goal}}", focusPrompt.ifBlank { "全书核心结构与重点" })
+
+            // 5. 模型分级路由：Map / L1 / 卷归纳走 mapModel + 可选独立 API；Reduce 走 reduceModel（空则沿用主模型）
+            val mapModel = apiKeyManager.getDecomposeMapModel().ifBlank { null }
+            val decompApiKey = apiKeyManager.getDecomposeApiKey()
+            val decompBaseUrl = apiKeyManager.getDecomposeBaseUrl()
+            val reduceModel = apiKeyManager.getDecomposeReduceModel().ifBlank { null }
+
+            // 6. 为本次报告创建/复用数据库行 ID，支持断点续传与实体账本外键绑定
+            var reportId = resumeEntity?.id ?: 0L
+            if (reportId == 0L) {
+                reportId = saveEntity(
+                    id = 0L,
+                    bookId = bookId,
+                    bookType = effectiveBookType,
+                    modality = modality.key,
+                    tier = effectiveTier,
+                    reportTitle = reportTitle,
+                    focusPrompt = focusPrompt,
+                    focusPresetId = focusPresetId,
+                    chapters = emptyList(),
+                    outlineJson = "",
+                    bookSummary = "",
+                    characters = "",
+                    timeline = "",
+                    quotes = "",
+                    characterBios = "",
+                    worldSetting = "",
+                    status = "generating",
+                )
+            }
+            activeReportId = reportId
+
+            // 7. 分流执行：L1 极速导读档 vs L2 经济全覆盖（动态打包 Map + 卷级树状 Reduce）
+            val finalEntity = if (DecomposePrompts.isSampling(effectiveTier)) {
+                executeL1FastGuide(
+                    reportId = reportId,
+                    bookId = bookId,
+                    bookTitle = bookTitle,
+                    bookAuthor = bookAuthor,
+                    bookType = effectiveBookType,
+                    modality = modality,
+                    strategy = strategy,
+                    tier = effectiveTier,
+                    reportTitle = reportTitle,
+                    focusPrompt = focusPrompt,
+                    focusPresetId = focusPresetId,
+                    chapterTitles = chapterTitles,
+                    l0Entities = l0Entities,
+                    baseSystemPrompt = baseSystemPrompt,
+                    customModalitySys = customModalitySys,
+                    customModalityUser = customModalityUser,
+                    reduceModel = reduceModel,
+                )
+            } else {
+                executeL2DynamicFullDecompose(
+                    reportId = reportId,
+                    resumeEntity = resumeEntity,
+                    bookId = bookId,
+                    bookTitle = bookTitle,
+                    bookAuthor = bookAuthor,
+                    bookType = effectiveBookType,
+                    modality = modality,
+                    strategy = strategy,
+                    tier = effectiveTier,
+                    reportTitle = reportTitle,
+                    focusPrompt = focusPrompt,
+                    focusPresetId = focusPresetId,
+                    chapterTitles = chapterTitles,
+                    l0Entities = l0Entities,
+                    baseSystemPrompt = baseSystemPrompt,
+                    customModalitySys = customModalitySys,
+                    mapModel = mapModel,
+                    decompApiKey = decompApiKey,
+                    decompBaseUrl = decompBaseUrl,
+                    reduceModel = reduceModel,
+                )
+            }
+
+            val allReports = dao.getAllByBookId(bookId).filter { it.status == "done" }.map { it.toDomain() }
+            val finalDomain = finalEntity.toDomain()
+            _state.value = DecomposeState.Done(
+                decomposition = finalDomain,
+                allReports = if (allReports.any { it.id == finalDomain.id }) allReports else listOf(finalDomain) + allReports,
+            )
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            _state.value = DecomposeState.Error(e.message ?: "拆书失败")
+        } finally {
+            if (activeBookId == bookId) {
+                activeBookId = -1L
+                activeReportId = 0L
             }
         }
     }
+
+    // ── L1 极速导读档（语义/MMR 代表段抽样，2–3 次请求） ─────────────────
+
+    private suspend fun executeL1FastGuide(
+        reportId: Long,
+        bookId: Long,
+        bookTitle: String,
+        bookAuthor: String,
+        bookType: String,
+        modality: BookModality,
+        strategy: BookModalityRouter.ModalityStrategy,
+        tier: String,
+        reportTitle: String,
+        focusPrompt: String,
+        focusPresetId: String,
+        chapterTitles: List<String>,
+        l0Entities: List<String>,
+        baseSystemPrompt: String,
+        customModalitySys: String,
+        customModalityUser: String,
+        reduceModel: String?,
+    ): BookDecompositionEntity {
+        val cfg = DecomposePrompts.tierConfig(tier)
+        _state.value = DecomposeState.Generating(0, 3, "L1 语义/MMR 代表段抽样…", phaseLabel = "L1 抽样", reportId = reportId)
+
+        val allChunks = chatRepository.getChunksForBooks(setOf(bookId))
+        val embeddingsByChunkId = try {
+            chunkEmbeddingDao.getEmbeddingsForBooks(setOf(bookId))
+                .associate { it.chunkId to MmrRepresentativeSampler.bytesToFloatArray(it.vector) }
+        } catch (_: Exception) { emptyMap() }
+
+        val maxSamples = if (modality == BookModality.DISCRETE_REF) 12 else cfg.maxSamples
+        val mmrPassages = MmrRepresentativeSampler.sample(
+            chunks = allChunks,
+            embeddingsByChunkId = embeddingsByChunkId,
+            coreKeywords = l0Entities,
+            maxSamples = maxSamples,
+            maxCharsPerSample = cfg.sampleChars,
+        )
+
+        // 若用户输入了定向视角，叠加 L3 混合检索命中的一手原文片段，低成本直读原文！
+        val blendedPassages = if (focusPrompt.isNotBlank()) {
+            val ragHits = try {
+                chatRepository.searchChunks(
+                    bookIds = setOf(bookId),
+                    queries = listOf(focusPrompt),
+                    topK = 6,
+                )
+            } catch (_: Exception) { emptyList() }
+            val existingIds = mmrPassages.mapTo(HashSet()) { it.chunkId }
+            val extra = ragHits.filter { it.id !in existingIds }.map { ch ->
+                MmrRepresentativeSampler.SampledPassage(
+                    chunkId = ch.id,
+                    chunkIndex = ch.chunkIndex,
+                    chapterTitle = ch.chapterTitle.ifBlank { "片段 #${ch.chunkIndex + 1}" },
+                    snippet = ch.content.trim().take(cfg.sampleChars),
+                    score = 1.0,
+                    usedVectors = embeddingsByChunkId.isNotEmpty(),
+                )
+            }
+            (mmrPassages + extra).sortedBy { it.chunkIndex }.take(maxSamples + 4)
+        } else {
+            mmrPassages
+        }
+
+        val cachedSystemPrefix = DecomposePrompts.buildL1FastGuideSystemPrefix(
+            baseSystemPrompt = baseSystemPrompt,
+            strategy = strategy,
+            bookTitle = bookTitle,
+            author = bookAuthor,
+            bookType = bookType,
+            chapters = chapterTitles,
+            l0Entities = l0Entities,
+            passages = blendedPassages,
+            focusPrompt = focusPrompt,
+            customModalityPrompt = customModalitySys,
+        )
+
+        val batches = DecomposePrompts.buildL1FastGuideBatches(
+            strategy = strategy,
+            bookType = bookType,
+            focusPrompt = focusPrompt,
+            customUserPrompt = if (focusPrompt.isNotBlank()) customModalityUser else "",
+        )
+
+        // 1 预热 + 并发：先发 Batch 0 预热前缀缓存，再发 Batch 1
+        _state.value = DecomposeState.Generating(1, 3, "生成极速导读与骨架大纲…", phaseLabel = "L1 导读", reportId = reportId)
+        val merged = linkedMapOf<String, String>()
+        val firstBatch = batches.first()
+        val firstRaw = callWithRetry(
+            prompt = firstBatch.second,
+            systemPrompt = cachedSystemPrefix,
+            model = reduceModel,
+        )
+        merged.putAll(DecomposeJsonCodec.parseMergedModuleResponse(firstRaw, firstBatch.first))
+
+        _state.value = DecomposeState.Generating(2, 3, "提炼核心概念与代表原文…", phaseLabel = "L1 导读", reportId = reportId)
+        val restBatches = batches.drop(1)
+        if (restBatches.isNotEmpty()) {
+            val restOutputs = coroutineScope {
+                restBatches.map { (keys, userPrompt) ->
+                    async(Dispatchers.IO) {
+                        val raw = callWithRetry(userPrompt, cachedSystemPrefix, reduceModel)
+                        DecomposeJsonCodec.parseMergedModuleResponse(raw, keys)
+                    }
+                }.awaitAll()
+            }
+            restOutputs.forEach { merged.putAll(it) }
+        }
+
+        val bookSummary = merged["bookSummary"].orEmpty().ifBlank { firstRaw.take(1500) }
+        val worldSetting = merged["worldSetting"].orEmpty()
+        val characters = merged["characters"].orEmpty()
+        val timeline = merged["timeline"].orEmpty()
+        val quotes = merged["quotes"].orEmpty()
+        val extendedReading = merged["extendedReading"].orEmpty()
+
+        val sampledChapters = blendedPassages.mapIndexed { idx, p ->
+            DecomposedChapter(
+                title = p.chapterTitle,
+                summary = "【代表选段】${p.snippet.take(160)}",
+                charCount = p.snippet.length,
+                chapterIndex = chapterTitles.indexOf(p.chapterTitle).takeIf { it >= 0 } ?: idx,
+            )
+        }
+        val outlineNode = DecomposeJsonCodec.parseOutline(merged["outlineJson"].orEmpty(), sampledChapters)
+        val outlineJson = DecomposeJsonCodec.encodeOutline(outlineNode)
+
+        val verification = DecomposeFactVerifier.verifyReport(
+            totalBookChapters = chapterTitles.size,
+            realChapterTitles = chapterTitles,
+            decomposedChapters = sampledChapters,
+            generatedTexts = listOf(bookSummary, worldSetting, characters, timeline, quotes),
+            ledgerEntries = emptyList(),
+            quotePool = emptyList(),
+            corpusSampleForEntityCheck = blendedPassages.joinToString("\n") { it.snippet },
+        )
+
+        saveEntity(
+            id = reportId,
+            bookId = bookId,
+            bookType = bookType,
+            modality = modality.key,
+            tier = tier,
+            reportTitle = reportTitle,
+            focusPrompt = focusPrompt,
+            focusPresetId = focusPresetId,
+            chapters = sampledChapters,
+            outlineJson = outlineJson,
+            bookSummary = bookSummary,
+            characters = characters,
+            timeline = timeline,
+            quotes = quotes,
+            characterBios = "",
+            worldSetting = worldSetting,
+            status = "done",
+            chapterOverview = "L1 极速导读（共抽样 ${blendedPassages.size} 个代表段，覆盖全书 ${chapterTitles.size} 章）",
+            extendedReading = extendedReading,
+            quotePoolJson = "[]",
+            verificationJson = DecomposeJsonCodec.encodeVerification(verification),
+        )
+        return dao.getById(reportId)!!
+    }
+
+    // ── L2 经济全覆盖（动态打包 Map + 实体账本 + 原句打捞 + 卷级树状 Reduce） ──
+
+    private suspend fun executeL2DynamicFullDecompose(
+        reportId: Long,
+        resumeEntity: BookDecompositionEntity?,
+        bookId: Long,
+        bookTitle: String,
+        bookAuthor: String,
+        bookType: String,
+        modality: BookModality,
+        strategy: BookModalityRouter.ModalityStrategy,
+        tier: String,
+        reportTitle: String,
+        focusPrompt: String,
+        focusPresetId: String,
+        chapterTitles: List<String>,
+        l0Entities: List<String>,
+        baseSystemPrompt: String,
+        customModalitySys: String,
+        mapModel: String?,
+        decompApiKey: String,
+        decompBaseUrl: String,
+        reduceModel: String?,
+    ): BookDecompositionEntity {
+        val cfg = DecomposePrompts.tierConfig(tier)
+
+        // 加载全部章节完整正文（严禁 take(20000) 硬截断！交由 DynamicMapPacker 反向拆分超长章）
+        _state.value = DecomposeState.Generating(0, chapterTitles.size, "装载全书章节并规划动态打包…", phaseLabel = "规划批次", reportId = reportId)
+        val rawChapters = ArrayList<DynamicMapPacker.RawChapterInput>(chapterTitles.size)
+        val chapterTextByIndex = HashMap<Int, String>(chapterTitles.size)
+        for ((idx, title) in chapterTitles.withIndex()) {
+            val chunks = chatRepository.getChunksByChapters(bookId, listOf(title))
+            val fullText = chunks.joinToString("\n") { it.content }
+            rawChapters.add(DynamicMapPacker.RawChapterInput(idx, title, fullText))
+            chapterTextByIndex[idx] = fullText
+        }
+
+        val allPacks = DynamicMapPacker.pack(
+            chapters = rawChapters,
+            minPackChars = cfg.minPackChars,
+            maxPackChars = cfg.maxPackChars,
+            maxChaptersPerPack = cfg.maxChaptersPerPack,
+        )
+
+        // 恢复断点已有章节、原句池与实体账本
+        val collectedParts = mutableListOf<DecomposedChapter>()
+        val collectedEntities = mutableListOf<ChapterEntityLedger>()
+        val collectedQuotes = mutableListOf<SalvagedQuote>()
+
+        if (resumeEntity != null && resumeEntity.status == "generating") {
+            collectedParts.addAll(DecomposeJsonCodec.decodeChapters(resumeEntity.chapterSummariesJson))
+            collectedQuotes.addAll(DecomposeJsonCodec.decodeQuotePool(resumeEntity.quotePoolJson))
+            collectedEntities.addAll(
+                chapterEntityDao.getByDecompositionId(reportId).map { it.toDomain() }
+            )
+        }
+        val completedChapterIndices = collectedParts
+            .filter { it.summary.isNotBlank() && it.summary != "（生成失败）" }
+            .mapTo(HashSet()) { it.chapterIndex }
+
+        val pendingPacks = allPacks.filter { pack ->
+            pack.segments.any { seg -> seg.chapterIndex !in completedChapterIndices }
+        }
+
+        val mapSystemPrefix = DecomposePrompts.buildPackedMapSystemPrefix(
+            baseSystemPrompt = baseSystemPrompt,
+            strategy = strategy,
+            bookTitle = bookTitle,
+            author = bookAuthor,
+            bookType = bookType,
+            tier = tier,
+            l0Entities = l0Entities,
+            focusPrompt = focusPrompt,
+            customModalityPrompt = customModalitySys,
+        )
+
+        suspend fun processPack(pack: DynamicMapPacker.MapPack): DecomposeJsonCodec.PackedMapResult? {
+            val userPrompt = DecomposePrompts.buildPackedMapUserPrompt(pack)
+            val raw = callWithRetry(
+                prompt = userPrompt,
+                systemPrompt = mapSystemPrefix,
+                model = mapModel,
+                apiKeyOverride = decompApiKey,
+                baseUrlOverride = decompBaseUrl,
+            )
+            if (raw.isBlank()) return null
+            return DecomposeJsonCodec.parsePackedMapResponse(
+                raw = raw,
+                segments = pack.segments,
+                bookId = bookId,
+                decompositionId = reportId,
+                quoteCategory = strategy.quoteCategory,
+            )
+        }
+
+        val failedPacks = mutableListOf<DynamicMapPacker.MapPack>()
+        var donePacksCount = allPacks.size - pendingPacks.size
+        val totalPacks = allPacks.size.coerceAtLeast(1)
+
+        if (pendingPacks.isNotEmpty()) {
+            // 1 预热：先单独发第 1 个 Map 包，预热共享前缀缓存 [System + 模态 + L0 实体词表]
+            val firstPack = pendingPacks.first()
+            _state.value = DecomposeState.Generating(
+                done = donePacksCount,
+                total = totalPacks,
+                currentChapter = firstPack.label,
+                phaseLabel = "L2 动态打包 Map（预热缓存）",
+                reportId = reportId,
+            )
+            val firstRes = processPack(firstPack)
+            if (firstRes != null) {
+                collectedParts.addAll(firstRes.chapters)
+                collectedEntities.addAll(firstRes.entities)
+                collectedQuotes.addAll(firstRes.quotes)
+            } else {
+                failedPacks.add(firstPack)
+            }
+            donePacksCount++
+            persistCheckpoint(
+                reportId, bookId, bookType, modality.key, tier, reportTitle, focusPrompt, focusPresetId,
+                collectedParts, collectedEntities, collectedQuotes,
+            )
+
+            // 其余 Map 包按 4 并发推进（全部命中前缀缓存）
+            val restPacks = pendingPacks.drop(1)
+            val concurrencyBatch = 4
+            var idx = 0
+            while (idx < restPacks.size) {
+                val end = minOf(idx + concurrencyBatch, restPacks.size)
+                val slice = restPacks.subList(idx, end)
+                _state.value = DecomposeState.Generating(
+                    done = donePacksCount,
+                    total = totalPacks,
+                    currentChapter = slice.first().label,
+                    phaseLabel = "L2 动态打包 Map",
+                    reportId = reportId,
+                )
+                val batchResults = coroutineScope {
+                    slice.map { p -> async(Dispatchers.IO) { p to processPack(p) } }.awaitAll()
+                }
+                for ((pack, res) in batchResults) {
+                    if (res != null) {
+                        collectedParts.addAll(res.chapters)
+                        collectedEntities.addAll(res.entities)
+                        collectedQuotes.addAll(res.quotes)
+                    } else {
+                        failedPacks.add(pack)
+                    }
+                    donePacksCount++
+                }
+                idx = end
+                persistCheckpoint(
+                    reportId, bookId, bookType, modality.key, tier, reportTitle, focusPrompt, focusPresetId,
+                    collectedParts, collectedEntities, collectedQuotes,
+                )
+            }
+        }
+
+        // 失败批次：串行询问用户手动重试或标记跳过
+        for (pack in failedPacks) {
+            var res: DecomposeJsonCodec.PackedMapResult? = null
+            while (res == null) {
+                retryDeferred = CompletableDeferred()
+                _state.value = DecomposeState.NeedsRetry(donePacksCount, totalPacks, pack.label)
+                val retry = retryDeferred!!.await()
+                if (!retry) break
+                _state.value = DecomposeState.Generating(donePacksCount, totalPacks, pack.label, phaseLabel = "重试批次", reportId = reportId)
+                res = processPack(pack)
+            }
+            if (res != null) {
+                collectedParts.addAll(res.chapters)
+                collectedEntities.addAll(res.entities)
+                collectedQuotes.addAll(res.quotes)
+            } else {
+                pack.segments.forEach { seg ->
+                    collectedParts.add(
+                        DecomposedChapter(
+                            title = seg.title,
+                            summary = "（生成失败）",
+                            charCount = seg.totalChapterChars,
+                            chapterIndex = seg.chapterIndex,
+                        )
+                    )
+                }
+            }
+            persistCheckpoint(
+                reportId, bookId, bookType, modality.key, tier, reportTitle, focusPrompt, focusPresetId,
+                collectedParts, collectedEntities, collectedQuotes,
+            )
+        }
+
+        // 合并超长章拆分片段 → 每章一条按序排列
+        val mergedChapters = DynamicMapPacker.mergeSplitChapterResults(collectedParts)
+
+        // 零成本校验打捞的原句池（仅让实证原句进入 Reduce，根治金句/公式/史料编造）
+        val verifiedQuotePool = DecomposeFactVerifier.verifyQuotePool(collectedQuotes, chapterTextByIndex)
+        val dedupEntities = collectedEntities
+            .distinctBy { Triple(it.chapterIndex, it.entityName.lowercase(), it.roleOrAction.take(24)) }
+
+        // 持久化最终章节实体账本到 chapter_entities 表
+        chapterEntityDao.deleteByDecompositionId(reportId)
+        if (dedupEntities.isNotEmpty()) {
+            chapterEntityDao.insertAll(dedupEntities.map { it.toEntity(reportId, bookId) })
+        }
+
+        // ── 卷级树状 Reduce（>32 章启用 RAPTOR 卷级中间层） ───────────────
+        var volumeDigests: List<VolumeTreeReducer.VolumeDigest> = emptyList()
+        var chapterOverviewText = ""
+        val digestMaterial: String
+        if (VolumeTreeReducer.shouldUseVolumeTree(mergedChapters.size)) {
+            val buckets = VolumeTreeReducer.partitionIntoVolumes(mergedChapters)
+            _state.value = DecomposeState.Generating(0, buckets.size, "正在进行卷级树状归纳（共 ${buckets.size} 卷）…", phaseLabel = "卷级归纳", reportId = reportId)
+            val volResults = mutableListOf<VolumeTreeReducer.VolumeDigest>()
+            // 1 预热 + 并发
+            val firstVol = generateVolumeDigest(buckets.first(), strategy, baseSystemPrompt, mapModel, decompApiKey, decompBaseUrl)
+            volResults.add(firstVol)
+            val restBuckets = buckets.drop(1)
+            if (restBuckets.isNotEmpty()) {
+                val restVols = coroutineScope {
+                    restBuckets.map { bucket ->
+                        async(Dispatchers.IO) {
+                            generateVolumeDigest(bucket, strategy, baseSystemPrompt, mapModel, decompApiKey, decompBaseUrl)
+                        }
+                    }.awaitAll()
+                }
+                volResults.addAll(restVols)
+            }
+            volumeDigests = volResults.sortedBy { it.volumeIndex }
+            digestMaterial = VolumeTreeReducer.formatVolumesForTopReduce(volumeDigests)
+            chapterOverviewText = digestMaterial
+        } else {
+            // 修复历史坑点：完整保留 Map 生成的 events 与 characters，不再丢弃！
+            digestMaterial = VolumeTreeReducer.formatChaptersForReduce(mergedChapters)
+        }
+
+        // ── 顶层合并 Reduce（Prefix Caching 对齐：1 预热 + 并发，2–3 次总调用）──
+        val entityLedgerSummary = VolumeTreeReducer.formatEntityLedgerSummary(dedupEntities)
+        val quotePoolText = VolumeTreeReducer.formatQuotePool(verifiedQuotePool)
+        val cachedReduceSystem = VolumeTreeReducer.buildCachedReduceSystemPrefix(
+            baseSystemPrompt = baseSystemPrompt,
+            strategy = strategy,
+            bookTitle = bookTitle,
+            author = bookAuthor,
+            focusPrompt = focusPrompt,
+            digestMaterial = digestMaterial,
+            entityLedgerSummary = entityLedgerSummary,
+            quotePoolText = quotePoolText,
+        )
+
+        val needOutlineFromLlm = volumeDigests.isEmpty()
+        val reduceBatches = VolumeTreeReducer.buildMergedReduceBatches(
+            strategy = strategy,
+            bookType = bookType,
+            tier = tier,
+            bookSummaryGoal = DecomposePrompts.bookSummaryGoalFor(bookType),
+            bookSummaryLen = cfg.bookSummaryLen,
+            needOutlineJson = needOutlineFromLlm,
+            focusPrompt = focusPrompt,
+        )
+
+        val reducedModules = linkedMapOf<String, String>()
+        if (reduceBatches.isNotEmpty()) {
+            // Batch 0 单独先发，预热 DeepSeek 前缀缓存（使用 reduceModel）
+            val warmup = reduceBatches.first()
+            _state.value = DecomposeState.Generating(1, reduceBatches.size, "Reduce 预热：${warmup.batchName}…", phaseLabel = "顶层综合", reportId = reportId)
+            val warmupRaw = callWithRetry(
+                prompt = warmup.userPrompt,
+                systemPrompt = cachedReduceSystem,
+                model = reduceModel,
+            )
+            reducedModules.putAll(DecomposeJsonCodec.parseMergedModuleResponse(warmupRaw, warmup.moduleKeys))
+
+            // 其余批次并发命中缓存（同用 reduceModel）
+            val restReduce = reduceBatches.drop(1)
+            if (restReduce.isNotEmpty()) {
+                _state.value = DecomposeState.Generating(2, reduceBatches.size, "Reduce 并发综合其余模块…", phaseLabel = "顶层综合", reportId = reportId)
+                val restMaps = coroutineScope {
+                    restReduce.map { batch ->
+                        async(Dispatchers.IO) {
+                            val raw = callWithRetry(
+                                prompt = batch.userPrompt,
+                                systemPrompt = cachedReduceSystem,
+                                model = reduceModel,
+                            )
+                            DecomposeJsonCodec.parseMergedModuleResponse(raw, batch.moduleKeys)
+                        }
+                    }.awaitAll()
+                }
+                restMaps.forEach { reducedModules.putAll(it) }
+            }
+        }
+
+        val bookSummary = reducedModules["bookSummary"].orEmpty().trim()
+        val worldSetting = reducedModules["worldSetting"].orEmpty().trim()
+        val characters = reducedModules["characters"].orEmpty().trim()
+        val characterBios = reducedModules["characterBios"].orEmpty().trim()
+        val timeline = reducedModules["timeline"].orEmpty().trim()
+        val quotes = reducedModules["quotes"].orEmpty().trim()
+        val extendedReading = reducedModules["extendedReading"].orEmpty().trim()
+
+        // 构建严格 JSON 树大纲（>32 章直接复用卷级归纳树，<=32 章解析 LLM 大纲并兜底）
+        val outlineNode: OutlineNode = if (volumeDigests.isNotEmpty()) {
+            VolumeTreeReducer.buildThreeLevelOutline(bookTitle, bookSummary, volumeDigests)
+        } else {
+            DecomposeJsonCodec.parseOutline(reducedModules["outlineJson"].orEmpty(), mergedChapters)
+        }
+        val outlineJson = DecomposeJsonCodec.encodeOutline(outlineNode)
+
+        // ── 零成本本地代码级事实校验 ─────────────────────────────────────
+        val corpusSample = buildCorpusSampleForVerification(chapterTextByIndex)
+        val verification = DecomposeFactVerifier.verifyReport(
+            totalBookChapters = chapterTitles.size,
+            realChapterTitles = chapterTitles,
+            decomposedChapters = mergedChapters,
+            generatedTexts = listOf(bookSummary, characters, timeline, quotes, characterBios, worldSetting),
+            ledgerEntries = dedupEntities,
+            quotePool = verifiedQuotePool,
+            corpusSampleForEntityCheck = corpusSample,
+        )
+
+        saveEntity(
+            id = reportId,
+            bookId = bookId,
+            bookType = bookType,
+            modality = modality.key,
+            tier = tier,
+            reportTitle = reportTitle,
+            focusPrompt = focusPrompt,
+            focusPresetId = focusPresetId,
+            chapters = mergedChapters,
+            outlineJson = outlineJson,
+            bookSummary = bookSummary,
+            characters = characters,
+            timeline = timeline,
+            quotes = quotes,
+            characterBios = characterBios,
+            worldSetting = worldSetting,
+            status = "done",
+            chapterOverview = chapterOverviewText,
+            extendedReading = extendedReading,
+            quotePoolJson = DecomposeJsonCodec.encodeQuotePool(verifiedQuotePool),
+            verificationJson = DecomposeJsonCodec.encodeVerification(verification),
+        )
+        return dao.getById(reportId)!!
+    }
+
+    private suspend fun generateVolumeDigest(
+        bucket: VolumeTreeReducer.VolumeBucket,
+        strategy: BookModalityRouter.ModalityStrategy,
+        baseSystemPrompt: String,
+        model: String?,
+        apiKeyOverride: String,
+        baseUrlOverride: String,
+    ): VolumeTreeReducer.VolumeDigest {
+        val chapterText = VolumeTreeReducer.formatChaptersForReduce(bucket.chapters, maxTotalChars = 24_000)
+        val prompt = DecomposePrompts.buildVolumeDigestPrompt(bucket.suggestedTitle, chapterText, strategy)
+        val raw = callWithRetry(
+            prompt = prompt,
+            systemPrompt = baseSystemPrompt,
+            model = model,
+            apiKeyOverride = apiKeyOverride,
+            baseUrlOverride = baseUrlOverride,
+        )
+        val parsed = DecomposeJsonCodec.tryParseJson(DecomposeJsonCodec.stripCodeFences(raw)) as? Map<*, *>
+        val title = (parsed?.get("title") as? String)?.trim()?.takeIf { it.isNotEmpty() } ?: bucket.suggestedTitle
+        val summary = (parsed?.get("summary") as? String)?.trim()?.takeIf { it.isNotEmpty() }
+            ?: raw.trim().take(500).ifBlank { bucket.chapters.joinToString("；") { "${it.title}：${it.summary.take(50)}" }.take(500) }
+        val keyEvents = (parsed?.get("keyEvents") as? String)?.trim().orEmpty()
+        val keyEntities = (parsed?.get("keyEntities") as? String)?.trim().orEmpty()
+        return VolumeTreeReducer.VolumeDigest(
+            volumeIndex = bucket.volumeIndex,
+            title = title,
+            summary = summary,
+            keyEvents = keyEvents,
+            keyEntities = keyEntities,
+            chapters = bucket.chapters,
+        )
+    }
+
+    private suspend fun persistCheckpoint(
+        reportId: Long,
+        bookId: Long,
+        bookType: String,
+        modality: String,
+        tier: String,
+        reportTitle: String,
+        focusPrompt: String,
+        focusPresetId: String,
+        parts: List<DecomposedChapter>,
+        entities: List<ChapterEntityLedger>,
+        quotes: List<SalvagedQuote>,
+    ) {
+        val merged = DynamicMapPacker.mergeSplitChapterResults(parts)
+        saveEntity(
+            id = reportId,
+            bookId = bookId,
+            bookType = bookType,
+            modality = modality,
+            tier = tier,
+            reportTitle = reportTitle,
+            focusPrompt = focusPrompt,
+            focusPresetId = focusPresetId,
+            chapters = merged,
+            outlineJson = "",
+            bookSummary = "",
+            characters = "",
+            timeline = "",
+            quotes = "",
+            characterBios = "",
+            worldSetting = "",
+            status = "generating",
+            quotePoolJson = DecomposeJsonCodec.encodeQuotePool(quotes),
+        )
+        chapterEntityDao.deleteByDecompositionId(reportId)
+        if (entities.isNotEmpty()) {
+            chapterEntityDao.insertAll(entities.map { it.toEntity(reportId, bookId) })
+        }
+    }
+
+    // ── 外部控制：取消 / 重试 / 删除单报告 ─────────────────────────────
 
     fun cancel() {
         generationJob?.cancel()
         retryDeferred?.complete(false)
         retryDeferred = null
         activeBookId = -1L
+        activeReportId = 0L
         _state.value = DecomposeState.Idle
     }
 
-    /** 用户在「章节失败」弹窗中的选择：true=重试，false=标记失败并继续。 */
     fun answerRetry(retry: Boolean) {
         retryDeferred?.complete(retry)
         retryDeferred = null
     }
 
-    /** 删除拆书结果（完成后回调在主线程，用于返回上一页）。 */
-    fun delete(bookId: Long, onDeleted: () -> Unit) {
+    /** 删除指定单份报告（支持同书多报告），若还有其他报告则自动切换展示，否则回到配置页/返回。 */
+    fun deleteReport(bookId: Long, reportId: Long, onNoReportsLeft: () -> Unit) {
         scope.launch {
-            withContext(Dispatchers.IO) { dao.deleteByBookId(bookId) }
-            withContext(Dispatchers.Main) {
-                _state.value = DecomposeState.Idle
-                onDeleted()
+            withContext(Dispatchers.IO) {
+                if (reportId > 0L) {
+                    dao.deleteById(reportId)
+                } else {
+                    dao.deleteByBookId(bookId)
+                }
+                val remaining = dao.getAllByBookId(bookId).filter { it.status == "done" }.map { it.toDomain() }
+                withContext(Dispatchers.Main) {
+                    if (remaining.isNotEmpty()) {
+                        _state.value = DecomposeState.Done(remaining.first(), remaining)
+                    } else {
+                        _state.value = DecomposeState.Idle
+                        onNoReportsLeft()
+                    }
+                }
             }
         }
     }
 
-    /** 删除当前拆书进度，并重新开始。 */
+    /** 删除当前进行中的拆书进度并回到空闲态/重新开始。 */
     fun deleteProgressAndRestart(bookId: Long, bookType: String) {
+        val toDeleteId = activeReportId
         generationJob?.cancel()
         retryDeferred?.complete(false)
         retryDeferred = null
         activeBookId = -1L
+        activeReportId = 0L
         scope.launch {
-            withContext(Dispatchers.IO) { dao.deleteByBookId(bookId) }
+            withContext(Dispatchers.IO) {
+                if (toDeleteId > 0L) {
+                    dao.deleteById(toDeleteId)
+                } else {
+                    dao.getLatestGenerating(bookId)?.let { dao.deleteById(it.id) }
+                }
+            }
             _state.value = DecomposeState.Idle
             start(bookId, bookType)
         }
     }
 
-    // ── 内部：书籍类型自动识别 ──────────────────────────────────────────────
+    // ── 内部工具 ──────────────────────────────────────────────────────
 
-    /** 用 AI 自动识别书籍类型（含复合类型），返回复合类型 key；失败回退 general。 */
-    private suspend fun classifyBook(bookId: Long): String {
+    private suspend fun resolveBaseSystemPrompt(): String {
+        val legacyGlobal = promptPresetRepository.getById(PromptKeys.DECOMPOSE_SYSTEM_GLOBAL)
+        return if (legacyGlobal != null && promptPresetRepository.isModifiedFromDefault(legacyGlobal)) {
+            legacyGlobal.systemPrompt
+        } else {
+            promptPresetRepository.getGlobalStance().ifBlank {
+                "你是专业的书籍拆解助手，负责对给定文学或知识文本进行客观、准确的概括与分析。"
+            }
+        }
+    }
+
+    private suspend fun collectL0CoreEntities(bookId: Long, bookTags: Set<String>): List<String> {
+        val result = LinkedHashSet<String>()
+        try {
+            lorebookRepository.getApplicableEntries(bookId, bookTags).forEach { entry ->
+                if (entry.title.length in 2..16) result.add(entry.title.trim())
+                entry.keys.filter { it.length in 2..16 }.forEach { result.add(it.trim()) }
+            }
+        } catch (_: Exception) { }
+        try {
+            bookKeywordDao.getKeywordsForBookOnce(bookId)
+                .take(30)
+                .map { it.keyword.trim() }
+                .filter { it.length in 2..16 }
+                .forEach { result.add(it) }
+        } catch (_: Exception) { }
+        return result.take(40)
+    }
+
+    private suspend fun classifyBook(
+        bookId: Long,
+        bookTitle: String,
+        bookAuthor: String,
+        chapters: List<String>,
+    ): String {
         return try {
-            val book = bookRepository.getBookById(bookId) ?: return "general"
-            val chapters = chatRepository.getDistinctChapters(bookId)
-            if (chapters.isEmpty()) return "general"
-
-            // 多段采样：开头 + 中间 + 结尾，避免只靠开头误判（如序言/作者按语干扰）
             val sampleTitles = buildList {
                 add(chapters.first())
                 if (chapters.size > 2) add(chapters[chapters.size / 2])
@@ -297,211 +1060,111 @@ object DecomposeEngine {
                 }
 
             val toc = chapters.take(40).joinToString("、")
-            val prompt = "书名：《${book.title}》\n作者：${book.author.ifBlank { "未知" }}\n章节数：${chapters.size}\n" +
-                "目录（前40个）：$toc\n\n内容采样（开头/中间/结尾）：\n$samples\n\n" +
-                "请判断这本书的类型，从下面选一个最合适的（只能输出其中一个选项的文字，不要解释）：\n" +
-                "长篇网文、长篇同人、经典名著、短篇小说、短篇小说集、短篇同人小说集、历史题材小说、历史学术研究、史书/历史、理工科、人文社科、通用"
+            val rendered = promptPresetRepository.resolveTemplate(
+                PromptKeys.DECOMPOSE_CLASSIFY_BOOK,
+                mapOf(
+                    "book_title" to bookTitle,
+                    "author" to bookAuthor.ifBlank { "未知" },
+                    "chapter_count" to chapters.size.toString(),
+                    "toc" to toc,
+                    "samples" to samples,
+                ),
+            )
             val raw = deepSeekClient.complete(
-                prompt = prompt,
-                systemPrompt = "你是书籍分类助手。根据书名、目录和内容采样，准确判断书籍类型。只输出分类结果，不要解释。",
-                model = apiKeyManager.getDecomposeMapModel(),
+                prompt = rendered.userPrompt,
+                systemPrompt = rendered.systemPrompt,
+                model = apiKeyManager.getDecomposeMapModel().ifBlank { null },
                 apiKeyOverride = apiKeyManager.getDecomposeApiKey(),
                 baseUrlOverride = apiKeyManager.getDecomposeBaseUrl(),
             ).getOrNull()?.trim().orEmpty()
-            mapTypeLabel(raw)
+            BookModalityRouter.mapTypeLabel(raw)
         } catch (_: Exception) { "general" }
     }
 
-    private fun mapTypeLabel(label: String): String = when {
-        label.contains("短篇同人") -> "collection_fanfic"
-        label.contains("长篇同人") -> "fanfic"
-        label.contains("同人") -> "fanfic"
-        label.contains("历史题材") -> "history_novel"
-        label.contains("历史学术") -> "history_academic"
-        label.contains("史书") -> "history"
-        label.contains("历史") -> "history"
-        label.contains("长篇网文") -> "webnovel"
-        label.contains("网文") -> "webnovel"
-        label.contains("经典名著") -> "classic"
-        label.contains("名著") -> "classic"
-        label.contains("短篇小说集") -> "collection"
-        label.contains("小说集") -> "collection"
-        label.contains("短篇") -> "shortstory"
-        label.contains("理工") -> "stem"
-        label.contains("人文社科") -> "humanities"
-        label.contains("人文") -> "humanities"
-        else -> "general"
-    }
-
-    // ── 内部：内容读取 ──────────────────────────────────────────────
-
-    private suspend fun generateChapter(
-        mapPrompt: String, title: String, content: String,
-        systemPrompt: String, mapModel: String,
-        decompApiKey: String, decompBaseUrl: String,
-    ): String {
-        for (attempt in 1..3) {
-            val result = deepSeekClient.completeWithMeta(
-                prompt = mapPrompt + "\n\n章节标题：$title\n章节内容：\n$content",
-                systemPrompt = systemPrompt,
-                model = mapModel,
-                apiKeyOverride = decompApiKey,
-                baseUrlOverride = decompBaseUrl,
-                // deep 档每章输出「梗概+关键事件+人物」三段，单轮预算给足
-                maxTokens = 8192,
-            ).getOrNull() ?: continue
-            val raw = result.content.trim()
-            // 被截断的内容也是非空的 —— 只看 isNotBlank 会把半截结果当成功收下，
-            // 下面这个 truncated 判断才是重试真正生效的关键。
-            if (raw.isNotBlank() && !result.truncated) return raw
-        }
-        return ""
-    }
-
-    // ── 内部：deep 档逐模块生成 ──────────────────────────────────────
-
-    /** 逐模块并行生成 deep 档附加内容，每模块独立非空校验重试，避免漏模块。 */
-    private suspend fun generateDeepModules(
-        modules: List<DecomposePrompts.DeepModule>,
-        chaptersText: String,
+    private suspend fun callWithRetry(
+        prompt: String,
         systemPrompt: String,
-    ): Map<String, String> {
-        val results = mutableMapOf<String, String>()
-        coroutineScope {
-            modules.map { module ->
-                async(Dispatchers.IO) {
-                    module.key to generateModuleContent(module, chaptersText, systemPrompt)
-                }
-            }.awaitAll().forEach { (key, content) -> results[key] = content }
-        }
-        return results
-    }
-
-    private suspend fun generateModuleContent(
-        module: DecomposePrompts.DeepModule,
-        chaptersText: String,
-        systemPrompt: String,
+        model: String? = null,
+        apiKeyOverride: String = "",
+        baseUrlOverride: String = "",
+        maxTokens: Int = DeepSeekClient.DEFAULT_MAX_OUTPUT_TOKENS,
     ): String {
-        val prompt = "以下是这本书各章的梗概。请生成「${module.title}」这部分内容：${module.instruction}\n" +
-            "直接输出内容本身，不要输出「${module.title}」这个标题，也不要任何解释。\n\n$chaptersText"
         for (attempt in 1..3) {
             val result = deepSeekClient.completeWithMeta(
                 prompt = prompt,
                 systemPrompt = systemPrompt,
-                model = null,
-                apiKeyOverride = "",
-                baseUrlOverride = "",
-                // 使用各端点通用的 8192 单轮上限（官方 deepseek-chat 等超过会报 HTTP 400），
-                // 长内容依靠 DeepSeekClient 内置的最多 8 轮自动续写无缝补齐。
-                maxTokens = DeepSeekClient.DEFAULT_MAX_OUTPUT_TOKENS,
+                model = model?.takeIf { it.isNotBlank() },
+                apiKeyOverride = apiKeyOverride,
+                baseUrlOverride = baseUrlOverride,
+                maxTokens = maxTokens,
             ).getOrNull() ?: continue
             val raw = result.content.trim()
-            // 同 generateChapter：截断但非空的结果不能算成功
             if (raw.isNotBlank() && !result.truncated) return raw
         }
         return ""
     }
 
-    private suspend fun chapterContent(bookId: Long, title: String, cap: Int): Pair<String, Int> {
-        val chunks = chatRepository.getChunksByChapters(bookId, listOf(title))
-        val text = chunks.joinToString("\n") { it.content }
-        return text.take(cap) to text.length
-    }
-
-    private suspend fun chapterSample(bookId: Long, title: String, sampleChars: Int): Pair<String, Int> {
-        val chunks = chatRepository.getChunksByChapters(bookId, listOf(title))
-        val text = chunks.joinToString("\n") { it.content }
-        return text.take(sampleChars) to text.length
-    }
-
-    // ── 内部：解析 ──────────────────────────────────────────────
-
-    private fun buildChapter(title: String, raw: String, tier: String, charCount: Int = 0): DecomposedChapter {
-        if (tier == "deep") {
-            val secs = parseSections(raw, listOf("梗概", "关键事件", "人物"))
-            return DecomposedChapter(
-                title = title,
-                summary = secs["梗概"]?.takeIf { it.isNotBlank() } ?: raw.take(300).ifBlank { "（生成失败）" },
-                events = secs["关键事件"].orEmpty(),
-                characters = secs["人物"].orEmpty(),
-                charCount = charCount,
-            )
+    private fun buildDefaultReportTitle(tier: String, modality: BookModality, focusPrompt: String): String {
+        if (focusPrompt.isNotBlank()) {
+            val shortFocus = if (focusPrompt.length <= 16) focusPrompt else focusPrompt.take(16) + "…"
+            return "定向：$shortFocus"
         }
-        return DecomposedChapter(title, raw.ifBlank { "（生成失败）" }, charCount = charCount)
-    }
-
-    private fun parseSections(raw: String, labels: List<String>): Map<String, String> {
-        val result = linkedMapOf<String, String>()
-        var current: String? = null
-        val buffer = StringBuilder()
-        fun flush() {
-            if (current != null) result[current!!] = buffer.toString().trim()
-            buffer.setLength(0)
+        return when (tier) {
+            "compact" -> if (modality == BookModality.DISCRETE_REF) "体例导读 (L1)" else "极速导读 (L1)"
+            "standard" -> "经济标准 (L2)"
+            else -> "深度全析 (L2)"
         }
-        for (line in raw.lines()) {
-            val m = Regex("""^\s*【(.{1,12}?)】\s*(.*)$""").find(line)
-            if (m != null && m.groupValues[1] in labels) {
-                flush()
-                current = m.groupValues[1]
-                if (m.groupValues[2].isNotBlank()) buffer.append(m.groupValues[2])
-            } else if (current != null) {
-                if (buffer.isNotEmpty()) buffer.append('\n')
-                buffer.append(line.trim())
-            }
+    }
+
+    private fun buildCorpusSampleForVerification(chapterTextByIndex: Map<Int, String>): String {
+        val sb = StringBuilder()
+        var budget = 300_000
+        for ((_, text) in chapterTextByIndex.toSortedMap()) {
+            if (budget <= 0) break
+            val takeLen = minOf(text.length, budget)
+            sb.append(text, 0, takeLen).append('\n')
+            budget -= takeLen
         }
-        flush()
-        return result
+        return sb.toString()
     }
 
-    private fun parseOutline(raw: String, chapters: List<DecomposedChapter>): OutlineNode {
-        val cleaned = raw.trim()
-            .removePrefix("```json").removePrefix("```").removeSuffix("```").trim()
-        try {
-            val obj = JSONObject(cleaned)
-            val node = parseOutlineNode(obj)
-            if (node.title.isNotBlank()) return node
-        } catch (_: Exception) { }
-        return OutlineNode("全书大纲", "", chapters.map { OutlineNode(it.title, it.summary) })
-    }
-
-    private fun parseOutlineNode(obj: JSONObject): OutlineNode {
-        val title = obj.optString("title", "未命名")
-        val summary = obj.optString("summary", "")
-        val children = mutableListOf<OutlineNode>()
-        obj.optJSONArray("children")?.let { arr ->
-            for (i in 0 until arr.length()) {
-                arr.optJSONObject(i)?.let { children.add(parseOutlineNode(it)) }
-            }
-        }
-        return OutlineNode(title, summary, children)
-    }
-
-    // ── 内部：持久化 ──────────────────────────────────────────────
+    // ── 持久化与映射 ──────────────────────────────────────────────────
 
     private suspend fun saveEntity(
-        bookId: Long, bookType: String, tier: String,
-        chapters: List<DecomposedChapter>, outlineJson: String, bookSummary: String,
-        characters: String, timeline: String, quotes: String,
-        characterBios: String, worldSetting: String, status: String,
-        chapterOverview: String = "", extendedReading: String = "",
-    ) {
-        val arr = JSONArray()
-        chapters.forEach { c ->
-            arr.put(JSONObject().apply {
-                put("title", c.title)
-                put("summary", c.summary)
-                put("events", c.events)
-                put("characters", c.characters)
-                put("charCount", c.charCount)
-            })
-        }
-        dao.upsert(
+        id: Long,
+        bookId: Long,
+        bookType: String,
+        modality: String,
+        tier: String,
+        reportTitle: String,
+        focusPrompt: String,
+        focusPresetId: String,
+        chapters: List<DecomposedChapter>,
+        outlineJson: String,
+        bookSummary: String,
+        characters: String,
+        timeline: String,
+        quotes: String,
+        characterBios: String,
+        worldSetting: String,
+        status: String,
+        chapterOverview: String = "",
+        extendedReading: String = "",
+        quotePoolJson: String = "[]",
+        verificationJson: String = "",
+    ): Long {
+        return dao.upsert(
             BookDecompositionEntity(
+                id = id,
                 bookId = bookId,
                 bookType = bookType,
+                modality = modality,
                 tier = tier,
+                reportTitle = reportTitle,
+                focusPrompt = focusPrompt,
+                focusPresetId = focusPresetId,
                 outlineJson = outlineJson,
-                chapterSummariesJson = arr.toString(),
+                chapterSummariesJson = DecomposeJsonCodec.encodeChapters(chapters),
                 bookSummary = bookSummary,
                 charactersJson = characters,
                 timelineJson = timeline,
@@ -510,6 +1173,8 @@ object DecomposeEngine {
                 worldSettingJson = worldSetting,
                 chapterOverviewJson = chapterOverview,
                 extendedReadingJson = extendedReading,
+                quotePoolJson = quotePoolJson,
+                verificationJson = verificationJson,
                 status = status,
                 updatedAt = System.currentTimeMillis(),
             )
@@ -517,27 +1182,19 @@ object DecomposeEngine {
     }
 
     private fun BookDecompositionEntity.toDomain(): BookDecomposition {
-        val chapters = mutableListOf<DecomposedChapter>()
-        try {
-            val arr = JSONArray(chapterSummariesJson)
-            for (i in 0 until arr.length()) {
-                val obj = arr.optJSONObject(i) ?: continue
-                chapters.add(
-                    DecomposedChapter(
-                        title = obj.optString("title"),
-                        summary = obj.optString("summary"),
-                        events = obj.optString("events", ""),
-                        characters = obj.optString("characters", ""),
-                        charCount = obj.optInt("charCount", 0),
-                    )
-                )
-            }
-        } catch (_: Exception) { }
+        val chapters = DecomposeJsonCodec.decodeChapters(chapterSummariesJson)
         return BookDecomposition(
+            id = id,
             bookId = bookId,
             bookType = bookType,
+            modality = modality,
             tier = tier,
-            outline = parseOutline(outlineJson, chapters),
+            reportTitle = reportTitle.ifBlank {
+                if (focusPrompt.isNotBlank()) "定向：${focusPrompt.take(14)}" else DecomposePrompts.tierLabel(tier)
+            },
+            focusPrompt = focusPrompt,
+            focusPresetId = focusPresetId,
+            outline = DecomposeJsonCodec.parseOutline(outlineJson, chapters),
             chapters = chapters,
             bookSummary = bookSummary,
             characters = charactersJson,
@@ -547,7 +1204,34 @@ object DecomposeEngine {
             worldSetting = worldSettingJson,
             chapterOverview = chapterOverviewJson,
             extendedReading = extendedReadingJson,
+            quotePool = DecomposeJsonCodec.decodeQuotePool(quotePoolJson),
+            verification = DecomposeJsonCodec.decodeVerification(verificationJson),
             status = status,
+            updatedAt = updatedAt,
         )
     }
+
+    private fun ChapterEntityLedger.toEntity(decompositionId: Long, bookId: Long) = ChapterEntityLedgerEntity(
+        id = 0L,
+        decompositionId = decompositionId,
+        bookId = bookId,
+        chapterIndex = chapterIndex,
+        chapterTitle = chapterTitle,
+        entityName = entityName,
+        entityType = entityType,
+        roleOrAction = roleOrAction,
+        quoteSnippet = quoteSnippet,
+    )
+
+    private fun ChapterEntityLedgerEntity.toDomain() = ChapterEntityLedger(
+        id = id,
+        decompositionId = decompositionId,
+        bookId = bookId,
+        chapterIndex = chapterIndex,
+        chapterTitle = chapterTitle,
+        entityName = entityName,
+        entityType = entityType,
+        roleOrAction = roleOrAction,
+        quoteSnippet = quoteSnippet,
+    )
 }

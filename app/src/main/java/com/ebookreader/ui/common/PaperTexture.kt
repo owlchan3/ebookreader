@@ -2,7 +2,7 @@ package com.ebookreader.ui.common
 
 import android.graphics.Bitmap
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -11,6 +11,9 @@ import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.luminance
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.sin
 
@@ -124,52 +127,61 @@ object PaperTexture {
 
     internal fun readerBrush(isDark: Boolean): ShaderBrush =
         if (isDark) darkReaderBrush else lightReaderBrush
+
+    /** 在应用冷启动后台线程预热当前深浅色对应的细棉纸贴图，避免首帧绘制阶段阻塞主线程。 */
+    fun prewarmAsync(isDark: Boolean) {
+        CoroutineScope(Dispatchers.Default).launch {
+            runCatching {
+                shellBrush(isDark)
+                readerBrush(isDark)
+            }
+        }
+    }
 }
 
 /** 判断当前背景色是否属于深色主题，以便在预览与真机环境下自动匹配纸纹。 */
 fun isAppDarkTheme(backgroundColor: Color): Boolean = backgroundColor.luminance() < 0.3f
 
-/** 主界面细棉压纹纸背景：底色 + 柔和纸面受光渐变 + 原生 1:1 哑光压纹 + 极微边缘暗角。 */
+/** 主界面细棉压纹纸背景：底色 + 柔和纸面受光渐变 + 原生 1:1 哑光压纹 + 极微边缘暗角（使用 drawWithCache 缓存渐变 Shader）。 */
 fun Modifier.archivalPaperBackground(
     baseColor: Color,
     isDark: Boolean = isAppDarkTheme(baseColor),
-): Modifier = drawBehind {
-    drawRect(color = baseColor)
-
+): Modifier = drawWithCache {
     val topGlow = if (isDark) Color(0x0AD2B282) else Color(0x0BFFFDF7)
     val bottomShade = if (isDark) Color(0x12000000) else Color(0x085C4326)
-    drawRect(
-        brush = Brush.verticalGradient(
-            colors = listOf(topGlow, Color.Transparent, bottomShade),
-        ),
+    val verticalBrush = Brush.verticalGradient(
+        colors = listOf(topGlow, Color.Transparent, bottomShade),
     )
-
-    drawRect(brush = PaperTexture.shellBrush(isDark))
-
+    val textureBrush = PaperTexture.shellBrush(isDark)
     val vignetteEdge = if (isDark) Color(0x10000000) else Color(0x095C4326)
-    drawRect(
-        brush = Brush.radialGradient(
-            colors = listOf(Color.Transparent, vignetteEdge),
-            center = Offset(size.width / 2f, size.height * 0.42f),
-            radius = (size.maxDimension * 0.78f).coerceAtLeast(1f),
-        ),
+    val radialBrush = Brush.radialGradient(
+        colors = listOf(Color.Transparent, vignetteEdge),
+        center = Offset(size.width / 2f, size.height * 0.42f),
+        radius = (size.maxDimension * 0.78f).coerceAtLeast(1f),
     )
+    onDrawBehind {
+        drawRect(color = baseColor)
+        drawRect(brush = verticalBrush)
+        drawRect(brush = textureBrush)
+        drawRect(brush = radialBrush)
+    }
 }
 
 /**
  * 阅读器内页极淡哑光纸齿叠加层。
- * 严格无交互（不添加 pointerInput），无横向压纹，确保正文清晰锐利。
+ * 严格无交互（不添加 pointerInput），无横向压纹，确保正文清晰锐利（缓存径向暗角 Shader）。
  */
-fun Modifier.readerPaperTextureOverlay(themeKey: String): Modifier = drawBehind {
+fun Modifier.readerPaperTextureOverlay(themeKey: String): Modifier = drawWithCache {
     val isDark = themeKey == "dark"
-    drawRect(brush = PaperTexture.readerBrush(isDark))
-
+    val textureBrush = PaperTexture.readerBrush(isDark)
     val edgeColor = if (isDark) Color(0x0B000000) else Color(0x065C4326)
-    drawRect(
-        brush = Brush.radialGradient(
-            colors = listOf(Color.Transparent, edgeColor),
-            center = Offset(size.width / 2f, size.height / 2f),
-            radius = (size.maxDimension * 0.78f).coerceAtLeast(1f),
-        ),
+    val radialBrush = Brush.radialGradient(
+        colors = listOf(Color.Transparent, edgeColor),
+        center = Offset(size.width / 2f, size.height / 2f),
+        radius = (size.maxDimension * 0.78f).coerceAtLeast(1f),
     )
+    onDrawBehind {
+        drawRect(brush = textureBrush)
+        drawRect(brush = radialBrush)
+    }
 }

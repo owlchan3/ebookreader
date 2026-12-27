@@ -139,6 +139,14 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         _decomposeBaseUrl.value = url.trim()
     }
 
+    private val _bgEventSummaryEnabled = MutableStateFlow(apiKeyManager.isBgEventSummaryEnabled())
+    val bgEventSummaryEnabled: StateFlow<Boolean> = _bgEventSummaryEnabled.asStateFlow()
+
+    fun setBgEventSummaryEnabled(enabled: Boolean) {
+        apiKeyManager.setBgEventSummaryEnabled(enabled)
+        _bgEventSummaryEnabled.value = enabled
+    }
+
     /** Fetch available models from the configured API endpoint. */
     fun fetchModels() {
         viewModelScope.launch {
@@ -581,7 +589,8 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                     booksBytes = dirSize(booksDir),
                     coversBytes = dirSize(File(filesDir, "covers")),
                     indexBytes = db.bookChunkDao().getTotalIndexBytes(),
-                    decomposeBytes = db.bookDecompositionDao().getTotalDecompositionBytes(),
+                    decomposeBytes = db.bookDecompositionDao().getTotalDecompositionBytes() +
+                        db.chapterEntityDao().getTotalLedgerBytes(),
                     chatBytes = db.chatDao().getTotalMessageBytes(),
                     dbFileBytes = dbFileSize(app.getDatabasePath("ebook_reader.db")),
                     bookFileCount = bookFiles.size,

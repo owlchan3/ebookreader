@@ -147,7 +147,9 @@ public fun ReflowableWebRendition(
                 state = state.pagerState,
                 scrollState = state.scrollState,
                 flingBehavior = flingBehavior,
-                beyondViewportPageCount = 3,
+                // EBookReader patch (模块 F/G)：预渲染前后各 2 章（原版 3 → 2，7 → 5 个 WebView），
+                // 既减少开书开销，又为诗集等「一章一页」高频跨章连续滑动留足预热缓冲。
+                beyondViewportPageCount = 2,
                 orientation = layoutOrientation,
             ) { index ->
                 val href = state.publication.readingOrder.items[index].href

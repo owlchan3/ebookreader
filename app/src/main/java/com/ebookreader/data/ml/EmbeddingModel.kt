@@ -5,6 +5,9 @@ import ai.onnxruntime.OnnxTensor
 import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
 import timber.log.Timber
+import java.io.BufferedOutputStream
+import java.io.File
+import java.io.FileOutputStream
 import java.nio.LongBuffer
 import kotlin.math.sqrt
 
@@ -38,17 +41,32 @@ class EmbeddingModel(context: Context) {
         private const val UNK_ID = 100
         private const val CLS_ID = 101
         private const val SEP_ID = 102
+
+        /** bge-small-zh-v1.5 官方查询侧检索指令前缀（仅用于编码用户提问，文档分块保持裸文本）。 */
+        const val QUERY_INSTRUCTION_PREFIX = "为这个句子生成表示以用于检索相关文章："
+
+        /** 为检索提问拼接 BGE 官方指令前缀；空串返回空串，已有前缀则幂等保留。 */
+        fun formatQueryForRetrieval(query: String): String {
+            val trimmed = query.trim()
+            if (trimmed.isEmpty()) return ""
+            return if (trimmed.startsWith(QUERY_INSTRUCTION_PREFIX)) trimmed
+            else QUERY_INSTRUCTION_PREFIX + trimmed
+        }
     }
 
     init {
         try {
-            val modelBytes = context.assets.open("ml/bge-small-zh.onnx").use { it.readBytes() }
+            val modelFile = ensureModelFileCached(context)
             val loadedVocab = loadVocab(context)
             if (loadedVocab.isEmpty()) {
                 loadError = "词表为空"
                 Timber.w("EmbeddingModel: vocab empty, model unavailable")
             } else {
-                val sess = env.createSession(modelBytes)
+                val sess = OrtSession.SessionOptions().use { opts ->
+                    opts.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
+                    opts.setIntraOpNumThreads(Runtime.getRuntime().availableProcessors().coerceIn(2, 4))
+                    env.createSession(modelFile.absolutePath, opts)
+                }
                 // Determine output mode (pooled vs last_hidden_state) and embedding dim.
                 val probe = runProbe(sess)
                 session = sess
@@ -65,6 +83,40 @@ class EmbeddingModel(context: Context) {
         }
     }
 
+    /**
+     * 将 `assets/ml/bge-small-zh.onnx` 一次性流式释放到内部缓存目录，
+     * 供 ONNX Runtime 按路径直接映射加载，避免 `readBytes()` 分配 24MB 双份 JVM 峰值内存。
+     */
+    private fun ensureModelFileCached(context: Context): File {
+        val cacheDir = File(context.applicationContext.cacheDir, "ml").apply { mkdirs() }
+        val target = File(cacheDir, "bge-small-zh.onnx")
+        val assetLen = try {
+            context.assets.openFd("ml/bge-small-zh.onnx").use { it.length }
+        } catch (_: Exception) {
+            -1L
+        }
+        if (target.isFile && target.length() > 0L && (assetLen <= 0L || target.length() == assetLen)) {
+            return target
+        }
+        val tmp = File(cacheDir, "bge-small-zh.onnx.tmp")
+        try {
+            context.assets.open("ml/bge-small-zh.onnx").use { input ->
+                BufferedOutputStream(FileOutputStream(tmp), 32 * 1024).use { output ->
+                    input.copyTo(output, 32 * 1024)
+                }
+            }
+            if (target.exists()) target.delete()
+            if (!tmp.renameTo(target)) {
+                tmp.copyTo(target, overwrite = true)
+                tmp.delete()
+            }
+        } catch (e: Exception) {
+            tmp.delete()
+            throw e
+        }
+        return target
+    }
+
     fun isAvailable(): Boolean = available
 
     /** Human-readable status for the diagnostic panel (surfaces load/inference failures). */
@@ -73,6 +125,10 @@ class EmbeddingModel(context: Context) {
         embedError != null -> "已就绪 · ${dimension}维 · 推理异常: $embedError"
         else -> "已就绪 · ${dimension}维"
     }
+
+    /** Embed retrieval queries with the official BGE instruction prefix (document chunks remain raw). */
+    fun embedQueries(queries: List<String>): List<FloatArray> =
+        embed(queries.map { formatQueryForRetrieval(it) })
 
     /** Embed each text into an L2-normalized vector. Returns empty list on any failure. */
     fun embed(texts: List<String>): List<FloatArray> {

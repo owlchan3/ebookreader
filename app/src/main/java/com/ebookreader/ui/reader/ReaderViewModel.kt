@@ -72,6 +72,8 @@ import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.persistentMapOf
 import kotlinx.collections.immutable.toPersistentList
 import kotlinx.collections.immutable.toPersistentMap
+import com.ebookreader.domain.rag.CitationParser
+import com.ebookreader.domain.rag.CitationTarget
 import org.readium.r2.shared.publication.Locator
 import org.readium.r2.shared.publication.Publication
 import org.readium.r2.shared.publication.services.search.SearchIterator
@@ -155,6 +157,9 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
     private val _pendingHighlight = MutableStateFlow<PendingSelection?>(null)
     val pendingHighlight: StateFlow<PendingSelection?> = _pendingHighlight.asStateFlow()
 
+    private val _returnReadingAnchor = MutableStateFlow<ReturnReadingAnchor?>(null)
+    val returnReadingAnchor: StateFlow<ReturnReadingAnchor?> = _returnReadingAnchor.asStateFlow()
+
     private val _pendingAnnotation = MutableStateFlow<PendingSelection?>(null)
     val pendingAnnotation: StateFlow<PendingSelection?> = _pendingAnnotation.asStateFlow()
 
@@ -213,7 +218,10 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
     private val _preferences = MutableStateFlow(ReflowableWebPreferences())
     val preferences: StateFlow<ReflowableWebPreferences> = _preferences.asStateFlow()
 
-    private val _themeKey = MutableStateFlow("default")
+    private val _themeKey = MutableStateFlow(
+        application.getSharedPreferences("reader_prefs", Context.MODE_PRIVATE)
+            .getString("reader_theme", "default") ?: "default"
+    )
     val themeKey: StateFlow<String> = _themeKey.asStateFlow()
 
     /** 翻页模式：false=左右翻页（默认），true=上下滚动。 */
@@ -308,10 +316,14 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
     private val httpClient = DefaultHttpClient()
     private var activePublication: Publication? = null
     private var readingStartTime: Long = 0
+    private var bgIndexJob: Job? = null
+    private var bgIndexBookId: Long = -1L
+    private var bgIndexStarted: Boolean = false
 
     fun loadBook(bookId: Long) {
         if (loadedBookId == bookId) return // Already loaded, skip re-initialization
         loadedBookId = bookId
+        _returnReadingAnchor.value = null
         stopTts() // Kill any TTS from a previous book to avoid stale-state interference
         viewModelScope.launch {
             val b = bookRepository.getBookById(bookId)
@@ -334,9 +346,28 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                 refreshDecorations()
             }
         }
-        // 阅读时后台生成向量索引（分块 + 向量化），供「与书对话」的 RAG 检索使用。
-        // ensureIndexed 已含「有当前索引就跳过」的短路；两者都在 IO 线程，不阻塞阅读。
-        viewModelScope.launch {
+        // 延迟 3s 后再在低优先级后台执行分块与向量化，避免开书瞬间抢占首屏 CPU/IO 与 SQLite 写锁；
+        // 若用户提前点开阅读内 AI 浮层，由 prioritizeIndexing() 取消延迟立即执行。
+        scheduleBackgroundIndexing(bookId, delayMs = 3_000L)
+    }
+
+    /** 用户主动展开阅读器 AI 浮层时调用：若后台索引仍在延迟等待中，立即取消延迟优先启动。 */
+    fun prioritizeIndexing() {
+        val bookId = loadedBookId ?: return
+        if (bookId <= 0L) return
+        if (bgIndexBookId == bookId && bgIndexStarted) return
+        scheduleBackgroundIndexing(bookId, delayMs = 0L)
+    }
+
+    private fun scheduleBackgroundIndexing(bookId: Long, delayMs: Long) {
+        bgIndexJob?.cancel()
+        bgIndexBookId = bookId
+        bgIndexStarted = false
+        bgIndexJob = viewModelScope.launch(Dispatchers.IO) {
+            if (delayMs > 0L) {
+                delay(delayMs)
+            }
+            bgIndexStarted = true
             try {
                 val repo = Injector.chatRepository()
                 repo.ensureIndexed(bookId)
@@ -555,6 +586,10 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                     val state = factory.createRenditionState(
                         initialPreferences = prefs,
                         initialLocation = initialLocation,
+                        // 复用已缓存的逐章 position 计数；首次开书缓存为空时先用每章 1 占位，
+                        // 彻底避免阻塞开书首屏与后台 positionsByReadingOrder() 并发竞态（长书开书主要瓶颈）
+                        positionCounts = result.positionCounts.takeIf { it.isNotEmpty() }?.toList()
+                            ?: List(publication.readingOrder.size) { 1 },
                     ).getOrElse {
                         timeoutJob.cancel(); _uiState.value = ReaderUiState.Error("初始化失败"); return
                     }
@@ -1248,6 +1283,154 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch { annotationRepository.deleteAnnotation(annotationId) }
     }
 
+    /**
+     * P1-b 引用跳转：首次点击时记录原阅读位置（连续点多个引用仍可返回最初阅读处），
+     * 优先用正文短句搜索精确定位，其次匹配目录 href 跳章。
+     */
+    fun jumpToCitation(
+        target: CitationTarget,
+        totalChunks: Int = 0,
+        onFeedback: (String) -> Unit = {},
+    ) {
+        if (_returnReadingAnchor.value == null) {
+            _returnReadingAnchor.value = ReturnReadingAnchor(
+                locatorJson = getCurrentLocatorJson(),
+                pageIndex = _currentPageIndex.value,
+                chapterTitle = _currentChapterTitle.value,
+                pageLabel = _currentPageLabel.value,
+            )
+        }
+        val matchedHref = CitationParser.matchTocHref(
+            targetChapterTitle = target.chapterTitle,
+            tocEntries = _tocItems.value.map { it.title to it.href },
+        )
+        when (val state = _uiState.value) {
+            is ReaderUiState.Ready -> {
+                val ctrl = state.controller ?: run {
+                    onFeedback("阅读器尚未就绪")
+                    return
+                }
+                viewModelScope.launch {
+                    val needle = target.excerpt.trim()
+                    if (needle.isNotBlank()) {
+                        var found: Locator? = null
+                        val pub = activePublication
+                        if (pub != null) {
+                            val iter = pub.search(needle)
+                            if (iter != null) {
+                                try {
+                                    var pagesChecked = 0
+                                    while (pagesChecked < 3) {
+                                        val page = iter.next().getOrElse { null } ?: break
+                                        pagesChecked++
+                                        val targetClean = matchedHref?.substringBefore('#')?.trimStart('/')
+                                        val exactHrefHit = if (targetClean != null) {
+                                            page.locators.firstOrNull { loc ->
+                                                loc.href.toString().substringBefore('#').trimStart('/') == targetClean
+                                            }
+                                        } else null
+                                        if (exactHrefHit != null) {
+                                            found = exactHrefHit
+                                            break
+                                        }
+                                        if (found == null) {
+                                            found = page.locators.firstOrNull()
+                                        }
+                                        if (found != null && targetClean == null) break
+                                    }
+                                } finally {
+                                    try { iter.close() } catch (_: Exception) {}
+                                }
+                            }
+                        }
+                        if (found != null) {
+                            ctrl.goTo(ReflowableWebGoLocation(locator = found))
+                            onFeedback("已定位至：${target.chapterTitle.ifBlank { target.label }}")
+                            return@launch
+                        }
+                    }
+                    if (matchedHref != null) {
+                        val url = Url.fromDecodedPath(matchedHref) ?: Url(matchedHref)
+                        if (url != null) {
+                            ctrl.goTo(url)
+                            onFeedback("已跳转至：${target.chapterTitle}")
+                            return@launch
+                        }
+                    }
+                    onFeedback("未在正文中找到该引用位置")
+                }
+            }
+            is ReaderUiState.PdfReady -> {
+                if (target.chunkIndex != null && totalChunks > 0 && pdfPageCount > 0) {
+                    val page = ((target.chunkIndex.toDouble() / totalChunks) * pdfPageCount)
+                        .toInt()
+                        .coerceIn(0, pdfPageCount - 1)
+                    goToPdfPage(page)
+                    onFeedback("已大致定位至第 ${page + 1} 页")
+                } else {
+                    onFeedback("PDF 暂不支持按章节名精确跳转")
+                }
+            }
+            else -> onFeedback("当前视图不支持引用跳转")
+        }
+    }
+
+    fun returnFromCitation() {
+        val anchor = _returnReadingAnchor.value ?: return
+        _returnReadingAnchor.value = null
+        if (_uiState.value is ReaderUiState.PdfReady) {
+            goToPdfPage(anchor.pageIndex)
+        } else if (anchor.locatorJson != "{}") {
+            goToLocator(anchor.locatorJson)
+        } else {
+            goToPage(anchor.pageIndex)
+        }
+    }
+
+    fun dismissReturnAnchor() {
+        _returnReadingAnchor.value = null
+    }
+
+    /**
+     * P1-b 一键将 AI 回答转存为批注（若有选区锚点则挂到选区上，否则挂到当前阅读位置）。
+     */
+    fun saveAiAnswerAsAnnotation(
+        answerText: String,
+        anchor: AiSelectionAnchor?,
+        onResult: (Boolean, String) -> Unit = { _, _ -> },
+    ) {
+        val note = CitationParser.formatAiAnnotationNote(answerText)
+        if (note.isBlank()) {
+            onResult(false, "回答内容为空")
+            return
+        }
+        val book = _book.value ?: run {
+            onResult(false, "书籍信息未就绪")
+            return
+        }
+        val locatorJson = if (anchor != null) locatorToJson(anchor.locator) else getCurrentLocatorJson()
+        val selectedText = if (anchor != null) anchor.text else _currentChapterTitle.value.ifBlank { "AI 陪读笔记" }
+        val pageIndex = anchor?.pageIndex ?: _currentPageIndex.value
+        viewModelScope.launch {
+            try {
+                annotationRepository.insertAnnotation(
+                    Annotation(
+                        bookId = book.id,
+                        locatorJson = locatorJson,
+                        selectedText = selectedText,
+                        pageIndex = pageIndex,
+                        style = AnnotationStyle.UNDERLINE,
+                        color = 0xFFFF9800.toInt(),
+                        note = note,
+                    )
+                )
+                onResult(true, if (anchor != null) "已转存为选区批注" else "已存为当前页 AI 批注")
+            } catch (e: Exception) {
+                onResult(false, "保存批注失败: ${e.message}")
+            }
+        }
+    }
+
     /** 批注 / 划线所在位置的百分比标签（如 "45%"）。位置在创建时固化，跳转用 pageIndex 即可。 */
     fun annotationPageLabel(annotation: Annotation): String {
         val total = _totalPages.value
@@ -1410,9 +1593,29 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
             is ReaderUiState.PdfReady -> _pdfPage.value
             else -> _currentPageIndex.value
         }
-        runBlocking(Dispatchers.IO) {
+        val totalPagesSnapshot = _totalPages.value
+        val fontSizeSnapshot = _fontSize.value.toFloat()
+        val themeSnapshot = _themeKey.value
+        val brightnessSnapshot = _brightness.value
+        val scrollSnapshot = _scrollMode.value
+        readingStartTime = now
+
+        // SharedPreferences.apply() 本身是内存更新 + 异步落盘，立即执行零阻塞
+        getApplication<Application>()
+            .getSharedPreferences("reader_prefs", Context.MODE_PRIVATE)
+            .edit()
+            .putFloat("reader_font_size", fontSizeSnapshot)
+            .putString("reader_theme", themeSnapshot)
+            .putFloat("reader_brightness", brightnessSnapshot)
+            .putBoolean("reader_scroll", scrollSnapshot)
+            .apply()
+
+        // 数据库 5 次读写改走进程级非阻塞 IO 协程，串行排队避免乱序覆盖，同时彻底消除返回主线程掉帧
+        val previousSave = pendingSaveJob
+        pendingSaveJob = Injector.ioScope().launch {
+            runCatching { previousSave?.join() }
             try {
-                bookRepository.updateReadingProgress(book.id, page, _totalPages.value, locatorJson, now)
+                bookRepository.updateReadingProgress(book.id, page, totalPagesSnapshot, locatorJson, now)
                 if (elapsed > 0) {
                     bookRepository.addReadingTime(book.id, elapsed)
                     // Record daily reading session
@@ -1437,15 +1640,6 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                 Timber.e(e, "Failed to save reading progress")
             }
         }
-        getApplication<Application>()
-            .getSharedPreferences("reader_prefs", Context.MODE_PRIVATE)
-            .edit()
-            .putFloat("reader_font_size", _fontSize.value.toFloat())
-            .putString("reader_theme", _themeKey.value)
-            .putFloat("reader_brightness", _brightness.value)
-            .putBoolean("reader_scroll", _scrollMode.value)
-            .apply()
-        readingStartTime = now
     }
 
     // ── Chapter refresh / delete ──────────────────────────────────────
@@ -3358,6 +3552,14 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     companion object {
+        @Volatile
+        private var pendingSaveJob: Job? = null
+
+        /** 等待正在进行的阅读进度异步落库完成（供详情页返回刷新时避免竞态读取旧页码）。 */
+        suspend fun awaitPendingSave() {
+            pendingSaveJob?.join()
+        }
+
         /** 云端/本地合成批句数。批越大请求越少、缓冲越厚（避免卡顿）；批内逐句时间由静音检测得到，不再受批大小影响。 */
         const val TTS_BATCH_SIZE = 6
         /** 云端 TTS 并发合成批次数（降低开始朗读前的等待）。 */

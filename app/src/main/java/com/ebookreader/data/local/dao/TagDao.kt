@@ -63,9 +63,11 @@ abstract class TagDao {
     @Query("SELECT * FROM tags ORDER BY name COLLATE NOCASE ASC")
     abstract suspend fun getAllTagsSync(): List<TagEntity>
 
-    suspend fun getTagsForBookSync(bookId: Long): List<TagEntity> {
-        return getAllTagsSync().filter { tag -> getTagIdsForBook(bookId).contains(tag.id) }
-    }
+    @Query(
+        "SELECT * FROM tags WHERE id IN (SELECT tagId FROM book_tag_cross_ref WHERE bookId = :bookId) " +
+            "ORDER BY name COLLATE NOCASE ASC",
+    )
+    abstract suspend fun getTagsForBookSync(bookId: Long): List<TagEntity>
 
     @Query("SELECT * FROM tag_groups ORDER BY name COLLATE NOCASE ASC")
     abstract fun getAllTagGroups(): Flow<List<TagGroupEntity>>

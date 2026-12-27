@@ -47,7 +47,7 @@ class KeywordExtractor(
         /** 左右信息熵（自然对数）最小值，语境单一（左右邻字固定）的碎片被剔除。 */
         private const val MIN_ENTROPY = 1.5
         private const val N_REF = 1_000_000.0
-        private const val MMR_LAMBDA = 0.6
+        private const val MMR_LAMBDA = KeywordScoring.DEFAULT_MMR_LAMBDA
         /** 布隆过滤器期望元素上限（两枚 × 100M bits ≈ 25MB）。 */
         private const val BLOOM_MAX_ITEMS = 10_000_000L
         /** 流式扫描每页块数（约 200 块 × ~1k 字，控制单页内存峰值）。 */
@@ -106,22 +106,32 @@ class KeywordExtractor(
         if (totalChars <= 0L) return@withContext emptyList()
         jiebaDict // 触发词典加载
 
-        // 1. 分页流式扫描：词典分词词频 + n-gram 计数（逐页聚合，整本正文不常驻内存，避免超长书 OOM）
+        // 1. 分页流式扫描：词典分词词频 + 跨块分布度 + n-gram 计数（逐页聚合，整本正文不常驻内存，避免超长书 OOM）
         val dictFreq = HashMap<String, Int>()
+        val chunkDocFreq = HashMap<String, Int>()
         val ngramFreq = HashMap<String, Int>()
+        var totalChunks = 0
         val bloomSize = (totalChars * (NGRAM_MAX - 1)).coerceAtMost(BLOOM_MAX_ITEMS).toInt()
         val bloom = BloomFilter(bloomSize)
         val bloom2 = BloomFilter(bloomSize)
         val bloomName = BloomFilter(bloomSize)
         surnames // 触发姓氏表加载（流式计数 isPotentialSurnameName 用）
         forEachChunkPage(bookId) { text ->
+            totalChunks++
+            val chunkSeen = HashSet<String>()
             for (w in segment(text)) {
-                if (w.length >= 2) dictFreq[w] = (dictFreq[w] ?: 0) + 1
+                if (w.length >= 2) {
+                    dictFreq[w] = (dictFreq[w] ?: 0) + 1
+                    chunkSeen.add(w)
+                }
+            }
+            for (w in chunkSeen) {
+                chunkDocFreq[w] = (chunkDocFreq[w] ?: 0) + 1
             }
             countNgrams(text, ngramFreq, bloom, bloom2, bloomName)
         }
 
-        // 2. 候选：词典词（词性过滤）+ 未登录新词（凝固度+左右熵）
+        // 2. 候选：词典词（词性过滤）+ 未登录新词（凝固度+左右熵，同步统计新词跨块分布度）
         val candidates = HashMap<String, Int>()
         val pos = jiebaDict.pos
         for ((w, f) in dictFreq) {
@@ -130,7 +140,7 @@ class KeywordExtractor(
             if (w in stopwords || w in functionWords || w in idiomWords) continue
             candidates[w] = f
         }
-        for (w in discoverNewWords(bookId, ngramFreq)) {
+        for (w in discoverNewWords(bookId, ngramFreq, chunkDocFreq)) {
             val f = ngramFreq[w] ?: continue
             candidates[w] = f
         }
@@ -153,11 +163,18 @@ class KeywordExtractor(
         removeNameFragments(candidates)
         if (candidates.isEmpty()) return@withContext emptyList()
 
-        // 3. TF-IDF 打分（词频 × IDF × 词性权重）
-        val scored = candidates.map { (t, f) -> t to (f.toDouble() * idf(t) * posWeight(pos[t])) }
-            .sortedByDescending { it.second }
+        // 3. 亚线性 TF-IDF × 词性权重 × 全书分块分布度打分
+        val scored = candidates.map { (t, f) ->
+            t to KeywordScoring.scoreCandidate(
+                freq = f,
+                idf = idf(t),
+                posWeight = posWeight(pos[t]),
+                chunkDf = chunkDocFreq[t] ?: 0,
+                totalChunks = totalChunks,
+            )
+        }.sortedByDescending { it.second }
 
-        // 4. MMR 去近义 + 饱和归一 + TopN
+        // 4. 比例缩放 MMR 去近义 + 幂次平滑归一（[0.15, 1.0]）+ TopN
         val deduped = mmr(scored)
         val normalized = normalize(deduped)
         normalized.mapIndexed { i, (t, w) -> Keyword(t, w.toFloat(), i) }
@@ -360,18 +377,28 @@ class KeywordExtractor(
      * 识别词典外的高质量新词（音译人名等）：2~4 字 CJK n-gram，频次达标、凝固度达标、
      * 且非词典词/功能词/停用词/成语；再二次扫描统计左右邻字分布，左右熵取小者 ≥ MIN_ENTROPY。
      */
-    private suspend fun discoverNewWords(bookId: Long, freq: Map<String, Int>): Set<String> {
+    private suspend fun discoverNewWords(
+        bookId: Long,
+        freq: Map<String, Int>,
+        chunkDocFreq: MutableMap<String, Int>,
+    ): Set<String> {
         val candSet = discoverNewWordCandidates(freq)
         if (candSet.isEmpty()) return emptySet()
 
-        // 第二遍分页扫描左右邻字（避免整本正文二次载入）
+        // 第二遍分页扫描左右邻字（避免整本正文二次载入），同时记录每个新词候选出现在多少个分块中
         val left = HashMap<String, HashMap<Char, Int>>()
         val right = HashMap<String, HashMap<Char, Int>>()
         for (c in candSet) {
             left[c] = HashMap()
             right[c] = HashMap()
         }
-        forEachChunkPage(bookId) { text -> scanNeighbors(text, candSet, left, right) }
+        forEachChunkPage(bookId) { text ->
+            val chunkSeen = HashSet<String>()
+            scanNeighbors(text, candSet, left, right, chunkSeen)
+            for (c in chunkSeen) {
+                chunkDocFreq[c] = (chunkDocFreq[c] ?: 0) + 1
+            }
+        }
 
         return candSet.filterTo(HashSet()) { g ->
             val lm = left.getValue(g)
@@ -422,12 +449,13 @@ class KeywordExtractor(
         return candSet
     }
 
-    /** 二次扫描：统计每个候选的左右邻字分布（CJK 邻字；run 边界记 '\n' 哨兵）。 */
+    /** 二次扫描：统计每个候选的左右邻字分布（CJK 邻字；run 边界记 '\n' 哨兵），并记录本分块命中的候选。 */
     private fun scanNeighbors(
         text: String,
         candSet: Set<String>,
         left: HashMap<String, HashMap<Char, Int>>,
         right: HashMap<String, HashMap<Char, Int>>,
+        chunkSeen: MutableSet<String>,
     ) {
         var i = 0
         val n = text.length
@@ -441,6 +469,7 @@ class KeywordExtractor(
                         if (p + l > end) break
                         val sub = text.substring(p, p + l)
                         if (sub !in candSet) continue
+                        chunkSeen.add(sub)
                         val lch = if (p > start) text[p - 1] else '\n'
                         val rch = if (p + l < end) text[p + l] else '\n'
                         val lm = left[sub]!!
@@ -647,47 +676,11 @@ class KeywordExtractor(
 
     // ── MMR 去近义 + 归一化 ───────────────────────────────────────────────
 
-    private fun mmr(scored: List<Pair<String, Double>>): List<Pair<String, Double>> {
-        val remaining = scored.toMutableList()
-        val selected = mutableListOf<String>()
-        val result = mutableListOf<Pair<String, Double>>()
+    private fun mmr(scored: List<Pair<String, Double>>): List<Pair<String, Double>> =
+        KeywordScoring.mmrSelect(scored, TOP_N, MMR_LAMBDA, ::isZhiName)
 
-        while (remaining.isNotEmpty() && result.size < TOP_N) {
-            var bestIdx = -1
-            var bestScore = Double.NEGATIVE_INFINITY
-            for ((i, entry) in remaining.withIndex()) {
-                val (term, score) = entry
-                var maxSim = 0.0
-                for (sel in selected) {
-                    // 「X之Y」型名称（如 自由之翼）若含已选词（自由/翼）不再抑制，避免整名被碎片吞掉；
-                    // 但作为已选长词的子串（sel.contains(term)）仍是碎片，照常抑制。
-                    if (term == sel || sel.contains(term) || (!isZhiName(term) && term.contains(sel))) {
-                        maxSim = 1.0
-                        break
-                    }
-                }
-                val mmrScore = score - MMR_LAMBDA * maxSim
-                if (mmrScore > bestScore) {
-                    bestScore = mmrScore
-                    bestIdx = i
-                }
-            }
-            val (term, score) = remaining.removeAt(bestIdx)
-            selected.add(term)
-            result.add(term to score)
-        }
-        return result
-    }
-
-    private fun normalize(scored: List<Pair<String, Double>>): List<Pair<String, Double>> {
-        if (scored.isEmpty()) return scored
-        val sorted = scored.sortedByDescending { it.second }
-        val max = sorted.first().second.coerceAtLeast(1e-9)
-        // 线性归一：w = s / max。首词必为 1.00，第 2 名骤降、尾部挤在 0.1 左右。
-        return sorted.map { (t, s) ->
-            t to (s / max).coerceIn(0.05, 1.0)
-        }
-    }
+    private fun normalize(scored: List<Pair<String, Double>>): List<Pair<String, Double>> =
+        KeywordScoring.normalizeWeights(scored)
 
     // ── 资产加载 ──────────────────────────────────────────────────────────
 
@@ -833,6 +826,14 @@ class KeywordExtractor(
         "略微", "稍许", "略略", "颇为", "过于", "分外", "出奇", "绝顶", "透顶",
         // 数量/情态短语（另一/俩人/可能会/还未/便是/有点/句话…）
         "另一", "俩人", "两人", "可能会", "还未", "便是", "有点", "句话", "一句话",
+        // 小说高频叙事动作/神态/过渡噪声词（非题材、非主题）
+        "不由", "不禁", "不由得", "忍不住", "下意识", "连忙", "急忙", "冷笑", "淡淡", "默默",
+        "沉默", "片刻", "良久", "须臾", "刹那", "旋即", "随即", "当下", "此时", "紧接着",
+        "皱眉", "挑眉", "叹气", "开口", "转头", "转身", "起身", "抬手", "挥手", "摇头",
+        "低头", "抬头", "脸色", "脑中", "耳边", "眼前", "身边", "面前", "背后", "脚下",
+        "周围", "四周", "众人", "几人", "三人", "一人", "对方", "家伙", "情况", "问题",
+        "原因", "结果", "过程", "方法", "办法", "样子", "意思", "发现", "注意", "清楚",
+        "了解", "相信", "希望", "准备", "决定", "打算", "结束", "完成", "成功", "失败",
     )
 }
 

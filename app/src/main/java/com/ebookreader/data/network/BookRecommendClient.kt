@@ -2,11 +2,23 @@ package com.ebookreader.data.network
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
+import kotlin.math.log10
 
 /** 联网获取的真实出版书（推荐用）。 */
 data class OnlineBook(
@@ -33,13 +45,15 @@ class BookRecommendClient(private val googleBooksApiKey: String = "") {
         .readTimeout(20, TimeUnit.SECONDS)
         .build()
 
-    /** Google Books 全文搜索，`query` 支持 `subject:` / `inauthor:` 等限定。 */
+    /** Google Books 全文搜索，`query` 支持 `subject:` / `inauthor:` 等限定；中文词优先加 `langRestrict=zh`。 */
     suspend fun searchGoogleBooks(query: String, maxResults: Int = 5): List<OnlineBook> =
         withContext(Dispatchers.IO) {
             try {
                 val keyParam = if (googleBooksApiKey.isNotBlank()) "&key=$googleBooksApiKey" else ""
+                val hasCjk = query.any { it.code in 0x4E00..0x9FFF }
+                val langParam = if (hasCjk) "&langRestrict=zh" else ""
                 val url = "https://www.googleapis.com/books/v1/volumes?q=" +
-                    URLEncoder.encode(query, "UTF-8") + "&maxResults=$maxResults$keyParam"
+                    URLEncoder.encode(query, "UTF-8") + "&maxResults=$maxResults$langParam$keyParam"
                 val response = client.newCall(Request.Builder().url(url).build()).execute()
                 if (!response.isSuccessful) return@withContext emptyList()
                 val json = JSONObject(response.body?.string() ?: "")
@@ -380,6 +394,278 @@ class BookRecommendClient(private val googleBooksApiKey: String = "") {
         return listOf(score, average).firstOrNull { it > 0 }
     }
 
+    /**
+     * Bangumi（bgm.tv）书籍搜索（公开免费 API，免 Key，覆盖轻小说/日系文学/社科/漫画/中文出版书）。
+     */
+    suspend fun searchBangumi(query: String, maxResults: Int = 10): List<OnlineBook> =
+        withContext(Dispatchers.IO) {
+            try {
+                val enc = URLEncoder.encode(query.trim(), "UTF-8")
+                val url = "https://api.bgm.tv/search/subject/$enc?type=1&responseGroup=large&max_results=$maxResults"
+                val request = Request.Builder()
+                    .url(url)
+                    .header("User-Agent", "EBookReader/Android (BookRecommendation)")
+                    .header("Accept", "application/json")
+                    .build()
+                val response = client.newCall(request).execute()
+                if (!response.isSuccessful) return@withContext emptyList()
+                val body = response.body?.string() ?: return@withContext emptyList()
+                parseBangumiResponse(body, maxResults)
+            } catch (_: Exception) {
+                emptyList()
+            }
+        }
+
+    /**
+     * Apple Books（iTunes Search API，官方稳定 JSON，中文电子书覆盖广，带高清封面、完整简介、分类与评分）。
+     */
+    suspend fun searchAppleBooks(query: String, maxResults: Int = 10): List<OnlineBook> =
+        withContext(Dispatchers.IO) {
+            try {
+                val hasCjk = query.any { it.code in 0x4E00..0x9FFF }
+                val country = if (hasCjk) "cn" else "us"
+                val url = "https://itunes.apple.com/search?term=" +
+                    URLEncoder.encode(query.trim(), "UTF-8") +
+                    "&media=ebook&country=$country&limit=$maxResults"
+                val request = Request.Builder()
+                    .url(url)
+                    .header("Accept", "application/json")
+                    .build()
+                val response = client.newCall(request).execute()
+                if (!response.isSuccessful) return@withContext emptyList()
+                val body = response.body?.string() ?: return@withContext emptyList()
+                parseAppleBooksResponse(body, maxResults)
+            } catch (_: Exception) {
+                emptyList()
+            }
+        }
+
+    /**
+     * 微信读书公开搜索接口（免登录，中文出版书与精品网文覆盖极全、自带完整简介与推荐值）。
+     */
+    suspend fun searchWeRead(query: String, maxResults: Int = 10): List<OnlineBook> =
+        withContext(Dispatchers.IO) {
+            try {
+                val url = "https://weread.qq.com/web/search/global?keyword=" +
+                    URLEncoder.encode(query.trim(), "UTF-8") +
+                    "&maxIdx=0&count=$maxResults&fragmentSize=120"
+                val request = Request.Builder()
+                    .url(url)
+                    .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0 Safari/537.36")
+                    .header("Referer", "https://weread.qq.com/")
+                    .header("Accept", "application/json")
+                    .build()
+                val response = client.newCall(request).execute()
+                if (!response.isSuccessful) return@withContext emptyList()
+                val body = response.body?.string() ?: return@withContext emptyList()
+                parseWeReadResponse(body, maxResults)
+            } catch (_: Exception) {
+                emptyList()
+            }
+        }
+
+    /**
+     * Gutendex（Project Gutenberg 官方公开 JSON API，公版世界名著与经典文献，仅对英文查询触发）。
+     */
+    suspend fun searchGutendex(query: String, maxResults: Int = 8): List<OnlineBook> =
+        withContext(Dispatchers.IO) {
+            try {
+                val url = "https://gutendex.com/books/?search=" + URLEncoder.encode(query.trim(), "UTF-8")
+                val request = Request.Builder()
+                    .url(url)
+                    .header("Accept", "application/json")
+                    .build()
+                val response = client.newCall(request).execute()
+                if (!response.isSuccessful) return@withContext emptyList()
+                val body = response.body?.string() ?: return@withContext emptyList()
+                parseGutendexResponse(body, maxResults)
+            } catch (_: Exception) {
+                emptyList()
+            }
+        }
+
     private fun firstNonBlank(vararg values: String): String =
         values.firstOrNull { it.isNotBlank() }.orEmpty()
+
+    companion object {
+        private val lenientJson = Json { ignoreUnknownKeys = true; isLenient = true }
+
+        /** 纯 Kotlin 解析 Bangumi 搜索 JSON（供生产与 JVM 单测共用）。 */
+        fun parseBangumiResponse(body: String, maxResults: Int = 10): List<OnlineBook> {
+            val root = runCatching { lenientJson.parseToJsonElement(body).jsonObject }.getOrNull() ?: return emptyList()
+            val list = root["list"] as? JsonArray ?: return emptyList()
+            return buildList {
+                for (el in list.take(maxResults)) {
+                    val o = el as? JsonObject ?: continue
+                    val id = o.str("id").ifBlank { continue }
+                    val title = o.str("name_cn").ifBlank { o.str("name") }.ifBlank { continue }
+                    val summary = Xiu2BookSourceClient.sanitizeDescription(o.str("summary"))
+                    val images = o["images"] as? JsonObject
+                    val cover = listOfNotNull(
+                        images?.str("large")?.takeIf { it.startsWith("http") },
+                        images?.str("common")?.takeIf { it.startsWith("http") },
+                        images?.str("medium")?.takeIf { it.startsWith("http") },
+                    ).firstOrNull()?.toHttps()
+                    val ratingObj = o["rating"] as? JsonObject
+                    val score = ratingObj?.dbl("score")?.takeIf { it > 0.0 }
+                    val total = ratingObj?.intVal("total") ?: 0
+                    val url = o.str("url").ifBlank { "https://bgm.tv/subject/$id" }.toHttps()
+                    val tags = (o["tags"] as? JsonArray)?.mapNotNull { t ->
+                        (t as? JsonObject)?.str("name")?.takeIf { it.isNotBlank() }
+                    }?.take(8).orEmpty()
+                    add(
+                        OnlineBook(
+                            key = "bgm:$id",
+                            title = title,
+                            author = "未知作者",
+                            coverUrl = cover,
+                            description = summary,
+                            rating = score?.let { String.format(java.util.Locale.US, "%.1f", it) },
+                            link = url,
+                            source = "Bangumi",
+                            popularity = log10(total + 1.0),
+                            tags = tags,
+                        )
+                    )
+                }
+            }
+        }
+
+        /** 纯 Kotlin 解析 Apple Books (iTunes Search) JSON。 */
+        fun parseAppleBooksResponse(body: String, maxResults: Int = 10): List<OnlineBook> {
+            val root = runCatching { lenientJson.parseToJsonElement(body).jsonObject }.getOrNull() ?: return emptyList()
+            val results = root["results"] as? JsonArray ?: return emptyList()
+            return buildList {
+                for (el in results.take(maxResults)) {
+                    val o = el as? JsonObject ?: continue
+                    val trackId = o.str("trackId").ifBlank { continue }
+                    val title = o.str("trackName").ifBlank { continue }
+                    val author = o.str("artistName").ifBlank { "未知作者" }
+                    val rawCover = o.str("artworkUrl100").ifBlank { o.str("artworkUrl60") }
+                    val cover = rawCover.takeIf { it.startsWith("http") }
+                        ?.replace("100x100bb", "300x300bb")
+                        ?.toHttps()
+                    val desc = Xiu2BookSourceClient.sanitizeDescription(o.str("description"))?.take(220)
+                    val rating = o.dbl("averageUserRating")?.takeIf { it > 0.0 }
+                    val ratingCount = o.intVal("userRatingCount") ?: 0
+                    val genres = (o["genres"] as? JsonArray)?.mapNotNull { g ->
+                        (g as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+                    }?.take(8).orEmpty()
+                    val link = o.str("trackViewUrl").takeIf { it.startsWith("http") }?.toHttps()
+                    add(
+                        OnlineBook(
+                            key = "ab:$trackId",
+                            title = title,
+                            author = author,
+                            coverUrl = cover,
+                            description = desc,
+                            rating = rating?.let { String.format(java.util.Locale.US, "%.1f", it) },
+                            link = link,
+                            source = "Apple Books",
+                            popularity = log10(ratingCount + 1.0),
+                            tags = genres,
+                        )
+                    )
+                }
+            }
+        }
+
+        /** 纯 Kotlin 解析微信读书公开搜索 JSON。 */
+        fun parseWeReadResponse(body: String, maxResults: Int = 10): List<OnlineBook> {
+            val root = runCatching { lenientJson.parseToJsonElement(body).jsonObject }.getOrNull() ?: return emptyList()
+            val books = root["books"] as? JsonArray ?: return emptyList()
+            return buildList {
+                for (el in books.take(maxResults)) {
+                    val wrapper = el as? JsonObject ?: continue
+                    val info = wrapper["bookInfo"] as? JsonObject ?: wrapper
+                    val bookId = info.str("bookId").ifBlank { continue }
+                    val title = info.str("title").ifBlank { continue }
+                    val author = info.str("author").ifBlank { "未知作者" }
+                    val cover = info.str("cover").takeIf { it.startsWith("http") }?.toHttps()
+                    val intro = Xiu2BookSourceClient.sanitizeDescription(info.str("intro"))?.take(220)
+                    val category = info.str("category")
+                    val newRating = info.dbl("newRating")?.takeIf { it > 0.0 }
+                    // 微信读书 newRating 为千分制（如 920 -> 9.2）
+                    val ratingStr = newRating?.let {
+                        val normalized = if (it > 10.0) it / 100.0 else it
+                        String.format(java.util.Locale.US, "%.1f", normalized.coerceIn(0.0, 10.0))
+                    }
+                    val readingCount = wrapper.intVal("readingCount")
+                        ?: info.intVal("newRatingCount")
+                        ?: 0
+                    val tags = category.split(Regex("[-/、,，\\s]+"))
+                        .map { it.trim() }
+                        .filter { it.length >= 2 }
+                        .distinct()
+                    val searchLink = "https://weread.qq.com/web/search/books?keyword=" +
+                        URLEncoder.encode(title, "UTF-8")
+                    add(
+                        OnlineBook(
+                            key = "wr:$bookId",
+                            title = title,
+                            author = author,
+                            coverUrl = cover,
+                            description = intro,
+                            rating = ratingStr,
+                            link = searchLink,
+                            source = "微信读书",
+                            popularity = log10(readingCount + 1.0),
+                            tags = tags,
+                        )
+                    )
+                }
+            }
+        }
+
+        /** 纯 Kotlin 解析 Gutendex (Project Gutenberg) JSON。 */
+        fun parseGutendexResponse(body: String, maxResults: Int = 8): List<OnlineBook> {
+            val root = runCatching { lenientJson.parseToJsonElement(body).jsonObject }.getOrNull() ?: return emptyList()
+            val results = root["results"] as? JsonArray ?: return emptyList()
+            return buildList {
+                for (el in results.take(maxResults)) {
+                    val o = el as? JsonObject ?: continue
+                    val id = o.str("id").ifBlank { continue }
+                    val title = o.str("title").ifBlank { continue }
+                    val authors = o["authors"] as? JsonArray
+                    val author = (authors?.firstOrNull() as? JsonObject)?.str("name")?.ifBlank { "未知作者" } ?: "未知作者"
+                    val formats = o["formats"] as? JsonObject
+                    val cover = formats?.str("image/jpeg")?.takeIf { it.startsWith("http") }?.toHttps()
+                    val subjects = (o["subjects"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.orEmpty()
+                    val shelves = (o["bookshelves"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.orEmpty()
+                    val tags = (shelves + subjects).map { it.replace("Browsing:", "").trim() }
+                        .filter { it.isNotBlank() }.distinct().take(8)
+                    val downloads = o.intVal("download_count") ?: 0
+                    val desc = tags.take(3).joinToString(" · ").takeIf { it.isNotBlank() }
+                    add(
+                        OnlineBook(
+                            key = "pg:$id",
+                            title = title,
+                            author = author,
+                            coverUrl = cover,
+                            description = desc,
+                            rating = null,
+                            link = "https://www.gutenberg.org/ebooks/$id",
+                            source = "Gutenberg",
+                            popularity = log10(downloads + 1.0),
+                            tags = tags,
+                        )
+                    )
+                }
+            }
+        }
+
+        private fun JsonObject.str(key: String): String {
+            val el: JsonElement = this[key] ?: return ""
+            return (el as? JsonPrimitive)?.contentOrNull?.trim() ?: ""
+        }
+
+        private fun JsonObject.dbl(key: String): Double? =
+            (this[key] as? JsonPrimitive)?.doubleOrNull
+
+        private fun JsonObject.intVal(key: String): Int? =
+            (this[key] as? JsonPrimitive)?.intOrNull
+
+        private fun String.toHttps(): String =
+            if (startsWith("http://")) "https://" + removePrefix("http://") else this
+    }
 }

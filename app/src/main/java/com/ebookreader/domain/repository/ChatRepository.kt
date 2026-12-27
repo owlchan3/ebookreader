@@ -48,12 +48,21 @@ interface ChatRepository {
     /** Embed arbitrary texts into L2-normalized vectors (empty list when the model is unavailable). */
     suspend fun embedTexts(texts: List<String>): List<FloatArray>
 
-    /** Semantic/vector search across chunks of specified books, falling back to BM25. */
+    /** Hybrid RRF search (dense vector + BM25), gracefully falling back to BM25 when vectors aren't ready. */
     suspend fun searchChunks(
         bookIds: Set<Long>,
         queries: List<String>,
         topK: Int = 20,
         preferEarlierChunks: Boolean = false,
+        maxChunkIndexByBook: Map<Long, Int> = emptyMap(),
+        bm25Weight: Double = 1.0,
+        vectorWeight: Double = 1.0,
+    ): List<BookChunk>
+
+    /** Load chunks for specified books in chunkIndex order (optionally capped by anti-spoiler cutoff). */
+    suspend fun getChunksForBooks(
+        bookIds: Set<Long>,
+        maxChunkIndexByBook: Map<Long, Int> = emptyMap(),
     ): List<BookChunk>
 
     /** Get chunks that haven't had event summaries generated yet. */

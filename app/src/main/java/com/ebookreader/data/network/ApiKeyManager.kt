@@ -81,6 +81,12 @@ class ApiKeyManager(context: Context) {
     fun setDecomposeBaseUrl(url: String) =
         prefs.edit().putString("decompose_base_url", url.trim()).apply()
 
+    /** 是否在打开对话页时后台自动补全分块事件摘要（默认关闭，防止长书静默烧 Token）。 */
+    fun isBgEventSummaryEnabled(): Boolean = prefs.getBoolean("bg_event_summary_enabled", false)
+
+    fun setBgEventSummaryEnabled(enabled: Boolean) =
+        prefs.edit().putBoolean("bg_event_summary_enabled", enabled).apply()
+
     // ── Chat input persistence (survives ViewModel destruction on back-nav) ──
 
     fun getChatInputText(bookId: Long): String =
@@ -91,6 +97,13 @@ class ApiKeyManager(context: Context) {
 
     fun clearChatInputText(bookId: Long) =
         prefs.edit().remove("chat_input_$bookId").apply()
+
+    /** 是否为该书开启防剧透模式（按当前阅读位置过滤未读分块）。默认关闭。 */
+    fun isAntiSpoilerEnabled(bookId: Long): Boolean =
+        prefs.getBoolean("chat_anti_spoiler_$bookId", false)
+
+    fun setAntiSpoilerEnabled(bookId: Long, enabled: Boolean) =
+        prefs.edit().putBoolean("chat_anti_spoiler_$bookId", enabled).apply()
 
     // ── Custom chapter regex patterns ─────────────────────────────────
 
@@ -257,7 +270,104 @@ class ApiKeyManager(context: Context) {
     }
 
     fun clearDismissedRecommendations() =
-        prefs.edit().remove("dismissed_recommendations").apply()
+        prefs.edit()
+            .remove("dismissed_recommendations")
+            .remove("recommend_negative_authors")
+            .remove("recommend_negative_tags")
+            .apply()
+
+    /** 负反馈作者惩罚表（author -> PenaltyEntry，带 30 天半衰期衰减）。 */
+    fun getNegativeAuthorPenalties(): Map<String, com.ebookreader.ui.recommend.PenaltyEntry> =
+        com.ebookreader.ui.recommend.UserPreferenceProfileBuilder.decodePenalties(
+            prefs.getString("recommend_negative_authors", null)
+        )
+
+    /** 负反馈题材/标签惩罚表（tag -> PenaltyEntry，带 30 天半衰期衰减）。 */
+    fun getNegativeTagPenalties(): Map<String, com.ebookreader.ui.recommend.PenaltyEntry> =
+        com.ebookreader.ui.recommend.UserPreferenceProfileBuilder.decodePenalties(
+            prefs.getString("recommend_negative_tags", null)
+        )
+
+    /** 点「不感兴趣」时记录负反馈，反向衰减关联作者与题材/标签权重。 */
+    fun recordNegativeFeedback(
+        author: String,
+        tags: Collection<String>,
+        nowMs: Long = System.currentTimeMillis(),
+    ) {
+        val builder = com.ebookreader.ui.recommend.UserPreferenceProfileBuilder
+        val editor = prefs.edit()
+        val cleanAuthor = author.trim()
+        if (cleanAuthor.isNotBlank() && cleanAuthor != "未知作者") {
+            val map = getNegativeAuthorPenalties().toMutableMap()
+            map[cleanAuthor] = builder.accumulatePenalty(
+                existing = map[cleanAuthor],
+                step = builder.AUTHOR_PENALTY_STEP,
+                cap = builder.AUTHOR_PENALTY_CAP,
+                nowMs = nowMs,
+            )
+            // 仅保留活跃条目（衰减后仍 < -0.02）
+            val pruned = map.filterValues { builder.decayedPenalty(it, nowMs, builder.AUTHOR_PENALTY_CAP) < -0.02 }
+            editor.putString("recommend_negative_authors", builder.encodePenalties(pruned))
+        }
+        val cleanTags = tags.map { it.trim() }
+            .filter { it.isNotBlank() && !builder.isSystemTagName(it) }
+            .distinct()
+        if (cleanTags.isNotEmpty()) {
+            val map = getNegativeTagPenalties().toMutableMap()
+            for (tag in cleanTags) {
+                map[tag] = builder.accumulatePenalty(
+                    existing = map[tag],
+                    step = builder.TAG_PENALTY_STEP,
+                    cap = builder.TAG_PENALTY_CAP,
+                    nowMs = nowMs,
+                )
+            }
+            val pruned = map.filterValues { builder.decayedPenalty(it, nowMs, builder.TAG_PENALTY_CAP) < -0.02 }
+            editor.putString("recommend_negative_tags", builder.encodePenalties(pruned))
+        }
+        editor.apply()
+    }
+
+    /** 已按新版关键词算法升级完成的书 ID 集合（用于后台自动重算旧词云，避免重复计算）。 */
+    fun getKeywordUpgradedBookIds(version: Int): Set<Long> {
+        val raw = prefs.getString("keyword_upgraded_v$version", null) ?: return emptySet()
+        return raw.split(',').mapNotNull { it.trim().toLongOrNull() }.toSet()
+    }
+
+    fun markKeywordUpgraded(version: Int, bookId: Long) {
+        val set = getKeywordUpgradedBookIds(version).toMutableSet()
+        if (set.add(bookId)) {
+            prefs.edit().putString("keyword_upgraded_v$version", set.joinToString(",")).apply()
+        }
+    }
+
+    /** 统一推荐曝光历史（本地 bookId 与联网 dedupeKey 共用 -> 最后推荐时间戳），用于降权后平滑逐渐恢复。 */
+    fun getRecommendationExposureHistory(nowMs: Long = System.currentTimeMillis()): Map<String, Long> {
+        val raw = prefs.getString("recommend_exposure_history", null)
+        val decoded = com.ebookreader.ui.recommend.RecommendationRanker.decodeExposureHistory(raw)
+        val cutoff = nowMs - com.ebookreader.ui.recommend.RecommendationRanker.EXPOSURE_RETENTION_MS
+        return decoded.filterValues { it >= cutoff }
+    }
+
+    fun recordRecommendationExposures(
+        keys: Collection<String>,
+        nowMs: Long = System.currentTimeMillis(),
+    ) {
+        if (keys.isEmpty()) return
+        val map = getRecommendationExposureHistory(nowMs).toMutableMap()
+        for (k in keys) {
+            val clean = k.trim()
+            if (clean.isNotEmpty()) map[clean] = nowMs
+        }
+        val cutoff = nowMs - com.ebookreader.ui.recommend.RecommendationRanker.EXPOSURE_RETENTION_MS
+        val pruned = map.filterValues { it >= cutoff }
+        prefs.edit()
+            .putString(
+                "recommend_exposure_history",
+                com.ebookreader.ui.recommend.RecommendationRanker.encodeExposureHistory(pruned),
+            )
+            .apply()
+    }
 
     /** 「最近展示」记录（key -> 展示时间戳），用于一段时间内不重复推荐。 */
     fun getRecentlyShownRecommendations(): Map<String, Long> {

@@ -1,5 +1,14 @@
 package com.ebookreader.ui.reader
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -32,7 +41,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
@@ -60,10 +68,13 @@ import com.ebookreader.domain.model.AnnotationStyle
 import com.ebookreader.domain.model.Bookmark
 import com.ebookreader.domain.model.LookupState
 import com.ebookreader.ui.common.AppBottomSheet
+import com.ebookreader.ui.common.AppConfirmDialog
+import com.ebookreader.ui.common.AppTextField
 import com.ebookreader.ui.common.ArcaneDivider
 import com.ebookreader.ui.common.ArcaneIcons
 import com.ebookreader.ui.common.VerticalScrollbar
-import com.ebookreader.ui.common.computeScrollFraction
+import com.ebookreader.ui.common.computeLazyListScrollFraction
+import com.ebookreader.ui.common.scrollLazyListToFraction
 import com.ebookreader.ui.detail.DetailSegmentedPill
 import com.ebookreader.ui.theme.EBookTheme
 import java.text.SimpleDateFormat
@@ -99,6 +110,7 @@ internal fun ReaderBookmarksSheet(
 ) {
     var editingBookmarkId by remember { mutableStateOf<Long?>(null) }
     var editingNote by remember { mutableStateOf("") }
+    var pendingDeleteBookmark by remember { mutableStateOf<Bookmark?>(null) }
 
     AppBottomSheet(
         title = "书签",
@@ -160,7 +172,7 @@ internal fun ReaderBookmarksSheet(
                                     color = EBookTheme.colors.textTertiary,
                                 )
                                 IconButton(
-                                    onClick = { onRemoveBookmark(bm.id) },
+                                    onClick = { pendingDeleteBookmark = bm },
                                     modifier = Modifier.size(30.dp),
                                 ) {
                                     Icon(
@@ -173,7 +185,7 @@ internal fun ReaderBookmarksSheet(
                             }
                             if (editingBookmarkId == bm.id) {
                                 Spacer(Modifier.height(6.dp))
-                                OutlinedTextField(
+                                AppTextField(
                                     value = editingNote,
                                     onValueChange = { editingNote = it },
                                     label = { Text("笔记") },
@@ -209,6 +221,19 @@ internal fun ReaderBookmarksSheet(
                 }
             }
         }
+    }
+    pendingDeleteBookmark?.let { target ->
+        AppConfirmDialog(
+            title = "删除书签",
+            message = "确定要删除「${bookmarkPageLabel(target) ?: target.title}」的书签吗？",
+            confirmText = "删除",
+            isDanger = true,
+            onConfirm = {
+                onRemoveBookmark(target.id)
+                pendingDeleteBookmark = null
+            },
+            onDismiss = { pendingDeleteBookmark = null },
+        )
     }
 }
 
@@ -290,7 +315,7 @@ internal fun ReaderAnnotationInputSheet(
                 overflow = TextOverflow.Ellipsis,
             )
             Spacer(Modifier.height(EBookTheme.spacing.sm))
-            OutlinedTextField(
+            AppTextField(
                 value = note,
                 onValueChange = { note = it },
                 label = { Text("批注随笔") },
@@ -346,7 +371,6 @@ internal fun ReaderDictionarySheet(
             val entry = lookupState.entry
             AppBottomSheet(
                 title = entry.word,
-                archiveCode = "LEXICON",
                 onDismissRequest = onDismiss,
             ) {
                 Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
@@ -424,6 +448,7 @@ internal fun ReaderAnnotationsListSheet(
     var editingStyle by remember { mutableStateOf(AnnotationStyle.HIGHLIGHT) }
     var editingColor by remember { mutableStateOf(readerHighlightColors.first()) }
     var showHighlightsTab by remember { mutableStateOf(false) }
+    var pendingDeleteAnnotation by remember { mutableStateOf<Annotation?>(null) }
     val noteListState = rememberLazyListState()
     val highlightListState = rememberLazyListState()
     val scope = rememberCoroutineScope()
@@ -433,7 +458,6 @@ internal fun ReaderAnnotationsListSheet(
 
     AppBottomSheet(
         title = "批注与划线",
-        archiveCode = "NOTES",
         lockGestures = true,
         onDismissRequest = {
             editingAnnotationId = null
@@ -449,7 +473,17 @@ internal fun ReaderAnnotationsListSheet(
             Spacer(Modifier.width(4.dp))
         },
     ) {
-        if (!showHighlightsTab) {
+        AnimatedContent(
+            targetState = showHighlightsTab,
+            transitionSpec = {
+                (slideInHorizontally(tween(240, easing = FastOutSlowInEasing)) { if (targetState) it / 8 else -it / 8 } +
+                    fadeIn(tween(220))) togetherWith
+                    (slideOutHorizontally(tween(180)) { if (targetState) -it / 10 else it / 10 } +
+                        fadeOut(tween(150))) using SizeTransform(clip = false)
+            },
+            label = "reader_annotations_tab_switch",
+        ) { showingHighlights ->
+        if (!showingHighlights) {
             if (noteAnnotations.isEmpty()) {
                 Text(
                     "暂无批注。在正文中长按选词后点「批注」即可记录。",
@@ -490,7 +524,7 @@ internal fun ReaderAnnotationsListSheet(
                                             color = EBookTheme.colors.textTertiary,
                                         )
                                         IconButton(
-                                            onClick = { onRemoveAnnotation(ann.id) },
+                                            onClick = { pendingDeleteAnnotation = ann },
                                             modifier = Modifier.size(28.dp),
                                         ) {
                                             Icon(ArcaneIcons.TrashCanister, "删除", Modifier.size(16.dp), tint = EBookTheme.colors.danger)
@@ -519,7 +553,7 @@ internal fun ReaderAnnotationsListSheet(
                                     }
                                     if (editingAnnotationId == ann.id) {
                                         Spacer(Modifier.height(6.dp))
-                                        OutlinedTextField(
+                                        AppTextField(
                                             value = editingNote,
                                             onValueChange = { editingNote = it },
                                             label = { Text("笔记") },
@@ -573,30 +607,10 @@ internal fun ReaderAnnotationsListSheet(
                             }
                         }
                     }
-                    val noteListInfo = noteListState.layoutInfo
-                    val noteVisible = noteListInfo.visibleItemsInfo
-                    val noteAvgExtent = if (noteVisible.isEmpty()) 0f else noteVisible.map { it.size.toFloat() }.average().toFloat()
-                    val noteViewport = (noteListInfo.viewportEndOffset - noteListInfo.viewportStartOffset).toFloat()
-                    val noteFraction = computeScrollFraction(
-                        firstVisibleIndex = noteListState.firstVisibleItemIndex,
-                        firstVisibleScrollOffset = noteListState.firstVisibleItemScrollOffset,
-                        itemExtent = noteAvgExtent,
-                        totalItems = noteListInfo.totalItemsCount,
-                        columns = 1,
-                        viewportExtent = noteViewport,
-                    )
                     VerticalScrollbar(
-                        fraction = noteFraction,
+                        fraction = computeLazyListScrollFraction(noteListState),
                         onScrollFraction = { frac ->
-                            val info = noteListState.layoutInfo
-                            val visible = info.visibleItemsInfo
-                            if (visible.isNotEmpty()) {
-                                val avg = visible.map { it.size.toFloat() }.average().toFloat()
-                                val scrollable = (avg * info.totalItemsCount - noteViewport).coerceAtLeast(1f)
-                                val target = frac * scrollable
-                                val current = noteListState.firstVisibleItemIndex * avg + noteListState.firstVisibleItemScrollOffset
-                                scope.launch { noteListState.scroll { scrollBy(target - current) } }
-                            }
+                            scope.launch { scrollLazyListToFraction(noteListState, frac) }
                         },
                         modifier = Modifier.align(Alignment.CenterEnd),
                         canScroll = noteListState.canScrollForward || noteListState.canScrollBackward,
@@ -649,7 +663,7 @@ internal fun ReaderAnnotationsListSheet(
                                             color = EBookTheme.colors.textTertiary,
                                         )
                                         IconButton(
-                                            onClick = { onRemoveAnnotation(ann.id) },
+                                            onClick = { pendingDeleteAnnotation = ann },
                                             modifier = Modifier.size(28.dp),
                                         ) {
                                             Icon(ArcaneIcons.TrashCanister, "删除", Modifier.size(16.dp), tint = EBookTheme.colors.danger)
@@ -679,30 +693,10 @@ internal fun ReaderAnnotationsListSheet(
                             }
                         }
                     }
-                    val hlInfo = highlightListState.layoutInfo
-                    val hlVisible = hlInfo.visibleItemsInfo
-                    val hlAvgExtent = if (hlVisible.isEmpty()) 0f else hlVisible.map { it.size.toFloat() }.average().toFloat()
-                    val hlViewport = (hlInfo.viewportEndOffset - hlInfo.viewportStartOffset).toFloat()
-                    val hlFraction = computeScrollFraction(
-                        firstVisibleIndex = highlightListState.firstVisibleItemIndex,
-                        firstVisibleScrollOffset = highlightListState.firstVisibleItemScrollOffset,
-                        itemExtent = hlAvgExtent,
-                        totalItems = hlInfo.totalItemsCount,
-                        columns = 1,
-                        viewportExtent = hlViewport,
-                    )
                     VerticalScrollbar(
-                        fraction = hlFraction,
+                        fraction = computeLazyListScrollFraction(highlightListState),
                         onScrollFraction = { frac ->
-                            val info = highlightListState.layoutInfo
-                            val visible = info.visibleItemsInfo
-                            if (visible.isNotEmpty()) {
-                                val avg = visible.map { it.size.toFloat() }.average().toFloat()
-                                val scrollable = (avg * info.totalItemsCount - hlViewport).coerceAtLeast(1f)
-                                val target = frac * scrollable
-                                val current = highlightListState.firstVisibleItemIndex * avg + highlightListState.firstVisibleItemScrollOffset
-                                scope.launch { highlightListState.scroll { scrollBy(target - current) } }
-                            }
+                            scope.launch { scrollLazyListToFraction(highlightListState, frac) }
                         },
                         modifier = Modifier.align(Alignment.CenterEnd),
                         canScroll = highlightListState.canScrollForward || highlightListState.canScrollBackward,
@@ -710,6 +704,25 @@ internal fun ReaderAnnotationsListSheet(
                 }
             }
         }
+        }
+    }
+    pendingDeleteAnnotation?.let { target ->
+        val isNote = target.note.isNotEmpty()
+        AppConfirmDialog(
+            title = if (isNote) "删除批注" else "删除划线",
+            message = if (isNote) {
+                "确定要删除这条批注及对应划线吗？此操作无法撤销。"
+            } else {
+                "确定要删除这条划线标记吗？"
+            },
+            confirmText = "删除",
+            isDanger = true,
+            onConfirm = {
+                onRemoveAnnotation(target.id)
+                pendingDeleteAnnotation = null
+            },
+            onDismiss = { pendingDeleteAnnotation = null },
+        )
     }
 }
 
@@ -729,7 +742,7 @@ internal fun ReaderSearchSheet(
         archiveCode = "SEARCH",
         onDismissRequest = onDismiss,
     ) {
-        OutlinedTextField(
+        AppTextField(
             value = searchQuery,
             onValueChange = onQueryChange,
             label = { Text("输入检索词") },
@@ -937,7 +950,7 @@ internal fun ReaderChapterSplitSheet(
             color = EBookTheme.colors.textSecondary,
         )
         Spacer(Modifier.height(EBookTheme.spacing.md))
-        OutlinedTextField(
+        AppTextField(
             value = titleText,
             onValueChange = { titleText = it },
             label = { Text("章节标题") },

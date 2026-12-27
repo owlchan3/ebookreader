@@ -26,6 +26,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -174,7 +175,8 @@ class BookshelfViewModel(application: Application) : AndroidViewModel(applicatio
             SortMode.AUTHOR -> filtered.sortedBy { it.author.lowercase() }
             SortMode.DATE_ADDED -> filtered.sortedByDescending { it.addedTimestamp }
         }
-    }.stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
+    }.flowOn(kotlinx.coroutines.Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
 
     private val bookImporter = BookImporter(getApplication())
 

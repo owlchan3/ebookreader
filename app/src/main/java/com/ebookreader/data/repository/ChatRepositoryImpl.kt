@@ -13,6 +13,7 @@ import com.ebookreader.data.ml.EmbeddingModel
 import com.ebookreader.domain.model.BookChunk
 import com.ebookreader.domain.model.ChatMessage
 import com.ebookreader.domain.model.Conversation
+import com.ebookreader.domain.rag.HybridRrfFusion
 import com.ebookreader.domain.repository.ChatRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -46,13 +47,12 @@ class ChatRepositoryImpl(
     private val bookChunkDao: BookChunkDao,
     private val chunkEmbeddingDao: ChunkEmbeddingDao,
     private val context: Context,
+    private val sharedEmbeddingModel: (() -> EmbeddingModel)? = null,
+    private val embedMutex: Mutex = Mutex(),
 ) : ChatRepository {
 
-    /** Loaded lazily on first use (background IO thread), so app startup isn't blocked by the model. */
-    private val embeddingModel: EmbeddingModel by lazy { EmbeddingModel(context) }
-
-    /** 序列化对 ONNX 会话的访问：OrtSession.run 非线程安全，且多入口可能并发调用 embed。 */
-    private val embedMutex = Mutex()
+    /** Loaded lazily on first use (background IO thread), shared with BookVectorStore to avoid double ONNX memory. */
+    private val embeddingModel: EmbeddingModel by lazy { sharedEmbeddingModel?.invoke() ?: EmbeddingModel(context) }
 
     /** 序列化分块索引：阅读页与对话页都可能触发 ensureIndexed，delete+insert 非原子。 */
     private val indexMutex = Mutex()
@@ -193,19 +193,38 @@ class ChatRepositoryImpl(
                 return@withLock false // no re-index needed
             }
 
-            // Need to index: extract full content, then chunk
+            // Need to index: extract chapters (for EPUB, extract via TOC in 1 pass instead of 3x Jsoup.parse)
             Timber.i("Indexing book $bookId: ${book.title} (${book.format})")
-            val fullText = extractContent(file.path, book.format)
-            if (fullText.isBlank()) {
-                Timber.w("Cannot index book $bookId: empty content")
-                return@withLock false
+            val isEpubFile = file.extension.equals("epub", ignoreCase = true)
+            val rawChapters: List<Pair<String, String>> = if (isEpubFile) {
+                val byReadium = extractEpubChaptersByReadium(file)
+                val tocChapters = if (byReadium.isNotEmpty()) byReadium else extractEpubChaptersByToc(file)
+                val tocLength = tocChapters.sumOf { it.second.length }
+                if (tocChapters.isNotEmpty() && tocLength >= 500) {
+                    tocChapters
+                } else {
+                    val fullText = extractContent(file.path, book.format)
+                    if (fullText.isBlank() && tocChapters.isEmpty()) {
+                        Timber.w("Cannot index book $bookId: empty content")
+                        return@withLock false
+                    }
+                    if (tocChapters.isNotEmpty() && (fullText.isBlank() || tocLength >= fullText.length / 2)) {
+                        tocChapters
+                    } else {
+                        listOf("" to fullText)
+                    }
+                }
+            } else {
+                val fullText = extractContent(file.path, book.format)
+                if (fullText.isBlank()) {
+                    Timber.w("Cannot index book $bookId: empty content")
+                    return@withLock false
+                }
+                extractChapters(file, book.format, fullText)
             }
 
             // Delete old chunks for this book
             bookChunkDao.deleteChunksForBook(bookId)
-
-            // Detect chapter boundaries for EPUB/XHTML（EPUB 直接读取导航目录，与阅读器目录完全一致）
-            val rawChapters = extractChapters(file, book.format, fullText)
 
             // Chunk each chapter with overlap
             val chunks = mutableListOf<com.ebookreader.data.local.entity.BookChunkEntity>()
@@ -392,20 +411,46 @@ class ChatRepositoryImpl(
     override suspend fun getChunksByChapters(bookId: Long, chapterTitles: List<String>): List<BookChunk> =
         bookChunkDao.getChunksByChapters(bookId, chapterTitles).map { it.toDomain() }
 
+    override suspend fun getChunksForBooks(
+        bookIds: Set<Long>,
+        maxChunkIndexByBook: Map<Long, Int>,
+    ): List<BookChunk> = withContext(Dispatchers.IO) {
+        if (bookIds.isEmpty()) return@withContext emptyList()
+        val result = mutableListOf<BookChunk>()
+        for (bid in bookIds) {
+            val raw = bookChunkDao.getChunksForBook(bid)
+            if (raw.isEmpty()) continue
+            val limit = maxChunkIndexByBook[bid]
+            val filtered = if (limit != null) raw.filter { it.chunkIndex <= limit } else raw
+            if (filtered.isEmpty()) continue
+            val book = resolveBook(bid)
+            val title = book?.title.orEmpty()
+            val author = book?.author.orEmpty()
+            filtered.mapTo(result) { it.toDomain(bookTitle = title, bookAuthor = author) }
+        }
+        result
+    }
+
     override suspend fun searchChunks(
         bookIds: Set<Long>,
         queries: List<String>,
         topK: Int,
         preferEarlierChunks: Boolean,
+        maxChunkIndexByBook: Map<Long, Int>,
+        bm25Weight: Double,
+        vectorWeight: Double,
     ): List<BookChunk> = withContext(Dispatchers.IO) {
         if (bookIds.isEmpty() || queries.isEmpty()) return@withContext emptyList()
 
-        // Load all chunks from the specified books
+        // Load all chunks from the specified books (applying anti-spoiler cutoff upfront so neither
+        // BM25, vector search, nor context expansion can ever leak unread chunks).
         val allChunks = mutableListOf<com.ebookreader.data.local.entity.BookChunkEntity>()
         val bookMeta = mutableMapOf<Long, Pair<String, String>>() // bookId -> (title, author)
         val maxChunkIndexPerBook = mutableMapOf<Long, Int>() // for time decay normalization
         for (bid in bookIds) {
-            val chunks = bookChunkDao.getChunksForBook(bid)
+            val rawChunks = bookChunkDao.getChunksForBook(bid)
+            val limit = maxChunkIndexByBook[bid]
+            val chunks = if (limit != null) rawChunks.filter { it.chunkIndex <= limit } else rawChunks
             if (chunks.isNotEmpty()) {
                 allChunks.addAll(chunks)
                 maxChunkIndexPerBook[bid] = chunks.maxOf { it.chunkIndex }
@@ -417,16 +462,31 @@ class ChatRepositoryImpl(
         }
         if (allChunks.isEmpty()) return@withContext emptyList()
 
-        // Score chunks: dense vector retrieval when embeddings are ready, BM25 otherwise.
-        val scored = if (embeddingsReady(bookIds)) {
+        val chunkById = allChunks.associateBy { it.id }
+        val candidateDepth = maxOf(topK * 4, 120)
+
+        // True Hybrid RRF (k=60): always run BM25 for exact term/entity/classical recall,
+        // and fuse with dense vector ranking whenever embeddings are ready.
+        val bm25Scored = bm25Score(queries, allChunks, candidateDepth)
+        val vectorScored = if (embeddingsReady(bookIds)) {
             vectorScore(queries, allChunks, bookIds)
         } else {
-            bm25Score(queries, allChunks, topK)
+            emptyMap()
         }
+        val scored = HybridRrfFusion.fuse(
+            vectorScores = vectorScored,
+            bm25Scores = bm25Scored,
+            k = HybridRrfFusion.DEFAULT_K,
+            vectorTopN = candidateDepth,
+            bm25TopN = candidateDepth,
+            vectorWeight = vectorWeight,
+            bm25Weight = bm25Weight,
+        ).toMutableMap()
+        if (scored.isEmpty()) return@withContext emptyList()
 
         // Flashback penalty: reduce score for chunks containing flashback markers
         for ((chunkId, score) in scored.toList()) {
-            val entity = allChunks.find { it.id == chunkId } ?: continue
+            val entity = chunkById[chunkId] ?: continue
             if (hasFlashbackMarker(entity.content, entity.eventSummary)) {
                 scored[chunkId] = score * 0.5
             }
@@ -435,10 +495,10 @@ class ChatRepositoryImpl(
         // Time decay: if preferEarlierChunks, give bonus to chronologically earlier chunks
         if (preferEarlierChunks) {
             for (entry in scored.entries) {
-                val entity = allChunks.find { it.id == entry.key } ?: continue
+                val entity = chunkById[entry.key] ?: continue
                 val maxIdx = maxChunkIndexPerBook[entity.bookId] ?: 1
                 val positionRatio = entity.chunkIndex.toDouble() / maxIdx.coerceAtLeast(1)
-                // Sigmoid decay: earlier chunks (index near 0) get up to +40% boost
+                // Linear decay: earlier chunks (index near 0) get up to +40% boost
                 val timeBonus = 1.0 + 0.4 * (1.0 - positionRatio)
                 scored[entry.key] = entry.value * timeBonus
             }
@@ -449,7 +509,7 @@ class ChatRepositoryImpl(
         val used = mutableSetOf<Pair<Long, Int>>() // (bookId, window)
         val sorted = scored.entries.sortedByDescending { it.value }
         for (entry in sorted) {
-            val entity = allChunks.find { it.id == entry.key } ?: continue
+            val entity = chunkById[entry.key] ?: continue
             val window = entity.chunkIndex / 3 // group every 3 adjacent chunks
             val key = entity.bookId to window
             if (key !in used) {
@@ -460,7 +520,7 @@ class ChatRepositoryImpl(
         }
 
         deduped.mapNotNull { (chunkId, _) ->
-            val entity = allChunks.find { it.id == chunkId } ?: return@mapNotNull null
+            val entity = chunkById[chunkId] ?: return@mapNotNull null
             val (title, author) = bookMeta[entity.bookId] ?: ("" to "")
             entity.toDomain(bookTitle = title, bookAuthor = author)
         }.let { topChunks ->
@@ -501,19 +561,28 @@ class ChatRepositoryImpl(
         return scored
     }
 
-    /** Dense cosine scoring: embed each query and dot-product against every chunk vector. */
+    /** Dense cosine scoring: embed each query (with BGE retrieval instruction prefix) and dot-product against chunk vectors. */
     private suspend fun vectorScore(
         queries: List<String>,
         allChunks: List<com.ebookreader.data.local.entity.BookChunkEntity>,
         bookIds: Set<Long>,
     ): MutableMap<Long, Double> {
         val scored = mutableMapOf<Long, Double>()
+        val validQueries = queries.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        if (validQueries.isEmpty()) return scored
         val embeddings = chunkEmbeddingDao.getEmbeddingsForBooks(bookIds)
             .associate { it.chunkId to bytesToFloatArray(it.vector) }
         if (embeddings.isEmpty()) return scored
 
-        for (query in queries) {
-            val qv = embedMutex.withLock { embeddingModel.embed(listOf(query)) }.firstOrNull() ?: continue
+        val queryVectors = embedMutex.withLock {
+            val batch = embeddingModel.embedQueries(validQueries)
+            if (batch.size == validQueries.size) {
+                batch
+            } else {
+                validQueries.mapNotNull { q -> embeddingModel.embedQueries(listOf(q)).firstOrNull() }
+            }
+        }
+        for (qv in queryVectors) {
             for (chunk in allChunks) {
                 val cv = embeddings[chunk.id] ?: continue
                 val sim = dot(qv, cv).toDouble()
@@ -809,9 +878,9 @@ class ChatRepositoryImpl(
                     spineText = readSpineTexts(file, opfDir, spineHrefs)
                 }
             }
-            // 兜底：遍历所有 XHTML/HTML 文件拼接正文。若 spine 路径匹配只命中部分章节（例如只
-            // 取到封面/版权页等前言），正文会比全量兜底明显偏短，此时改用全量兜底，保证拿到完整
-            // 正文（否则关键词会只剩「出版社」等前言通用词）。
+            // 仅当主路 spine 正文为空或疑似只命中封面/版权页（<200 字）时才走全量 HTML 兜底，
+            // 避免正常 EPUB 无条件重复 Jsoup.parse 全书第二遍。
+            if (spineText.length >= 200) return spineText
             val fallback = extractEpubAllHtml(file)
             if (fallback.length > spineText.length) return fallback
             if (spineText.isNotBlank()) return spineText
@@ -1215,8 +1284,13 @@ class Bm25Index(private val chunks: List<com.ebookreader.data.local.entity.BookC
         var totalLen = 0
         var totalSummaryLen = 0
         for ((i, chunk) in chunks.withIndex()) {
-            // Content tokens
-            val tokens = tokenize(chunk.content)
+            // Content + chapterTitle tokens (so exact chapter/entry/biography titles hit BM25)
+            val contentText = if (chunk.chapterTitle.isNotBlank()) {
+                "${chunk.chapterTitle} ${chunk.content}"
+            } else {
+                chunk.content
+            }
+            val tokens = tokenize(contentText)
             docLengths[i] = tokens.size
             totalLen += tokens.size
             for (token in tokens) {

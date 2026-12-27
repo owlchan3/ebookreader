@@ -2,6 +2,12 @@ package com.ebookreader.data.network
 
 import com.ebookreader.domain.model.BookChunk
 import com.ebookreader.domain.model.ChatMessage
+import com.ebookreader.domain.model.RenderedPrompt
+import com.ebookreader.domain.prompt.DefaultPromptPresets
+import com.ebookreader.domain.prompt.PromptKeys
+import com.ebookreader.domain.prompt.PromptTemplateEngine
+import com.ebookreader.domain.rag.ClassicalQueryBridger
+import com.ebookreader.domain.repository.PromptPresetRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
@@ -13,7 +19,11 @@ import org.json.JSONObject
 import java.net.Proxy
 import java.util.concurrent.TimeUnit
 
-class DeepSeekClient(private val apiKeyManager: ApiKeyManager) {
+class DeepSeekClient(
+    private val apiKeyManager: ApiKeyManager,
+    private val promptPresetRepository: PromptPresetRepository? = null,
+    baseClient: OkHttpClient = OkHttpClient(),
+) {
 
     companion object {
         private const val CHAT_PATH = "/chat/completions"
@@ -67,7 +77,7 @@ class DeepSeekClient(private val apiKeyManager: ApiKeyManager) {
         }
     }
 
-    private val client = OkHttpClient.Builder()
+    private val client = baseClient.newBuilder()
         .connectTimeout(30, TimeUnit.SECONDS)
         .readTimeout(120, TimeUnit.SECONDS)
         .writeTimeout(30, TimeUnit.SECONDS)
@@ -77,6 +87,15 @@ class DeepSeekClient(private val apiKeyManager: ApiKeyManager) {
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
 
     private fun chatUrl(): String = apiKeyManager.getBaseUrl().trimEnd('/') + CHAT_PATH
+
+    private suspend fun resolvePrompt(id: String, variables: Map<String, String>): RenderedPrompt {
+        promptPresetRepository?.let { return it.resolveTemplate(id, variables) }
+        val builtIn = DefaultPromptPresets.findById(id)
+        return RenderedPrompt(
+            systemPrompt = PromptTemplateEngine.render(builtIn?.systemPrompt.orEmpty(), variables),
+            userPrompt = PromptTemplateEngine.render(builtIn?.userPrompt.orEmpty(), variables),
+        )
+    }
 
     /** 非流式补全的完整结果。[truncated] 为 true 表示续写轮数已用尽、模型仍未写完。 */
     data class Completion(val content: String, val truncated: Boolean)
@@ -410,20 +429,40 @@ class DeepSeekClient(private val apiKeyManager: ApiKeyManager) {
 
     /**
      * Query expansion via LLM (non-streaming, small).
-     * Expands a user query into 3 distinct search queries for better BM25 recall.
+     * Expands a user query into distinct search queries for better hybrid retrieval recall.
+     * When [classicalMode] is true, bridges modern phrasing to classical/Wenyan terms and aliases.
      */
-    suspend fun expandQuery(userQuery: String): Result<List<String>> {
+    suspend fun expandQuery(
+        userQuery: String,
+        classicalMode: Boolean = false,
+        bookTitle: String = "",
+    ): Result<List<String>> {
         val apiKey = apiKeyManager.getApiKey()
         if (apiKey.isBlank()) return Result.failure(Exception("API Key 未配置"))
 
+        val maxQueries = if (classicalMode) 4 else 3
+        val rendered = if (classicalMode) {
+            resolvePrompt(
+                PromptKeys.CHAT_RAG_EXPAND_CLASSICAL,
+                mapOf(
+                    "query" to userQuery,
+                    "book_title" to bookTitle,
+                ),
+            )
+        } else {
+            resolvePrompt(
+                PromptKeys.CHAT_RAG_EXPAND_QUERY,
+                mapOf("query" to userQuery),
+            )
+        }
         val messages = JSONArray().apply {
             put(JSONObject().apply {
                 put("role", "system")
-                put("content", "你是一个搜索引擎助手。将用户的自然语言问题扩展为3个可独立搜索的中文查询，每个查询从不同角度覆盖问题的关键信息。只输出3行，每行一个查询，不要编号，不要其他内容。")
+                put("content", rendered.systemPrompt)
             })
             put(JSONObject().apply {
                 put("role", "user")
-                put("content", "请扩展以下问题为3个搜索查询：\n$userQuery")
+                put("content", rendered.userPrompt)
             })
         }
         val body = JSONObject().apply {
@@ -452,12 +491,12 @@ class DeepSeekClient(private val apiKeyManager: ApiKeyManager) {
                     .getJSONObject(0)
                     .getJSONObject("message")
                     .getString("content")
-                val queries = content.trim().lines()
-                    .map { it.trim() }
-                    .filter { it.isNotBlank() }
-                    .map { it.replace(Regex("""^\d+[.\、\))\s]+"""), "").trim() }
-                    .take(3)
-                Result.success(if (queries.isEmpty()) listOf(userQuery) else queries)
+                val queries = ClassicalQueryBridger.parseExpandedQueries(
+                    rawOutput = content,
+                    fallbackQuery = userQuery,
+                    maxQueries = maxQueries,
+                )
+                Result.success(queries)
             } catch (e: Exception) {
                 Result.success(listOf(userQuery))
             }
@@ -489,14 +528,22 @@ class DeepSeekClient(private val apiKeyManager: ApiKeyManager) {
             chunksText.appendLine()
         }
 
+        val rendered = resolvePrompt(
+            PromptKeys.CHAT_RAG_RERANK_CHUNKS,
+            mapOf(
+                "top_k" to topK.toString(),
+                "query" to userQuery,
+                "chunks" to chunksText.toString(),
+            ),
+        )
         val messages = JSONArray().apply {
             put(JSONObject().apply {
                 put("role", "system")
-                put("content", "你是信息检索专家。我会提供多个段落候选，请选出与问题最相关的${topK}个段落。\n\n输出格式：每行一个段落编号（数字），按相关性从高到低排列，不要其他内容。")
+                put("content", rendered.systemPrompt)
             })
             put(JSONObject().apply {
                 put("role", "user")
-                put("content", "用户问题：$userQuery\n\n候选段落：\n$chunksText\n\n请选出最相关的${topK}个段落编号：")
+                put("content", rendered.userPrompt)
             })
         }
         val body = JSONObject().apply {
@@ -564,20 +611,21 @@ class DeepSeekClient(private val apiKeyManager: ApiKeyManager) {
             chunksText.appendLine()
         }
 
+        val rendered = resolvePrompt(
+            PromptKeys.CHAT_RAG_EVENT_SUMMARY,
+            mapOf(
+                "book_title" to bookTitle,
+                "chunks" to chunksText.toString(),
+            ),
+        )
         val messages = JSONArray().apply {
             put(JSONObject().apply {
                 put("role", "system")
-                put("content", """你是小说分析助手。为每个段落写一句话的事件摘要，描述该段中**实际发生了**什么事件。
-规则：
-1. 只写事件本身，不写"回忆""想起""记得"等元描述
-2. 如果段落是角色在回忆某事，摘要格式为"回忆：...（实际事件）"
-3. 如果段落是对话/描写/过渡，写"场景：..."或"对话：..."或"描写：..."
-4. 每行输出：[段落编号]: 摘要
-5. 摘要不超过30字""")
+                put("content", rendered.systemPrompt)
             })
             put(JSONObject().apply {
                 put("role", "user")
-                put("content", "书籍：《$bookTitle》\n\n请为以下段落生成事件摘要：\n$chunksText")
+                put("content", rendered.userPrompt)
             })
         }
         val body = JSONObject().apply {
