@@ -111,19 +111,6 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private val _showConversationDrawer = MutableStateFlow(false)
     val showConversationDrawer: StateFlow<Boolean> = _showConversationDrawer.asStateFlow()
 
-    private val _allBooks = MutableStateFlow<List<Book>>(emptyList())
-    val allBooks: StateFlow<List<Book>> = _allBooks.asStateFlow()
-
-    private val _showImportDialog = MutableStateFlow(false)
-    val showImportDialog: StateFlow<Boolean> = _showImportDialog.asStateFlow()
-
-    /** 已拆完（status=done）的书籍 id 集合，用于导入弹窗标记「已拆书」并优先排序。 */
-    private val _decomposedBookIds = MutableStateFlow<Set<Long>>(emptySet())
-    val decomposedBookIds: StateFlow<Set<Long>> = _decomposedBookIds.asStateFlow()
-
-    private val _importedBookIds = MutableStateFlow<Set<Long>>(emptySet())
-    val importedBookIds: StateFlow<Set<Long>> = _importedBookIds.asStateFlow()
-
     private val _isLoadingBook = MutableStateFlow(false)
     val isLoadingBook: StateFlow<Boolean> = _isLoadingBook.asStateFlow()
 
@@ -239,7 +226,6 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val book = bookRepository.getBookById(bookId)
             _book.value = book
-            _importedBookIds.value = setOf(bookId)
             if (book != null) bookMetaCache[bookId] = book
 
             val diag = StringBuilder()
@@ -324,9 +310,6 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 map[bookId] = chapters
                 _allChapters.value = map
             } catch (_: Exception) {}
-        }
-        viewModelScope.launch {
-            bookRepository.getAllBooks().collect { _allBooks.value = it }
         }
         viewModelScope.launch {
             promptPresetRepository.observeAll().collect { all ->
@@ -420,12 +403,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 // Show thinking state during pipeline
                 _isThinking.value = true
 
-                // Update book meta cache
-                for (bid in _importedBookIds.value) {
-                    if (!bookMetaCache.containsKey(bid)) {
-                        val b = bookRepository.getBookById(bid)
-                        if (b != null) bookMetaCache[bid] = b
-                    }
+                // Update book meta cache for primary book
+                if (!bookMetaCache.containsKey(bookId)) {
+                    val b = bookRepository.getBookById(bookId)
+                    if (b != null) bookMetaCache[bookId] = b
                 }
 
                 val diag = StringBuilder("=== 检索管线 ===\n")
@@ -433,19 +414,14 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 diag.appendLine("模型: ${Injector.apiKeyManager().getModel()}")
                 _diagnostic.value = diag.toString()
 
-                // Step 0: Ensure all imported books are indexed
+                // Step 0: Ensure primary book is indexed
                 // (summary generation runs in background to avoid blocking)
-                for (bid in _importedBookIds.value) {
-                    chatRepository.ensureIndexed(bid)
+                chatRepository.ensureIndexed(bookId)
+                val primaryMeta = bookMetaCache[bookId]
+                if (primaryMeta != null && apiKeyManager.isBgEventSummaryEnabled()) {
+                    launch { generateMissingSummaries(bookId, primaryMeta.title) }
                 }
-                // Launch summaries (if explicitly enabled) + embeddings as non-blocking background tasks
-                for (bid in _importedBookIds.value) {
-                    val meta = bookMetaCache[bid]
-                    if (meta != null && apiKeyManager.isBgEventSummaryEnabled()) {
-                        launch { generateMissingSummaries(bid, meta.title) }
-                    }
-                    launch { chatRepository.ensureEmbedded(bid) }
-                }
+                launch { chatRepository.ensureEmbedded(bookId) }
 
                 // Step 0.5: Detect temporal query
                 val isTemporal = isTemporalQuery(trimmed)
@@ -517,18 +493,18 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     diag.appendLine("选中章节: ${selectedChapters.joinToString(" · ")}")
 
                     val allChapterChunks = mutableListOf<BookChunk>()
-                    for (bid in _importedBookIds.value) {
-                        val chapters = _allChapters.value[bid] ?: continue
+                    val chapters = _allChapters.value[bookId]
+                    if (chapters != null) {
                         val matching = chapters.filter { it in selectedChapters }
                         if (matching.isNotEmpty()) {
                             val loaded = try {
-                                chatRepository.getChunksByChapters(bid, matching)
+                                chatRepository.getChunksByChapters(bookId, matching)
                             } catch (e: Exception) {
                                 diag.appendLine("加载章节失败: ${e.message?.take(60)}")
                                 emptyList()
                             }
                             // Enrich with book metadata
-                            val meta = bookMetaCache[bid]
+                            val meta = bookMetaCache[bookId]
                             val enriched = loaded.map { chunk ->
                                 chunk.copy(
                                     bookTitle = meta?.title ?: "",
@@ -613,7 +589,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 if (EntityArcTracker.isLongArcQuery(trimmed)) {
                     val arcStart = System.currentTimeMillis()
                     val allChunksForArc = try {
-                        chatRepository.getChunksForBooks(_importedBookIds.value, spoilerLimitMap)
+                        chatRepository.getChunksForBooks(setOf(bookId), spoilerLimitMap)
                     } catch (e: Exception) {
                         diag.appendLine("长线扫描读取分块失败: ${e.message?.take(60)}")
                         emptyList()
@@ -737,7 +713,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     val lightStart = System.currentTimeMillis()
                     val lightCandidates = try {
                         chatRepository.searchChunks(
-                            bookIds = _importedBookIds.value,
+                            bookIds = setOf(bookId),
                             queries = lightQueries,
                             topK = LIGHT_RETRIEVAL_TOPK,
                             preferEarlierChunks = isTemporal,
@@ -832,7 +808,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 val searchStart = System.currentTimeMillis()
                 var candidates = try {
                     chatRepository.searchChunks(
-                        bookIds = _importedBookIds.value,
+                        bookIds = setOf(bookId),
                         queries = queries,
                         topK = RETRIEVAL_TOPK,
                         preferEarlierChunks = isTemporal,
@@ -1005,45 +981,6 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         } catch (_: Exception) {
             null
         }
-    }
-
-    fun showImportDialog() {
-        _showImportDialog.value = true
-        viewModelScope.launch {
-            _decomposedBookIds.value = try {
-                decompositionDao.getDoneBookIds().toSet()
-            } catch (_: Exception) { emptySet() }
-        }
-    }
-    fun dismissImportDialog() { _showImportDialog.value = false }
-
-    fun importBook(importBookId: Long) {
-        if (_importedBookIds.value.contains(importBookId)) return
-        viewModelScope.launch {
-            chatRepository.ensureIndexed(importBookId)
-            launch { chatRepository.ensureEmbedded(importBookId) }
-            val importedBook = bookRepository.getBookById(importBookId)
-            if (importedBook != null) {
-                bookMetaCache[importBookId] = importedBook
-                if (apiKeyManager.isBgEventSummaryEnabled()) {
-                    generateMissingSummaries(importBookId, importedBook.title)
-                }
-            }
-            _importedBookIds.value = _importedBookIds.value + importBookId
-            // Load chapters for the newly imported book
-            try {
-                val chapters = chatRepository.getDistinctChapters(importBookId)
-                val map = _allChapters.value.toMutableMap()
-                map[importBookId] = chapters
-                _allChapters.value = map
-            } catch (_: Exception) {}
-        }
-    }
-
-    fun removeImportedBook(removeBookId: Long) {
-        if (removeBookId == bookId) return
-        bookMetaCache.remove(removeBookId)
-        _importedBookIds.value = _importedBookIds.value - removeBookId
     }
 
     fun exportConversation(): String {
@@ -1242,9 +1179,6 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     val b = bookRepository.getBookById(bookId)
                     _book.value = b
                     if (b != null) bookMetaCache[bookId] = b
-                }
-                if (_importedBookIds.value.isEmpty() && bookId > 0L) {
-                    _importedBookIds.value = setOf(bookId)
                 }
 
                 try {
@@ -1484,21 +1418,15 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
      * 注入系统提示词。拆书结果是比原始检索段落更精炼、更全面的信息源，应优先参考。
      */
     private suspend fun appendDecompositionContext(sb: StringBuilder) {
-        var used = 0
-        for (bid in _importedBookIds.value) {
-            if (used >= DECOMPOSITION_BUDGET) break
-            val entity = try {
-                decompositionDao.getByBookId(bid)
-            } catch (_: Exception) { null } ?: continue
-            if (entity.status != "done") continue
-            val meta = bookMetaCache[bid] ?: continue
+        val entity = try {
+            decompositionDao.getByBookId(bookId)
+        } catch (_: Exception) { null } ?: return
+        if (entity.status != "done") return
+        val meta = bookMetaCache[bookId] ?: return
 
-            val block = buildDecompositionBlock(meta.title, entity)
-            val remaining = DECOMPOSITION_BUDGET - used
-            val text = if (block.length <= remaining) block else block.take(remaining) + "…\n"
-            sb.append(text)
-            used += text.length
-        }
+        val block = buildDecompositionBlock(meta.title, entity)
+        val text = if (block.length <= DECOMPOSITION_BUDGET) block else block.take(DECOMPOSITION_BUDGET) + "…\n"
+        sb.append(text)
     }
 
     private fun buildDecompositionBlock(title: String, entity: BookDecompositionEntity): String {
@@ -1720,26 +1648,20 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
      * 世界观/人物小传/金句）+ 命中章节的逐章梗概（按需取章，避免 deep 档整本梗概撑爆上下文）。
      */
     private suspend fun appendDecompositionFirstContext(sb: StringBuilder, selectedChunks: List<BookChunk>) {
-        var used = 0
-        for (bid in _importedBookIds.value) {
-            if (used >= DECOMPOSITION_FIRST_BUDGET) break
-            val entity = try {
-                decompositionDao.getByBookId(bid)
-            } catch (_: Exception) { null } ?: continue
-            if (entity.status != "done") continue
-            val meta = bookMetaCache[bid] ?: continue
+        val entity = try {
+            decompositionDao.getByBookId(bookId)
+        } catch (_: Exception) { null } ?: return
+        if (entity.status != "done") return
+        val meta = bookMetaCache[bookId] ?: return
 
-            val hitTitles = selectedChunks.asSequence()
-                .filter { it.bookId == bid && it.chapterTitle.isNotBlank() }
-                .map { it.chapterTitle }
-                .toSet()
+        val hitTitles = selectedChunks.asSequence()
+            .filter { it.bookId == bookId && it.chapterTitle.isNotBlank() }
+            .map { it.chapterTitle }
+            .toSet()
 
-            val block = buildDecompositionFirstBlock(meta.title, entity, hitTitles)
-            val remaining = DECOMPOSITION_FIRST_BUDGET - used
-            val text = if (block.length <= remaining) block else block.take(remaining) + "…\n"
-            sb.append(text)
-            used += text.length
-        }
+        val block = buildDecompositionFirstBlock(meta.title, entity, hitTitles)
+        val text = if (block.length <= DECOMPOSITION_FIRST_BUDGET) block else block.take(DECOMPOSITION_FIRST_BUDGET) + "…\n"
+        sb.append(text)
     }
 
     /**
@@ -1879,37 +1801,30 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
 
-        for (bid in _importedBookIds.value) {
-            if (booksWithChunks.containsKey(bid)) continue
-            if (charUsed >= MAX_CONTEXT_CHARS - HISTORY_BUDGET - 500) break
-            val meta = bookMetaCache[bid] ?: continue
+        if (!booksWithChunks.containsKey(bookId) && charUsed < MAX_CONTEXT_CHARS - HISTORY_BUDGET - 500) {
+            val meta = bookMetaCache[bookId]
+            if (meta != null) {
+                dynamicSb.append("━━━ 《${meta.title}》")
+                if (meta.author.isNotBlank()) dynamicSb.append(" / ${meta.author}")
+                dynamicSb.append(" （全文未检索到相关段落，仅供参考）━━━\n")
+                charUsed += 40
 
-            dynamicSb.append("━━━ 《${meta.title}》")
-            if (meta.author.isNotBlank()) dynamicSb.append(" / ${meta.author}")
-            dynamicSb.append(" （全文未检索到相关段落，仅供参考）━━━\n")
-            charUsed += 40
-
-            if (bid == bookId && !antiSpoilerActive) {
-                val content = try { chatRepository.getBookContent(bid) } catch (_: Exception) { "" }
-                if (content.isNotBlank()) {
-                    val remaining = (MAX_CONTEXT_CHARS - HISTORY_BUDGET) - charUsed - 200
-                    val headSize = minOf(PREVIEW_HEAD, remaining / 2).coerceAtMost(content.length)
-                    val tailSize = minOf(PREVIEW_TAIL, remaining - headSize).coerceAtMost(content.length)
-                    dynamicSb.append("【书籍开头】\n")
-                    dynamicSb.append(content.take(headSize))
-                    if (content.length > headSize + tailSize) {
-                        dynamicSb.append("\n\n…（共" + String.format("%,d", content.length) + "字，此处省略）…\n\n")
+                if (!antiSpoilerActive) {
+                    val content = try { chatRepository.getBookContent(bookId) } catch (_: Exception) { "" }
+                    if (content.isNotBlank()) {
+                        val remaining = (MAX_CONTEXT_CHARS - HISTORY_BUDGET) - charUsed - 200
+                        val headSize = minOf(PREVIEW_HEAD, remaining / 2).coerceAtMost(content.length)
+                        val tailSize = minOf(PREVIEW_TAIL, remaining - headSize).coerceAtMost(content.length)
+                        dynamicSb.append("【书籍开头】\n")
+                        dynamicSb.append(content.take(headSize))
+                        if (content.length > headSize + tailSize) {
+                            dynamicSb.append("\n\n…（共" + String.format("%,d", content.length) + "字，此处省略）…\n\n")
+                        }
+                        dynamicSb.append("【书籍结尾】\n")
+                        dynamicSb.append(content.takeLast(tailSize))
+                        dynamicSb.append("\n\n")
+                        charUsed += headSize + tailSize
                     }
-                    dynamicSb.append("【书籍结尾】\n")
-                    dynamicSb.append(content.takeLast(tailSize))
-                    dynamicSb.append("\n\n")
-                    charUsed += headSize + tailSize
-                }
-            } else if (bid != bookId) {
-                val desc = meta.description.takeIf { it.isNotBlank() }
-                if (desc != null) {
-                    dynamicSb.append("【简介】").append(desc.take(500)).append("\n\n")
-                    charUsed += desc.take(500).length
                 }
             }
         }

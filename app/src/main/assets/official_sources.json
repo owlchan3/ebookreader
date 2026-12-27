@@ -19,7 +19,7 @@
     "nameRule": "novelname",
     "authorRule": "authorname",
     "coverRule": "",
-    "descRule": "",
+    "descRule": "novelintroshort",
     "urlRule": "https://www.jjwxc.net/onebook.php?novelid={{$.novelid}}",
     "keyPrefix": "jj"
   },

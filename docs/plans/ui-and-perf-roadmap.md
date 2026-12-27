@@ -1,8 +1,8 @@
 # UI 细节打磨与全链路加载性能优化演进与交接清单
 
-> **文档定位**：沉淀 2026-12-23 全链路 UI 与加载性能审计成果、已完成阶段（Phase 1–3）的基线与设计约束，以及新对话直接开工 **Phase 4–6** 的精确源码清单与验收门禁。
+> **文档定位**：沉淀 2026-12-23 全链路 UI 与加载性能审计成果、已完成阶段（Phase 1–5 与真机反馈修复）的基线与设计约束，以及下一步 **Phase 6** 与推荐算法重构的精确源码清单与验收门禁。
 > **当前分支**：`feat/ui-motion-and-perf-p1-p2`（基于 `feat/decompose-mindmap-export` · Room v25）
-> **关联文档**：[./ui-redesign-plan.md](./ui-redesign-plan.md) · [../readium-patches.md](../readium-patches.md) · [../lessons-learned.md](../lessons-learned.md)
+> **关联文档**：[./ui-redesign-plan.md](./ui-redesign-plan.md) · [./chat-ref-and-recommend-plan.md](./chat-ref-and-recommend-plan.md) · [../readium-patches.md](../readium-patches.md) · [../lessons-learned.md](../lessons-learned.md)
 
 ---
 
@@ -35,7 +35,12 @@
   - `ReflowableWebRenditionFactory.createRenditionState()` 新增 `positionCounts: List<Int>? = null`（逐项 `coerceAtLeast(1)`），未传时在 `Dispatchers.Default` 计算；`ReaderViewModel` 复用缓存或首次每章占位 `1`，彻底消除开书主线程分配数万 `Locator` 及并发竞态；
   - `ReflowableWebRendition.kt` `beyondViewportPageCount` 从 `3` 降为 `1`（同时实例化的 WebView 7 → 3）；
   - `WebViewServer.kt` 懒建 `normalizedEntryIndex` 将资源路径查找从 O(N) 降为 O(1)。
-- **当前验证基线**：`:app:testDebugUnitTest`、`:app:lintDebug`、`:app:assembleRelease` 均已全绿通过，真机实测反馈良好。
+- **当前验证基线**：Phase 1–5、诗集开书/翻页补丁（模块 G）、晋江源简介修复、推荐乱序与 `RefreshCycle` 图标、AI 对话参考书籍方案 B 清理均已落地并通过 `:app:testDebugUnitTest`、`:app:lintDebug`、`:app:assembleRelease`。
+
+### 4. Phase 4 & Phase 5 已落地摘要（2026-12-27）
+- **Phase 4（UI 体验收口与复古馆藏视觉统一）**：书库 3 场景空态、6 处危险操作 `AppConfirmDialog`、热区扩大与微触觉、AI 悬浮球 `Animatable` + `spring` 贴边、新建 `AppInputComponents.kt`（`AppTextField` 替换全应用 47 处原生 `OutlinedTextField`、`AppFilterPill`、`PaperSkeletonBox`）、`WordCloud` 古铜梯度与残余 `MaterialTheme.colorScheme` 清理。
+- **Phase 5（RAG 去重 + ONNX 缓存 + 离线词典磁盘偏移索引）**：EPUB `Jsoup.parse` 3 遍降 1 遍、开书后台索引延迟 3s + AI 浮层优先唤醒、`EmbeddingModel` 流式缓存到 `cacheDir/ml/` 按路径加载、新增纯 Kotlin `DiskLineDictionaryIndex`（含 `DiskLineDictionaryIndexTest` 与英文词形还原回退）。
+- **真机反馈直修**：Readium 模块 G（单页诗集 0ms 撤罩 + 跨章防滑动锁死）、晋江源 JSON 简介清洗（含 `Xiu2BookSourceSanitizerTest`）、推荐乱序与 `ArcaneIcons.RefreshCycle`、AI 对话参考书籍按方案 B 清理收口为单书上下文。
 
 ---
 

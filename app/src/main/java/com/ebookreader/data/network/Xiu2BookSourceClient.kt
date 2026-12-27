@@ -142,14 +142,14 @@ class Xiu2BookSourceClient(context: Context, private val assetName: String = "xi
         }
         val out = mutableListOf<OnlineBook>()
         for (item in items) {
-            val name = resolveJsonPath(item, src.nameRule)?.toString()?.trim() ?: continue
+            val name = resolveJsonScalar(item, src.nameRule) ?: continue
             if (name.length < 2) continue
-            val author = resolveJsonPath(item, src.authorRule)?.toString()?.trim().orEmpty()
-            val cover = resolveJsonPath(item, src.coverRule)?.toString()?.trim()?.let { normalizeCover(it) }
-            val desc = resolveJsonPath(item, src.descRule)?.toString()?.trim()
+            val author = resolveJsonScalar(item, src.authorRule).orEmpty()
+            val cover = resolveJsonScalar(item, src.coverRule)?.let { normalizeCover(it) }
+            val desc = sanitizeDescription(resolveJsonScalar(item, src.descRule))
             val link = if (src.urlRule.isNotBlank())
                 resolve(src.baseUrl, renderTemplate(src.urlRule, item)) else ""
-            out.add(toBook(src, name, author, cover, desc?.takeIf { it.isNotBlank() }, link.takeIf { it.isNotBlank() }))
+            out.add(toBook(src, name, author, cover, desc, link.takeIf { it.isNotBlank() }))
             if (out.size >= max) break
         }
         return out
@@ -269,9 +269,11 @@ class Xiu2BookSourceClient(context: Context, private val assetName: String = "xi
         s.startsWith("$") || s.startsWith("@json:")
 
     private fun resolveJsonPath(obj: Any?, path: String): Any? {
+        val raw = path.trim()
+        if (raw.isEmpty()) return null
         var cur: Any? = obj
-        val p = path.trim().removePrefix("@json:").removePrefix("$")
-        if (p.isBlank()) return cur
+        val p = raw.removePrefix("@json:").removePrefix("$")
+        if (p.isBlank()) return if (raw == "$" || raw == "@json:$") cur else null
         for (part in p.split(".")) {
             if (part.isBlank()) continue
             cur = when (cur) {
@@ -289,6 +291,14 @@ class Xiu2BookSourceClient(context: Context, private val assetName: String = "xi
             if (cur == null) break
         }
         return cur
+    }
+
+    /** 仅提取标量字段文本，空规则或命中对象/数组/null 一律返回 null，避免将原始 JSON 序列化进简介。 */
+    private fun resolveJsonScalar(obj: Any?, path: String): String? {
+        if (path.isBlank()) return null
+        val value = resolveJsonPath(obj, path) ?: return null
+        if (value === JSONObject.NULL || value is JSONObject || value is JSONArray) return null
+        return value.toString().trim().takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }
     }
 
     /** 把 `{{$.a.b}}` 占位符替换为 JSON 字段值（JSON 源 urlRule 模板用）。 */
@@ -361,5 +371,23 @@ class Xiu2BookSourceClient(context: Context, private val assetName: String = "xi
     companion object {
         private const val UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
             "(KHTML, like Gecko) Chrome/120.0 Safari/537.36"
+
+        /**
+         * 清洗推荐简介：拦截意外漏入的原始 JSON 对象/数组字符串，清理简单 HTML 标签与冗余空白。
+         */
+        internal fun sanitizeDescription(raw: String?): String? {
+            val trimmed = raw?.trim().orEmpty()
+            if (trimmed.isEmpty()) return null
+            if ((trimmed.startsWith("{") && trimmed.endsWith("}")) ||
+                (trimmed.startsWith("[") && trimmed.endsWith("]"))
+            ) {
+                return null
+            }
+            val cleaned = trimmed
+                .replace(Regex("<[^>]+>"), " ")
+                .replace(Regex("\\s+"), " ")
+                .trim()
+            return cleaned.takeIf { it.isNotEmpty() }
+        }
     }
 }

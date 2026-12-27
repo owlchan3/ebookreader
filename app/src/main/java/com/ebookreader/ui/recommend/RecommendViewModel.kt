@@ -104,7 +104,7 @@ class RecommendViewModel(application: Application) : AndroidViewModel(applicatio
                     val fresh = onlinePool.filter { "${it.title}|${it.author}" !in recentlyShown }
                     val repeated = onlinePool.filter { "${it.title}|${it.author}" in recentlyShown }
                     val online = (fresh + repeated).take(8)
-                    val result = local + online
+                    val result = (local + online).shuffled()
 
                     if (online.isNotEmpty()) {
                         apiKeyManager.addRecentlyShownRecommendations(online.map { "${it.title}|${it.author}" }.toSet())
