@@ -208,15 +208,23 @@ internal fun ReflowableResource(
                             // scroll 0 (first page). Poll briefly until the range is non-zero.
                             scope.launch {
                                 val controller = resourceState.scrollController.value
-                                if (controller != null) {
-                                    val deadline = System.currentTimeMillis() + 2000
+                                // EBookReader patch (模块 F/G)：仅当需要跳往非章首位置（progression > 0 或锚点）时，
+                                // 才短轮询等待 maxScrollX/Y > 0；单页章（如诗集一章一页）与章首目标 maxScroll 恒为 0，
+                                // 跳过轮询可直接 0ms 撤除占位遮罩，消除 1.5–2s 白屏等待。
+                                val targetProgression = when (val pending = resourceState.pendingLocation) {
+                                    is ReflowableResourceLocation.Progression -> pending.value.value
+                                    null -> resourceState.currentProgression?.value ?: 0.0
+                                    else -> 1.0
+                                }
+                                if (controller != null && targetProgression > 0.001) {
+                                    val deadline = System.currentTimeMillis() + 600
                                     while (System.currentTimeMillis() < deadline) {
                                         val ready = when (orientation) {
                                             Orientation.Vertical -> controller.maxScrollY > 0
                                             Orientation.Horizontal -> controller.maxScrollX > 0
                                         }
                                         if (ready) break
-                                        delay(20)
+                                        delay(16)
                                     }
                                 }
                                 val scrollController = resourceState.scrollController.value

@@ -1,7 +1,7 @@
 # Readium Toolkit 定制补丁台账
 
 本项目通过 `settings.gradle.kts` 中的 `includeBuild("readium-kit")` 以源码复合构建方式引入 Readium Kotlin Toolkit `3.3.0`。
-自初始导入提交 `deff27a` 以来，共修改了 **11 个文件**。
+自初始导入提交 `deff27a` 以来，共修改了 **12 个文件**。
 
 > **重要**：修改 `readium-kit/` 中任何文件前必须先核对本文档，修改后必须同步更新本台账，并在真机上同时验证**左右翻页**与**上下滚动**两种模式。
 
@@ -20,6 +20,7 @@
 9. `readium-kit/readium/navigators/web/reflowable/src/main/kotlin/org/readium/navigator/web/reflowable/resource/ReflowableResource.kt`
 10. `readium-kit/readium/navigators/web/internals/src/main/kotlin/org/readium/navigator/web/internals/webview/WebViewScrollController.kt`
 11. `readium-kit/readium/navigators/web/reflowable/src/main/kotlin/org/readium/navigator/web/reflowable/ReflowableWebRenditionFactory.kt`
+12. `readium-kit/readium/navigators/web/reflowable/src/main/kotlin/org/readium/navigator/web/reflowable/resource/ReflowablePagingLayoutInfo.kt`
 
 ---
 
@@ -85,8 +86,21 @@
   3. `WebViewServer.urlFromContainer()` 每次资源请求均对 `container.entries` 做线性扫描。
 - **核心机制**：
   - `ReflowableWebRenditionFactory.createRenditionState()` 新增可选参数 `positionCounts: List<Int>? = null`（逐项 `coerceAtLeast(1)` 防 `Position(0)` 空指针），调用方传入缓存计数或首次占位后可完全跳过全书 `Locator` 构建；未传时回退至 `withContext(Dispatchers.Default)` 计算，永不阻塞主线程。
-  - `ReflowableWebRendition` 将 `beyondViewportPageCount` 从 `3` 降为 `1`（仅预载当前章 + 前后各 1 章，共 3 个 WebView）。
+  - `ReflowableWebRendition` 将 `beyondViewportPageCount` 从 `3` 调为 `2`（兼顾开书开销与单页短章/诗集连续跨章预热）。
   - `WebViewServer` 懒构建 `normalizedEntryIndex: Map<String, Url>`（`putIfAbsent` 保留原首个匹配优先语义），将 `urlFromContainer()` 降为两次 `HashMap` O(1) 查找。
+
+### 模块 G：单页短章/诗集 0ms 开书撤罩与跨章防滑动锁死
+- **文件**：`ReflowableResource.kt`、`RenditionScrollState.kt`、`ReflowablePagingLayoutInfo.kt`。
+- **改动原因**：
+  1. `ReflowableResource` 原在 `onDocumentLoadedAndSizedDelegate` 中无条件轮询 `maxScrollX/Y > 0` 长达 `2000ms`；诗集等一章一页的短章 `maxScrollX` 恒为 `0`，导致每次开书或进章都被占位遮罩硬卡 `1.5–2s`。
+  2. `RenditionScrollState` 在相邻章 WebView 尚未完成 `onCreated`（`scrollController == null`）时，`scrollWebviewToEdge` 返回 `false` 直接 `return available`、`consumeInWebview` 也返回 `available`，且 `ReflowablePagingLayoutInfo.visiblePageOffsets` 直接返回 `emptyList()`；一章一页高频连续跨章滑动时极易锁死无法翻页或松手半卡。
+- **核心机制**：
+  - `ReflowableResource` 仅当目标位置为非章首（`targetProgression > 0.001` 或锚点定位）时才轮询 `maxScrollX/Y > 0`（上限缩短至 `600ms`）；章首与单页章直接跳过轮询 `0ms` 撤除占位遮罩。
+  - `RenditionScrollState` 放行 `scrollController == null` 时的跨章滑动并由 `consumeInWebview` 返回 `0f` 交给外层 `Pager` 推进。
+  - `ReflowablePagingLayoutInfo.visiblePageOffsets` 在相邻页 `scrollController == null` 时按 `0` 兜底计算吸附偏移，保证松手必定吸附到整页边界。
+- **不可破坏不变量**：
+  1. 非章首定位（`targetProgression > 0.001` 或锚点）仍须保留 `maxScrollX/Y > 0` 短轮询，防止长章恢复阅读进度被钳制归零。
+  2. `ReflowablePagingLayoutInfo` 在 `scrollController != null` 时须完全保持原有精确偏移公式不变。
 - **不可破坏不变量**：
   1. `positionNumbers` 每项必须 `>= 1`，防止 `ReflowableWebPublication.positionForProgression()` 算出 `Position(0)` 触发空指针。
   2. `beyondViewportPageCount` 不可降为 `0`，否则相邻跨章翻页失去预热会产生明显闪烁。

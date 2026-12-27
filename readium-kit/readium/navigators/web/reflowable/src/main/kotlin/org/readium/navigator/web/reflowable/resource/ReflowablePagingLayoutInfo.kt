@@ -66,29 +66,35 @@ internal class ReflowablePagingLayoutInfo(
 
             if (firstPage.index == lastPage.index) {
                 val index = firstPage.index
-                val scrollController = pageStates[index].scrollController.value ?: return emptyList()
+                val scrollX = pageStates[index].scrollController.value?.scrollX ?: 0
                 if (direction == LayoutDirection.Ltr) {
-                    add(-scrollController.scrollX % pageSize)
-                    add(-scrollController.scrollX % pageSize + pageSize)
+                    add(-scrollX % pageSize)
+                    add(-scrollX % pageSize + pageSize)
                 } else {
-                    add(scrollController.scrollX % pageSize - pageSize)
-                    add(scrollController.scrollX % pageSize)
+                    add(scrollX % pageSize - pageSize)
+                    add(scrollX % pageSize)
                 }
                 Timber.d("visiblePageOffsets if $this pageSize $pageSize")
             } else {
-                val firstScrollController = pageStates[firstPage.index].scrollController.value ?: return emptyList()
-                val lastScrollController = pageStates[lastPage.index].scrollController.value ?: return emptyList()
+                // EBookReader patch (模块 G)：快速跨章滑动时相邻章 scrollController 可能尚未就绪，
+                // 按 0 兜底保证松手后 snapFlingBehavior 始终能正确吸附到整页边界，不再半卡在两章中间。
+                val firstScrollController = pageStates[firstPage.index].scrollController.value
+                val lastScrollController = pageStates[lastPage.index].scrollController.value
+                val firstScrollX = firstScrollController?.scrollX ?: 0
+                val firstMaxScrollX = firstScrollController?.maxScrollX ?: 0
+                val lastScrollX = lastScrollController?.scrollX ?: 0
+                val lastMaxScrollX = lastScrollController?.maxScrollX ?: 0
                 if (direction == LayoutDirection.Ltr) {
                     // To get to the left bound, we first need to scroll the last visible page to zero.
-                    add(lastPage.offset - pageSize - lastScrollController.scrollX)
+                    add(lastPage.offset - pageSize - lastScrollX)
                     // To get to the right bound, we first need to scroll the first visible page
                     // as far as possible.
-                    add(lastPage.offset + firstScrollController.maxScrollX - firstScrollController.scrollX)
+                    add(lastPage.offset + firstMaxScrollX - firstScrollX)
                 } else {
                     // To get to the right bound, we first need to scroll the last visible page as far as possible.
-                    add(lastPage.offset - pageSize + lastScrollController.maxScrollX - lastScrollController.scrollX)
+                    add(lastPage.offset - pageSize + lastMaxScrollX - lastScrollX)
                     // To get to the left bound, we first need to scroll the first visible page to zero.
-                    add(lastPage.offset - firstScrollController.scrollX)
+                    add(lastPage.offset - firstScrollX)
                 }
                 Timber.d("visiblePageOffsets else $this")
             }
