@@ -166,11 +166,17 @@ fun AppNavGraph(navController: NavHostController, modifier: Modifier = Modifier)
                     defaultValue = ""
                 },
             ),
-            // 去除滑入/缩放位移动画，避免 WebView 初始化与位移动画抢占主线程造成中途卡顿；直接干净切入阅读纸面
-            enterTransition = { EnterTransition.None },
-            exitTransition = { ExitTransition.None },
-            popEnterTransition = { EnterTransition.None },
-            popExitTransition = { ExitTransition.None },
+            // 柔和书页展开/收合动效：打开时仅做轻缩放+淡入，同时 ReaderViewModel 延后至转场落地后再挂 WebView 掩盖卡顿；关闭时自然收合不生硬
+            enterTransition = {
+                fadeIn(tween(200, easing = FastOutSlowInEasing)) +
+                    scaleIn(initialScale = 0.96f, animationSpec = tween(220, easing = FastOutSlowInEasing))
+            },
+            exitTransition = { fadeOut(tween(180)) },
+            popEnterTransition = { fadeIn(tween(180)) },
+            popExitTransition = {
+                fadeOut(tween(200, easing = FastOutSlowInEasing)) +
+                    scaleOut(targetScale = 0.96f, animationSpec = tween(220, easing = FastOutSlowInEasing))
+            },
         ) { backStackEntry ->
             val bookId = backStackEntry.arguments?.getLong("bookId") ?: return@composable
             val targetChapter = backStackEntry.arguments?.getString("targetChapter").orEmpty()

@@ -377,6 +377,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private suspend fun openPublication(book: Book) {
+        val openStartedAt = android.os.SystemClock.elapsedRealtime()
         _uiState.value = ReaderUiState.Loading
         val app = getApplication<Application>()
 
@@ -502,6 +503,13 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                 Timber.e(e, "Failed to open publication")
                 OpenResult.Error(e.message ?: "打开失败")
             }
+        }
+
+        // 等待页面打开动效（220ms）平滑落地后再在主线程挂载 WebView/PDFView，
+        // 让 IO 解析与 220ms 展开动效完全并行、避免 WebView 初始化打断转场动画造成中途卡顿。
+        val remainingEnterMs = 215L - (android.os.SystemClock.elapsedRealtime() - openStartedAt)
+        if (remainingEnterMs > 0L) {
+            delay(remainingEnterMs)
         }
 
         // ── Phase 2: Apply result on Main thread ──

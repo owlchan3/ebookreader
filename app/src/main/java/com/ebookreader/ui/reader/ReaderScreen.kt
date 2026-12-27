@@ -11,6 +11,9 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -304,6 +307,13 @@ fun ReaderScreen(
             "dark" -> Color(0xFF181614)
             else -> Color(0xFFFAF6EE)
         }
+        // 内容就绪后纸色薄纱 180ms 平滑淡出，柔和过渡 WebView 首帧落纸，消除生硬闪现
+        val contentReady = uiState !is ReaderUiState.Loading
+        val openVeilAlpha by animateFloatAsState(
+            targetValue = if (contentReady) 0f else 1f,
+            animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+            label = "reader_open_veil",
+        )
         Box(Modifier.fillMaxSize().background(readerSurfaceColor)) {
             when (val state = uiState) {
                 is ReaderUiState.Loading -> {
@@ -590,6 +600,16 @@ fun ReaderScreen(
                         }
                     }
                 }
+            }
+
+            // 内容就绪后 180ms 纸色薄纱渐隐，柔和承接 WebView 首帧渲染
+            if (contentReady && openVeilAlpha > 0.01f) {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .background(readerSurfaceColor.copy(alpha = openVeilAlpha))
+                        .zIndex(0.5f),
+                )
             }
 
             // 亮度遮罩（亮度 < 1 时叠加半透明黑色）
