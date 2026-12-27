@@ -189,4 +189,14 @@ class RecommendationScorerTest {
         assertTrue("Read classic should still remain revisitable (> 0)", readClassic.score > 0.0)
         assertTrue("Negative feedback should reduce score (${penalized.score} < ${unread.score})", penalized.score < unread.score)
     }
+
+    @Test
+    fun extractLightweightMetaTokens_extractsCjkAndAsciiFastWithoutDict() {
+        val tokens = RecommendationScorer.extractLightweightMetaTokens("三体：黑暗森林 Hard SciFi 科幻史诗")
+        assertTrue("三体" in tokens)
+        assertTrue("黑暗森林" in tokens)
+        assertTrue("科幻" in tokens)
+        assertTrue("hard" in tokens)
+        assertTrue("scifi" in tokens)
+    }
 }

@@ -228,6 +228,44 @@ object RecommendationScorer {
         return x.length >= 2 && y.length >= 2 && (x.contains(y) || y.contains(x))
     }
 
+    /**
+     * 零词典依赖的超快书名/简介轻量切词（< 2ms 覆盖 500 本书）：
+     * 避免在推荐刷新主路径为每本书加载 35 万词 jieba 词典并跑数百次 DAG 分词。
+     * 提取：标点分隔的 2~6 字完整短语 + 连续汉字 2-gram（去除常见虚字）+ 长度≥3 的英文词。
+     */
+    fun extractLightweightMetaTokens(text: String, maxTokens: Int = 24): Set<String> {
+        if (text.isBlank()) return emptySet()
+        val out = LinkedHashSet<String>(maxTokens)
+        val stopChars = "的了得着过被把们吗呢吧啊这那我你他她它没只但在里中上下和与及或是到个些种"
+        var i = 0
+        val n = text.length
+        while (i < n && out.size < maxTokens) {
+            val ch = text[i]
+            if (ch.code in 0x4E00..0x9FFF) {
+                val start = i
+                while (i < n && text[i].code in 0x4E00..0x9FFF) i++
+                val seg = text.substring(start, i)
+                if (seg.length in 2..6 && seg.none { it in stopChars }) {
+                    out.add(seg)
+                }
+                if (seg.length >= 2) {
+                    for (k in 0 until seg.length - 1) {
+                        if (out.size >= maxTokens) break
+                        val bi = seg.substring(k, k + 2)
+                        if (bi[0] !in stopChars && bi[1] !in stopChars) out.add(bi)
+                    }
+                }
+            } else if (ch in 'a'..'z' || ch in 'A'..'Z' || ch in '0'..'9') {
+                val start = i
+                while (i < n && (text[i] in 'a'..'z' || text[i] in 'A'..'Z' || text[i] in '0'..'9')) i++
+                if (i - start >= 3) out.add(text.substring(start, i).lowercase())
+            } else {
+                i++
+            }
+        }
+        return out
+    }
+
     // ── 书库共现嵌入（语义迁移 / 查询扩展，路线 B） ──
 
     /** 词 → 含该词的书 id 集合（共现向量基础：两词在同一批书里共现，题材往往相近）。 */

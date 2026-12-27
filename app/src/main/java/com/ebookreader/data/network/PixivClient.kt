@@ -21,11 +21,6 @@ class PixivClient(
     private val clientSecret: String,
 ) {
 
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(20, TimeUnit.SECONDS)
-        .build()
-
     private var cachedToken: String? = null
     private var tokenExpiry: Long = 0L
 
@@ -57,9 +52,8 @@ class PixivClient(
                 .header("X-Client-Time", time)
                 .header("X-Client-Hash", hash)
                 .build()
-            val response = client.newCall(request).execute()
-            if (!response.isSuccessful) return@withContext null
-            val json = JSONObject(response.body?.string() ?: "")
+            val body = CancellableHttp.executeString(request) ?: return@withContext null
+            val json = JSONObject(body)
             val token = json.optString("access_token", "").takeIf { it.isNotBlank() }
             if (token != null) {
                 cachedToken = token
@@ -110,9 +104,8 @@ class PixivClient(
                     .header("X-Client-Time", time)
                     .header("X-Client-Hash", hash)
                     .build()
-                val response = client.newCall(request).execute()
-                if (!response.isSuccessful) return@withContext emptyList()
-                val json = JSONObject(response.body?.string() ?: "")
+                val body = CancellableHttp.executeString(request) ?: return@withContext emptyList()
+                val json = JSONObject(body)
                 val novels = json.optJSONArray("novels") ?: return@withContext emptyList()
                 buildList {
                     val n = minOf(novels.length(), maxResults)

@@ -49,14 +49,9 @@ class Xiu2BookSourceClient(context: Context, private val assetName: String = "xi
 
     private val sources: List<BookSource> = loadSources(context, assetName)
 
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(6, TimeUnit.SECONDS)
-        .readTimeout(8, TimeUnit.SECONDS)
-        .build()
-
     /**
      * 并行分源检索（修复旧版串行截断导致首源占满名额、其余源被跳过的缺陷）：
-     * - 每个源独立分配 `perSourceMax` 配额并行请求，单源超时熔断（默认 4.5s）互不拖慢；
+     * - 每个源独立分配 `perSourceMax` 配额并行请求，底层走可取消 OkHttp 并在 `timeoutPerSourceMs` 内硬熔断；
      * - 连续失败 2 次自动冷却 30 分钟，避免失效站点浪费请求预算；
      * - 按源内排名赋予温和热度（0.5 ~ 2.0），与其它源 log10 热度量纲对齐。
      */
@@ -64,7 +59,7 @@ class Xiu2BookSourceClient(context: Context, private val assetName: String = "xi
         query: String,
         perSourceMax: Int = 4,
         sourceLimit: Int = sources.size,
-        timeoutPerSourceMs: Long = 4_500L,
+        timeoutPerSourceMs: Long = 2_400L,
     ): List<OnlineBook> = withContext(Dispatchers.IO) {
         if (query.isBlank() || sources.isEmpty()) return@withContext emptyList()
         val now = System.currentTimeMillis()
@@ -130,9 +125,7 @@ class Xiu2BookSourceClient(context: Context, private val assetName: String = "xi
                     }
                 }
                 .build()
-            val response = client.newCall(request).execute()
-            if (!response.isSuccessful) return@withContext emptyList()
-            val bytes = response.body?.bytes() ?: return@withContext emptyList()
+            val bytes = CancellableHttp.executeBytes(request) ?: return@withContext emptyList()
             val charset = runCatching { Charset.forName(spec.charset) }.getOrDefault(Charsets.UTF_8)
             val content = String(bytes, charset)
 
@@ -406,34 +399,14 @@ class Xiu2BookSourceClient(context: Context, private val assetName: String = "xi
     companion object {
         private const val UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
             "(KHTML, like Gecko) Chrome/120.0 Safari/537.36"
-        private const val COOLDOWN_MS = 30L * 60 * 1000
-        private const val FAILURE_THRESHOLD = 2
+        internal fun isCoolingDown(sourceName: String, nowMs: Long = System.currentTimeMillis()): Boolean =
+            SourceCircuitBreaker.isCoolingDown(sourceName, nowMs)
 
-        private val failureCounts = ConcurrentHashMap<String, Int>()
-        private val cooldownUntil = ConcurrentHashMap<String, Long>()
+        internal fun recordFailure(sourceName: String, nowMs: Long = System.currentTimeMillis()) =
+            SourceCircuitBreaker.recordFailure(sourceName, nowMs)
 
-        internal fun isCoolingDown(sourceName: String, nowMs: Long = System.currentTimeMillis()): Boolean {
-            val until = cooldownUntil[sourceName] ?: return false
-            if (nowMs >= until) {
-                cooldownUntil.remove(sourceName)
-                failureCounts.remove(sourceName)
-                return false
-            }
-            return true
-        }
-
-        internal fun recordFailure(sourceName: String, nowMs: Long = System.currentTimeMillis()) {
-            val count = (failureCounts[sourceName] ?: 0) + 1
-            failureCounts[sourceName] = count
-            if (count >= FAILURE_THRESHOLD) {
-                cooldownUntil[sourceName] = nowMs + COOLDOWN_MS
-            }
-        }
-
-        internal fun clearFailure(sourceName: String) {
-            failureCounts.remove(sourceName)
-            cooldownUntil.remove(sourceName)
-        }
+        internal fun clearFailure(sourceName: String) =
+            SourceCircuitBreaker.clearFailure(sourceName)
 
         /**
          * 清洗推荐简介：拦截意外漏入的原始 JSON 对象/数组字符串，清理简单 HTML 标签与冗余空白。

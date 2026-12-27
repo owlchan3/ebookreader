@@ -14,26 +14,32 @@ import java.util.concurrent.TimeUnit
  */
 class WebNovelClient(private val baseUrls: List<String>) {
 
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(12, TimeUnit.SECONDS)
-        .readTimeout(15, TimeUnit.SECONDS)
-        .build()
-
     suspend fun search(query: String, maxResults: Int = 5): List<OnlineBook> =
         withContext(Dispatchers.IO) {
             if (baseUrls.isEmpty()) return@withContext emptyList()
+            val now = System.currentTimeMillis()
             val out = mutableListOf<OnlineBook>()
             val seen = mutableSetOf<String>()
             for (base in baseUrls) {
+                val circuitKey = "custom:$base"
+                if (SourceCircuitBreaker.isCoolingDown(circuitKey, now)) continue
                 val results = searchOne(base, query, maxResults)
+                if (results.isEmpty()) {
+                    SourceCircuitBreaker.recordFailure(circuitKey, now)
+                } else {
+                    SourceCircuitBreaker.clearFailure(circuitKey)
+                }
                 for (b in results) {
                     if (seen.add(b.title)) out.add(b)
                 }
                 if (out.size >= maxResults) break
             }
             val results = out.take(maxResults)
-            // 按搜索返回顺序给热度：越靠前越热门（接进推荐打分的热度项）
-            results.mapIndexed { i, b -> b.copy(popularity = (results.size - i).toDouble().coerceAtMost(6.0)) }
+            // 按搜索返回顺序给温和热度（0.5 ~ 2.0）
+            val total = results.size.coerceAtLeast(1)
+            results.mapIndexed { i, b ->
+                b.copy(popularity = 0.5 + 1.5 * ((total - i).toDouble() / total.toDouble()))
+            }
         }
 
     /** 测试某个地址是否生效（搜索「小说」，返回是否有结果）。 */
@@ -53,9 +59,7 @@ class WebNovelClient(private val baseUrls: List<String>) {
                             "(KHTML, like Gecko) Chrome/120.0 Safari/537.36",
                     )
                     .build()
-                val response = client.newCall(request).execute()
-                if (!response.isSuccessful) return@withContext emptyList()
-                val body = response.body?.string() ?: return@withContext emptyList()
+                val body = CancellableHttp.executeString(request) ?: return@withContext emptyList()
                 parseResults(baseUrl, body).take(maxResults)
             } catch (_: Exception) {
                 emptyList()

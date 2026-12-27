@@ -36,7 +36,7 @@ class OnlineSourceHub(
     private val customWebClient = WebNovelClient(apiKeyManager.getCustomSearchUrls())
 
     companion object {
-        private const val SOURCE_TIMEOUT_MS = 2_800L
+        private const val SOURCE_TIMEOUT_MS = 2_400L
         /** 返回元数据缺乏标签或完整内容简介的源（如豆瓣搜索/网文列表）：信任搜索相关性，不因字面缺词而一刀切误杀。 */
         private val RELAXED_MATCH_SOURCES = setOf(
             "豆瓣", "起点", "晋江", "菠萝包", "纵横", "刺猬猫", "红袖", "塔读", "网文", "微信读书", "Bangumi",
@@ -56,19 +56,29 @@ class OnlineSourceHub(
         )
 
         val pending = mutableListOf<Pending>()
+        val nowMs = System.currentTimeMillis()
         coroutineScope {
             fun fire(
+                sourceKey: String,
                 block: suspend () -> List<OnlineBook>,
                 tag: String?,
                 reason: String,
                 allowRelaxed: Boolean = false,
             ) {
+                if (SourceCircuitBreaker.isCoolingDown(sourceKey, nowMs)) return
                 pending.add(
                     Pending(
                         deferred = async {
-                            withTimeoutOrNull(SOURCE_TIMEOUT_MS) {
-                                runCatching { block() }.getOrDefault(emptyList())
-                            }.orEmpty()
+                            val res = withTimeoutOrNull(SOURCE_TIMEOUT_MS) {
+                                runCatching { block() }.getOrNull()
+                            }
+                            if (res == null) {
+                                SourceCircuitBreaker.recordFailure(sourceKey, nowMs)
+                                emptyList()
+                            } else {
+                                if (res.isNotEmpty()) SourceCircuitBreaker.clearFailure(sourceKey)
+                                res
+                            }
                         },
                         tag = tag,
                         reason = reason,
@@ -81,46 +91,47 @@ class OnlineSourceHub(
                 val hasEnglish = GenreTranslations.hasEnglishQuery(q)
                 val enQuery = RecommendationScorer.englishSearchTag(q)
 
-                // Tier 1：中文及双语高稳公开 API（每源取 8~12 条，保证单批能产出 20~30 本高质量精选）
-                fire({ bookClient.searchDouban(q, 15) }, q, "题材「$q」", allowRelaxed = true)
-                fire({ bookClient.searchWeRead(q, 12) }, q, "题材「$q」", allowRelaxed = true)
-                fire({ bookClient.searchBangumi(q, 10) }, q, "题材「$q」", allowRelaxed = true)
-                fire({ bookClient.searchAppleBooks(q, 10) }, q, "题材「$q」", allowRelaxed = false)
-                fire({ bookClient.searchGoogleBooks(q, 10) }, q, "题材「$q」", allowRelaxed = false)
-                fire({ pixivClient.searchNovels(q, 8) }, q, "Pixiv 题材「$q」", allowRelaxed = false)
+                // Tier 1：中文及双语高稳公开 API（带全源熔断 + 可取消 2.4s 硬超时，不可达源次轮 0ms 跳过）
+                fire("api:douban", { bookClient.searchDouban(q, 15) }, q, "题材「$q」", allowRelaxed = true)
+                fire("api:weread", { bookClient.searchWeRead(q, 12) }, q, "题材「$q」", allowRelaxed = true)
+                fire("api:bangumi", { bookClient.searchBangumi(q, 10) }, q, "题材「$q」", allowRelaxed = true)
+                fire("api:apple", { bookClient.searchAppleBooks(q, 10) }, q, "题材「$q」", allowRelaxed = false)
+                fire("api:google", { bookClient.searchGoogleBooks(q, 10) }, q, "题材「$q」", allowRelaxed = false)
+                fire("api:pixiv", { pixivClient.searchNovels(q, 8) }, q, "Pixiv 题材「$q」", allowRelaxed = false)
 
                 // 仅当存在英文映射或本身是英文词时请求纯英文源，省掉无效 HTTP 耗时
                 if (hasEnglish) {
-                    fire({ bookClient.searchOpenLibrary(enQuery, 10) }, q, "题材「$q」", allowRelaxed = false)
-                    fire({ bookClient.searchGutendex(enQuery, 6) }, q, "经典「$q」", allowRelaxed = false)
+                    fire("api:openlibrary", { bookClient.searchOpenLibrary(enQuery, 10) }, q, "题材「$q」", allowRelaxed = false)
+                    fire("api:gutendex", { bookClient.searchGutendex(enQuery, 6) }, q, "经典「$q」", allowRelaxed = false)
                 }
 
-                // Tier 2：官方网文多站并行（起点/晋江/菠萝包/纵横/刺猬猫/红袖/塔读，每站独立配额 + 2.8s 熔断）
-                fire({ officialNovelClient.searchAllParallel(q, perSourceMax = 4, timeoutPerSourceMs = SOURCE_TIMEOUT_MS) }, q, "网文「$q」", allowRelaxed = true)
+                // Tier 2：官方网文多站并行（起点/晋江/菠萝包/纵横/刺猬猫/红袖/塔读，每站独立配额 + 2.4s 熔断）
+                fire("tier2:official", { officialNovelClient.searchAllParallel(q, perSourceMax = 4, timeoutPerSourceMs = SOURCE_TIMEOUT_MS) }, q, "网文「$q」", allowRelaxed = true)
 
-                // Tier 3：仅对第 1 个核心词轻量触发扩展兜底源（抽 2 站 + 用户自定义 URL，严格受限于 2.8s 超时）
+                // Tier 3：仅对第 1 个核心词轻量触发扩展兜底源（抽 2 站 + 用户自定义 URL，严格受限于 2.4s 超时）
                 if (idx == 0) {
                     fire(
+                        "tier3:xiu2",
                         { fallbackNovelClient.searchAllParallel(q, perSourceMax = 2, sourceLimit = 2, timeoutPerSourceMs = SOURCE_TIMEOUT_MS) },
                         q,
                         "扩展书源「$q」",
                         allowRelaxed = true,
                     )
-                    fire({ customWebClient.search(q, 3) }, q, "自定义书源「$q」", allowRelaxed = true)
+                    fire("tier3:custom", { customWebClient.search(q, 3) }, q, "自定义书源「$q」", allowRelaxed = true)
                 }
             }
 
             // 高喜爱度纯汉字作者定向检索
             if (!topAuthor.isNullOrBlank() && RecommendationScorer.isSafeSearchAuthor(topAuthor)) {
-                fire({ bookClient.searchDouban(topAuthor, 12) }, null, "作者：$topAuthor", allowRelaxed = true)
-                fire({ bookClient.searchWeRead(topAuthor, 8) }, null, "作者：$topAuthor", allowRelaxed = true)
-                fire({ bookClient.searchAppleBooks(topAuthor, 8) }, null, "作者：$topAuthor", allowRelaxed = true)
-                fire({ bookClient.searchGoogleBooks(topAuthor, 10) }, null, "作者：$topAuthor", allowRelaxed = true)
-                fire({ officialNovelClient.searchAllParallel(topAuthor, perSourceMax = 2) }, null, "作者：$topAuthor", allowRelaxed = true)
+                fire("api:douban", { bookClient.searchDouban(topAuthor, 12) }, null, "作者：$topAuthor", allowRelaxed = true)
+                fire("api:weread", { bookClient.searchWeRead(topAuthor, 8) }, null, "作者：$topAuthor", allowRelaxed = true)
+                fire("api:apple", { bookClient.searchAppleBooks(topAuthor, 8) }, null, "作者：$topAuthor", allowRelaxed = true)
+                fire("api:google", { bookClient.searchGoogleBooks(topAuthor, 10) }, null, "作者：$topAuthor", allowRelaxed = true)
+                fire("tier2:official", { officialNovelClient.searchAllParallel(topAuthor, perSourceMax = 2, timeoutPerSourceMs = SOURCE_TIMEOUT_MS) }, null, "作者：$topAuthor", allowRelaxed = true)
             }
 
             // Pixiv 账号官方推荐
-            fire({ pixivClient.recommendedNovels(10) }, null, "Pixiv 推荐", allowRelaxed = true)
+            fire("api:pixiv", { pixivClient.recommendedNovels(10) }, null, "Pixiv 推荐", allowRelaxed = true)
         }
 
         val out = mutableListOf<FetchedOnlineBook>()

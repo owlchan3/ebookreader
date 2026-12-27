@@ -40,11 +40,6 @@ data class OnlineBook(
  */
 class BookRecommendClient(private val googleBooksApiKey: String = "") {
 
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(20, TimeUnit.SECONDS)
-        .build()
-
     /** Google Books 全文搜索，`query` 支持 `subject:` / `inauthor:` 等限定；中文词优先加 `langRestrict=zh`。 */
     suspend fun searchGoogleBooks(query: String, maxResults: Int = 5): List<OnlineBook> =
         withContext(Dispatchers.IO) {
@@ -54,9 +49,9 @@ class BookRecommendClient(private val googleBooksApiKey: String = "") {
                 val langParam = if (hasCjk) "&langRestrict=zh" else ""
                 val url = "https://www.googleapis.com/books/v1/volumes?q=" +
                     URLEncoder.encode(query, "UTF-8") + "&maxResults=$maxResults$langParam$keyParam"
-                val response = client.newCall(Request.Builder().url(url).build()).execute()
-                if (!response.isSuccessful) return@withContext emptyList()
-                val json = JSONObject(response.body?.string() ?: "")
+                val body = CancellableHttp.executeString(Request.Builder().url(url).build())
+                    ?: return@withContext emptyList()
+                val json = JSONObject(body)
                 val items = json.optJSONArray("items") ?: return@withContext emptyList()
                 buildList {
                     for (i in 0 until items.length()) {
@@ -103,9 +98,9 @@ class BookRecommendClient(private val googleBooksApiKey: String = "") {
         try {
             val keyParam = if (googleBooksApiKey.isNotBlank()) "&key=$googleBooksApiKey" else ""
             val url = "https://www.googleapis.com/books/v1/volumes/$id$keyParam"
-            val response = client.newCall(Request.Builder().url(url).build()).execute()
-            if (!response.isSuccessful) return@withContext null
-            val vi = JSONObject(response.body?.string() ?: "").optJSONObject("volumeInfo") ?: return@withContext null
+            val body = CancellableHttp.executeString(Request.Builder().url(url).build())
+                ?: return@withContext null
+            val vi = JSONObject(body).optJSONObject("volumeInfo") ?: return@withContext null
             val title = vi.optString("title", "")
             if (title.isBlank()) return@withContext null
             val authors = vi.optJSONArray("authors")
@@ -142,9 +137,9 @@ class BookRecommendClient(private val googleBooksApiKey: String = "") {
                 val url = "https://openlibrary.org/search.json?q=" +
                     URLEncoder.encode(query, "UTF-8") +
                     "&limit=$maxResults&fields=title,author_name,cover_i,first_publish_year,key,edition_count,subject"
-                val response = client.newCall(Request.Builder().url(url).build()).execute()
-                if (!response.isSuccessful) return@withContext emptyList()
-                val json = JSONObject(response.body?.string() ?: "")
+                val body = CancellableHttp.executeString(Request.Builder().url(url).build())
+                    ?: return@withContext emptyList()
+                val json = JSONObject(body)
                 val docs = json.optJSONArray("docs") ?: return@withContext emptyList()
                 buildList {
                     for (i in 0 until docs.length()) {
@@ -195,9 +190,7 @@ class BookRecommendClient(private val googleBooksApiKey: String = "") {
                     .header("Accept", "application/json")
                     .header("User-Agent", "Mozilla/5.0 (Linux; Android 13)")
                     .build()
-                val response = client.newCall(request).execute()
-                if (!response.isSuccessful) return@withContext emptyList()
-                val body = response.body?.string() ?: return@withContext emptyList()
+                val body = CancellableHttp.executeString(request) ?: return@withContext emptyList()
 
                 // 顶层可能是数组，也可能是 {data|results|books|list: [...]}
                 val arr = parseResultArray(body) ?: return@withContext emptyList()
@@ -272,9 +265,7 @@ class BookRecommendClient(private val googleBooksApiKey: String = "") {
                     .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0 Safari/537.36")
                     .header("Referer", "https://book.douban.com/")
                     .build()
-                val response = client.newCall(request).execute()
-                if (!response.isSuccessful) return@withContext emptyList()
-                val html = response.body?.string() ?: return@withContext emptyList()
+                val html = CancellableHttp.executeString(request) ?: return@withContext emptyList()
                 val dataJson = extractDataJson(html) ?: return@withContext emptyList()
                 val root = JSONObject(dataJson)
                 val items = root.optJSONArray("items") ?: return@withContext emptyList()
@@ -407,9 +398,7 @@ class BookRecommendClient(private val googleBooksApiKey: String = "") {
                     .header("User-Agent", "EBookReader/Android (BookRecommendation)")
                     .header("Accept", "application/json")
                     .build()
-                val response = client.newCall(request).execute()
-                if (!response.isSuccessful) return@withContext emptyList()
-                val body = response.body?.string() ?: return@withContext emptyList()
+                val body = CancellableHttp.executeString(request) ?: return@withContext emptyList()
                 parseBangumiResponse(body, maxResults)
             } catch (_: Exception) {
                 emptyList()
@@ -431,9 +420,7 @@ class BookRecommendClient(private val googleBooksApiKey: String = "") {
                     .url(url)
                     .header("Accept", "application/json")
                     .build()
-                val response = client.newCall(request).execute()
-                if (!response.isSuccessful) return@withContext emptyList()
-                val body = response.body?.string() ?: return@withContext emptyList()
+                val body = CancellableHttp.executeString(request) ?: return@withContext emptyList()
                 parseAppleBooksResponse(body, maxResults)
             } catch (_: Exception) {
                 emptyList()
@@ -455,9 +442,7 @@ class BookRecommendClient(private val googleBooksApiKey: String = "") {
                     .header("Referer", "https://weread.qq.com/")
                     .header("Accept", "application/json")
                     .build()
-                val response = client.newCall(request).execute()
-                if (!response.isSuccessful) return@withContext emptyList()
-                val body = response.body?.string() ?: return@withContext emptyList()
+                val body = CancellableHttp.executeString(request) ?: return@withContext emptyList()
                 parseWeReadResponse(body, maxResults)
             } catch (_: Exception) {
                 emptyList()
@@ -475,9 +460,7 @@ class BookRecommendClient(private val googleBooksApiKey: String = "") {
                     .url(url)
                     .header("Accept", "application/json")
                     .build()
-                val response = client.newCall(request).execute()
-                if (!response.isSuccessful) return@withContext emptyList()
-                val body = response.body?.string() ?: return@withContext emptyList()
+                val body = CancellableHttp.executeString(request) ?: return@withContext emptyList()
                 parseGutendexResponse(body, maxResults)
             } catch (_: Exception) {
                 emptyList()

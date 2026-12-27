@@ -38,7 +38,6 @@ class RecommendViewModel(application: Application) : AndroidViewModel(applicatio
 
     private val bookRepository: BookRepository = Injector.bookRepository()
     private val keywordRepository: KeywordRepository = Injector.keywordRepository()
-    private val keywordExtractor = Injector.keywordExtractor()
     private val apiKeyManager: ApiKeyManager = Injector.apiKeyManager()
     private val tagRepository = Injector.tagRepository()
     private val bookVectorStore = Injector.bookVectorStore()
@@ -241,8 +240,10 @@ class RecommendViewModel(application: Application) : AndroidViewModel(applicatio
             val kws = allKeywords[b.id].orEmpty().associate { kw ->
                 kw.keyword to (kw.weight.toDouble() * RecommendationScorer.collectionWeight(df[kw.keyword] ?: 1, totalKeywordBooks))
             }
-            val metaWords = (keywordExtractor.extractTitleKeywords(b.title) +
-                keywordExtractor.extractTitleKeywords(b.description.take(200))).toSet()
+            val metaWords = RecommendationScorer.extractLightweightMetaTokens(
+                "${b.title} ${b.description.take(120)}",
+                maxTokens = 20,
+            )
             val finished = (info?.isRead == true) || (b.totalPages > 0 && b.currentPage.toDouble() / b.totalPages >= 0.95)
             Cand(
                 book = b,
@@ -400,12 +401,12 @@ class RecommendViewModel(application: Application) : AndroidViewModel(applicatio
     ): List<RecommendationItem> {
         val profile = builtProfile.scorerProfile
 
-        // 高喜爱度书名题材词兜底（仅当书库无标签无关键词时生效）
+        // 高喜爱度书名题材词兜底（轻量零词典切词，仅当书库无标签无关键词时生效）
         val fallbackTitleWeights = mutableMapOf<String, Double>()
         val highAffinityBooks = books.sortedByDescending { builtProfile.bookAffinities[it.id]?.affinity ?: 0.0 }.take(20)
         for (book in highAffinityBooks) {
             val aff = (builtProfile.bookAffinities[book.id]?.affinity ?: 1.0).coerceAtLeast(0.5)
-            for (kw in keywordExtractor.extractTitleKeywords(book.title)) {
+            for (kw in RecommendationScorer.extractLightweightMetaTokens(book.title, maxTokens = 8)) {
                 fallbackTitleWeights[kw] = (fallbackTitleWeights[kw] ?: 0.0) + aff
             }
         }
