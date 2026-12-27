@@ -62,7 +62,9 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
@@ -144,7 +146,8 @@ fun MindmapCanvasView(
     val bgColor = EBookTheme.colors.background
     val inkPrimaryArgb = EBookTheme.colors.textPrimary.toArgb()
     val inkSecondaryArgb = EBookTheme.colors.textSecondary.toArgb()
-    val selectedBorderColor = MaterialTheme.colorScheme.primary
+    val selectedBorderColor = EBookTheme.colors.accent
+    val haptic = LocalHapticFeedback.current
 
     val titlePaint = remember {
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -201,7 +204,11 @@ fun MindmapCanvasView(
                         onTap = { tapOffset ->
                             val canvasX = (tapOffset.x - offset.x) / scalePx
                             val canvasY = (tapOffset.y - offset.y) / scalePx
-                            selectedNode = layout.hitTest(canvasX, canvasY)
+                            val hit = layout.hitTest(canvasX, canvasY)
+                            if (hit != null) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            }
+                            selectedNode = hit
                         },
                     )
                 },

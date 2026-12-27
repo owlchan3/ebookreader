@@ -41,15 +41,12 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -65,6 +62,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -78,6 +77,8 @@ import com.ebookreader.domain.model.FactVerificationReport
 import com.ebookreader.domain.model.OutlineNode
 import com.ebookreader.ui.common.AppBottomSheet
 import com.ebookreader.ui.common.AppConfirmDialog
+import com.ebookreader.ui.common.AppFilterPill
+import com.ebookreader.ui.common.AppTextField
 import com.ebookreader.ui.common.ArcaneIcons
 import com.ebookreader.ui.common.EditorialTopBar
 import com.ebookreader.ui.common.VerticalScrollbar
@@ -144,7 +145,7 @@ fun DecomposeScreen(
                                 ArcaneIcons.TrashCanister,
                                 "删除当前报告",
                                 Modifier.size(19.dp),
-                                tint = MaterialTheme.colorScheme.error,
+                                tint = EBookTheme.colors.danger,
                             )
                         }
                     }
@@ -183,21 +184,27 @@ fun DecomposeScreen(
                             Spacer(Modifier.height(8.dp))
                             val progressDesc = if (s.total > 0) "进度 ${s.done}/${s.total} · ${shortTitle(s.currentChapter)}"
                             else shortTitle(s.currentChapter)
-                            Text(progressDesc, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f))
+                            Text(progressDesc, color = EBookTheme.colors.textSecondary)
                             Spacer(Modifier.height(12.dp))
                             if (s.total > 0) {
                                 LinearProgressIndicator(
                                     progress = { (s.done.toFloat() / s.total).coerceIn(0f, 1f) },
                                     modifier = Modifier.fillMaxWidth(),
+                                    color = EBookTheme.colors.accent,
+                                    trackColor = EBookTheme.colors.surfaceElevated,
                                 )
                             } else {
-                                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                                LinearProgressIndicator(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    color = EBookTheme.colors.accent,
+                                    trackColor = EBookTheme.colors.surfaceElevated,
+                                )
                             }
                             Spacer(Modifier.height(16.dp))
                             Text(
                                 "已生成的批次与实体账本会自动保存，中途返回可从断点续传。",
                                 fontSize = 12.sp,
-                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f),
+                                color = EBookTheme.colors.textTertiary,
                             )
                         }
                     }
@@ -207,7 +214,7 @@ fun DecomposeScreen(
                             Spacer(Modifier.height(8.dp))
                             Text(
                                 "进度 ${s.done}/${s.total} · ${shortTitle(s.chapterTitle)}",
-                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                                color = EBookTheme.colors.textSecondary,
                             )
                         }
                         AppConfirmDialog(
@@ -243,7 +250,7 @@ fun DecomposeScreen(
                             Modifier.align(Alignment.Center).padding(24.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
-                            Text("分析失败：${s.message}", color = MaterialTheme.colorScheme.error)
+                            Text("分析失败：${s.message}", color = EBookTheme.colors.danger)
                             Spacer(Modifier.height(10.dp))
                             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                 TextButton(onClick = { viewModel.cancel() }) { Text("修改参数") }
@@ -355,17 +362,23 @@ private fun DecomposeResult(
         )
 
         // 双层视图切换栏（完整报告 / 彩色折叠大纲树 / 缩放 Canvas 思维导图）
+        val haptic = LocalHapticFeedback.current
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 4.dp),
+                .padding(horizontal = 16.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             DecomposeViewMode.entries.forEach { mode ->
-                FilterChip(
+                AppFilterPill(
+                    label = mode.label,
                     selected = viewMode == mode,
-                    onClick = { viewMode = mode },
-                    label = { Text(mode.label, fontSize = 12.sp) },
+                    onClick = {
+                        if (viewMode != mode) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            viewMode = mode
+                        }
+                    },
                 )
             }
         }
@@ -422,12 +435,12 @@ private fun DecomposeResult(
                 else rows.filter { it is RowItem.ChapterRow && it.chapter.matches(query) }
 
                 Column(Modifier.fillMaxSize()) {
-                    OutlinedTextField(
+                    AppTextField(
                         value = query,
                         onValueChange = { query = it },
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
                         placeholder = { Text("搜索章节标题、梗概、事件或实体…", fontSize = 13.sp) },
-                        leadingIcon = { Icon(Icons.Default.Search, null, Modifier.height(18.dp)) },
+                        leadingIcon = { Icon(ArcaneIcons.SearchLens, null, Modifier.size(18.dp)) },
                         singleLine = true,
                     )
 
@@ -486,7 +499,7 @@ private fun DecomposeResult(
                             FloatingActionButton(
                                 onClick = { showToc = true },
                                 containerColor = EBookTheme.colors.surfacePrimary.copy(alpha = 0.95f),
-                                contentColor = MaterialTheme.colorScheme.primary,
+                                contentColor = EBookTheme.colors.accent,
                                 elevation = FloatingActionButtonDefaults.elevation(0.dp, 0.dp, 0.dp, 0.dp),
                                 modifier = Modifier.border(0.75.dp, EBookTheme.colors.divider, RoundedCornerShape(16.dp)),
                             ) {
@@ -520,8 +533,8 @@ private fun DecomposeResult(
                                                     else -> row.title
                                                 },
                                                 fontSize = 14.sp,
-                                                color = if (row is RowItem.ChapterRow) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f)
-                                                else MaterialTheme.colorScheme.primary,
+                                                color = if (row is RowItem.ChapterRow) EBookTheme.colors.textPrimary
+                                                else EBookTheme.colors.accent,
                                                 fontWeight = if (row is RowItem.ChapterRow) FontWeight.Normal else FontWeight.SemiBold,
                                             )
                                         }
@@ -568,21 +581,18 @@ private fun ReportSwitcherBar(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 allReports.forEach { report ->
-                    FilterChip(
+                    AppFilterPill(
+                        label = report.reportTitle.ifBlank { DecomposePrompts.tierLabel(report.tier) },
                         selected = report.id == active.id,
+                        fontSize = 11.sp,
                         onClick = { onSelectReport(report.id) },
-                        label = {
-                            Text(
-                                text = report.reportTitle.ifBlank { DecomposePrompts.tierLabel(report.tier) },
-                                fontSize = 11.sp,
-                            )
-                        },
                     )
                 }
-                FilterChip(
+                AppFilterPill(
+                    label = "+ 新视角",
                     selected = false,
+                    fontSize = 11.sp,
                     onClick = onCreateNewReport,
-                    label = { Text("+ 新视角", fontSize = 11.sp) },
                 )
             }
         }
@@ -605,7 +615,7 @@ private fun VerificationCard(report: FactVerificationReport) {
                 color = EBookTheme.colors.textSecondary,
             )
             report.warnings.forEach { w ->
-                Text("• $w", fontSize = 11.sp, lineHeight = 16.sp, color = MaterialTheme.colorScheme.tertiary)
+                Text("• $w", fontSize = 11.sp, lineHeight = 16.sp, color = EBookTheme.colors.accent)
             }
         }
     }
@@ -682,44 +692,54 @@ private fun ChapterRow(ch: DecomposedChapter, onJumpToChapter: (String) -> Unit)
                 Icon(
                     Icons.AutoMirrored.Filled.MenuBook,
                     contentDescription = "跳转到本章阅读",
-                    tint = MaterialTheme.colorScheme.primary,
+                    tint = EBookTheme.colors.accent,
                     modifier = Modifier.size(16.dp),
                 )
             }
         }
         Spacer(Modifier.height(4.dp))
-        Text(ch.summary, fontSize = 13.sp, lineHeight = 20.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f))
+        Text(ch.summary, fontSize = 13.sp, lineHeight = 20.sp, color = EBookTheme.colors.textPrimary.copy(alpha = 0.85f))
         if (ch.events.isNotBlank()) {
             Spacer(Modifier.height(4.dp))
-            Text("关键事件：${ch.events}", fontSize = 12.sp, lineHeight = 18.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.62f))
+            Text("关键事件：${ch.events}", fontSize = 12.sp, lineHeight = 18.sp, color = EBookTheme.colors.textSecondary)
         }
         if (ch.characters.isNotBlank()) {
             Spacer(Modifier.height(4.dp))
-            Text("实体/概念：${ch.characters}", fontSize = 12.sp, lineHeight = 18.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.62f))
+            Text("实体/概念：${ch.characters}", fontSize = 12.sp, lineHeight = 18.sp, color = EBookTheme.colors.textSecondary)
         }
         Spacer(Modifier.height(8.dp))
-        HorizontalDivider()
+        HorizontalDivider(thickness = 0.5.dp, color = EBookTheme.colors.divider)
     }
 }
 
 @Composable
 private fun SectionCard(title: String, highlight: Boolean, content: @Composable () -> Unit) {
     Card(
+        shape = RoundedCornerShape(EBookTheme.radius.card),
         colors = CardDefaults.cardColors(
-            containerColor = if (highlight) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
+            containerColor = if (highlight) EBookTheme.colors.accentContainer.copy(alpha = 0.72f) else EBookTheme.colors.surfacePrimary,
         ),
+        border = BorderStroke(
+            width = 0.6.dp,
+            color = if (highlight) EBookTheme.colors.accent.copy(alpha = 0.45f) else EBookTheme.colors.divider,
+        ),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
     ) {
         Column(Modifier.padding(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (highlight) {
                     Icon(
-                        Icons.Default.AutoStories,
+                        ArcaneIcons.OpenTome,
                         null,
-                        Modifier.padding(end = 6.dp).height(18.dp),
-                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        Modifier.padding(end = 6.dp).size(18.dp),
+                        tint = EBookTheme.colors.onAccentContainer,
                     )
                 }
-                Text(title, fontWeight = FontWeight.Bold)
+                Text(
+                    title,
+                    fontWeight = FontWeight.Bold,
+                    color = if (highlight) EBookTheme.colors.onAccentContainer else EBookTheme.colors.textPrimary,
+                )
             }
             Spacer(Modifier.height(8.dp))
             content()

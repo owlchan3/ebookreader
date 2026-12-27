@@ -26,8 +26,10 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.runtime.mutableIntStateOf
 import kotlinx.coroutines.coroutineScope
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.verticalScroll
@@ -90,14 +92,14 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.InputChip
 import androidx.compose.material3.InputChipDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.SuggestionChip
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import com.ebookreader.ui.common.AppTextField
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -117,6 +119,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -364,45 +367,50 @@ fun BookshelfScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
-                                SuggestionChip(
+                                OperatorTokenChip(
+                                    label = "AND",
+                                    bg = EBookTheme.colors.tokenAndBg,
+                                    fg = EBookTheme.colors.tokenAndText,
                                     onClick = {
                                         haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
                                         viewModel.insertAnd()
                                     },
-                                    label = { Text("AND", fontSize = 11.sp, fontWeight = FontWeight.Bold) },
-                                    modifier = Modifier.height(28.dp),
                                 )
-                                SuggestionChip(
+                                OperatorTokenChip(
+                                    label = "OR",
+                                    bg = EBookTheme.colors.tokenOrBg,
+                                    fg = EBookTheme.colors.tokenOrText,
                                     onClick = {
                                         haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
                                         viewModel.insertOr()
                                     },
-                                    label = { Text("OR", fontSize = 11.sp, fontWeight = FontWeight.Bold) },
-                                    modifier = Modifier.height(28.dp),
                                 )
-                                SuggestionChip(
+                                OperatorTokenChip(
+                                    label = "NO",
+                                    bg = EBookTheme.colors.tokenNoBg,
+                                    fg = EBookTheme.colors.tokenNoText,
                                     onClick = {
                                         haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
                                         viewModel.insertNo()
                                     },
-                                    label = { Text("NO", fontSize = 11.sp, fontWeight = FontWeight.Bold) },
-                                    modifier = Modifier.height(28.dp),
                                 )
-                                SuggestionChip(
+                                OperatorTokenChip(
+                                    label = "(",
+                                    bg = EBookTheme.colors.tokenParenBase.copy(alpha = 0.24f),
+                                    fg = EBookTheme.colors.tokenParenText,
                                     onClick = {
                                         haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
                                         viewModel.insertOpenParen()
                                     },
-                                    label = { Text("(", fontSize = 12.sp, fontWeight = FontWeight.Bold) },
-                                    modifier = Modifier.height(28.dp),
                                 )
-                                SuggestionChip(
+                                OperatorTokenChip(
+                                    label = ")",
+                                    bg = EBookTheme.colors.tokenParenBase.copy(alpha = 0.24f),
+                                    fg = EBookTheme.colors.tokenParenText,
                                     onClick = {
                                         haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
                                         viewModel.insertCloseParen()
                                     },
-                                    label = { Text(")", fontSize = 12.sp, fontWeight = FontWeight.Bold) },
-                                    modifier = Modifier.height(28.dp),
                                 )
                                 Box(
                                     Modifier
@@ -648,15 +656,37 @@ fun BookshelfScreen(
                 label = "bookshelf_content_empty_or_grid",
             ) { isEmptyState ->
             if (isEmptyState) {
+                val isSearchFiltered = showSearch && (searchQuery.isNotBlank() || tokens.isNotEmpty())
+                val isShelfEmpty = selectedTagGroupId != null
+                val (emptyTitle, emptyHint) = when {
+                    isSearchFiltered -> "未找到匹配书籍" to "试试清空关键词，或切换书名 / 标签检索模式"
+                    isShelfEmpty -> "当前书架暂无藏书" to "可为书籍添加对应标签，或在标签管理中调整书架规则"
+                    else -> "书架空空如也" to "点击右上角 + 导入你的第一本书"
+                }
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Icon(ArcaneIcons.LibraryArchive, null, Modifier.size(56.dp),
-                            tint = EBookTheme.colors.accent.copy(alpha = 0.5f))
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.padding(horizontal = EBookTheme.spacing.xl),
+                    ) {
+                        Icon(
+                            if (isSearchFiltered) ArcaneIcons.SearchLens else ArcaneIcons.LibraryArchive,
+                            null,
+                            Modifier.size(56.dp),
+                            tint = EBookTheme.colors.accent.copy(alpha = 0.5f),
+                        )
                         Spacer(Modifier.height(EBookTheme.spacing.lg))
-                        Text("书架空空如也", style = EBookTheme.typography.sectionTitle, color = EBookTheme.colors.textSecondary)
+                        Text(
+                            emptyTitle,
+                            style = EBookTheme.typography.sectionTitle,
+                            color = EBookTheme.colors.textSecondary,
+                        )
                         Spacer(Modifier.height(EBookTheme.spacing.xs))
-                        Text("点击右上角 + 导入你的第一本书",
-                            color = EBookTheme.colors.textTertiary, fontSize = 14.sp)
+                        Text(
+                            emptyHint,
+                            color = EBookTheme.colors.textTertiary,
+                            fontSize = 14.sp,
+                            textAlign = TextAlign.Center,
+                        )
                     }
                 }
             } else {
@@ -813,7 +843,7 @@ fun BookshelfScreen(
                 exit = shrinkVertically(tween(160, easing = FastOutSlowInEasing)) + fadeOut(tween(130)),
             ) {
                 Column {
-                    OutlinedTextField(
+                    AppTextField(
                         value = newTagName,
                         onValueChange = { newTagName = it },
                         label = { Text("新标签名") },
@@ -865,7 +895,7 @@ fun BookshelfScreen(
                 color = EBookTheme.colors.textSecondary,
             )
             Spacer(Modifier.height(EBookTheme.spacing.sm))
-            OutlinedTextField(
+            AppTextField(
                 value = newGroupName,
                 onValueChange = { newGroupName = it },
                 label = { Text("书架名称") },
@@ -1071,5 +1101,35 @@ private fun ImportingCard(progress: Pair<Int, Int>?) {
         Spacer(Modifier.height(EBookTheme.spacing.sm))
         Text("正在解析书籍", style = EBookTheme.typography.bookCardTitle, color = EBookTheme.colors.textSecondary, maxLines = 1)
         Text(" ", style = EBookTheme.typography.caption)
+    }
+}
+
+@Composable
+private fun OperatorTokenChip(
+    label: String,
+    bg: Color,
+    fg: Color,
+    onClick: () -> Unit,
+) {
+    Surface(
+        modifier = Modifier
+            .height(28.dp)
+            .clip(RoundedCornerShape(EBookTheme.radius.pill))
+            .clickable(onClick = onClick),
+        shape = RoundedCornerShape(EBookTheme.radius.pill),
+        color = bg,
+        border = BorderStroke(0.6.dp, fg.copy(alpha = 0.25f)),
+    ) {
+        Box(
+            modifier = Modifier.padding(horizontal = 10.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = label,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                color = fg,
+            )
+        }
     }
 }

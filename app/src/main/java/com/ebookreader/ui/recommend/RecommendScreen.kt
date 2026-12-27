@@ -2,6 +2,7 @@ package com.ebookreader.ui.recommend
 
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -53,6 +54,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.ebookreader.ui.common.ArcaneIcons
 import com.ebookreader.ui.common.BookCover
 import com.ebookreader.ui.common.EditorialTopBar
+import com.ebookreader.ui.common.PaperSkeletonBox
 import com.ebookreader.ui.common.archivalPaperBackground
 import com.ebookreader.ui.theme.EBookTheme
 
@@ -76,7 +78,7 @@ fun RecommendScreen(
                 archiveCode = "CURATION",
                 actions = {
                     IconButton(onClick = { viewModel.refresh() }) {
-                        Icon(ArcaneIcons.TimeRewind, "刷新", Modifier.size(20.dp))
+                        Icon(ArcaneIcons.RefreshCycle, "刷新", Modifier.size(20.dp))
                     }
                 },
             )
@@ -89,8 +91,37 @@ fun RecommendScreen(
         ) {
             when (val state = uiState) {
                 is RecommendViewModel.UiState.Loading -> {
-                    Box(Modifier.fillMaxSize()) {
-                        CircularProgressIndicator(Modifier.align(Alignment.Center))
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        items(4) {
+                            Card(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(EBookTheme.radius.card),
+                                colors = CardDefaults.cardColors(containerColor = EBookTheme.colors.surfacePrimary),
+                                border = BorderStroke(0.6.dp, EBookTheme.colors.divider),
+                                elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+                            ) {
+                                Row(Modifier.fillMaxWidth().padding(EBookTheme.spacing.md)) {
+                                    PaperSkeletonBox(
+                                        modifier = Modifier.width(68.dp).aspectRatio(0.72f),
+                                        cornerRadius = EBookTheme.radius.bookCover,
+                                    )
+                                    Spacer(Modifier.width(EBookTheme.spacing.md))
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        PaperSkeletonBox(Modifier.fillMaxWidth(0.65f).height(16.dp), cornerRadius = 4.dp)
+                                        PaperSkeletonBox(Modifier.fillMaxWidth(0.38f).height(12.dp), cornerRadius = 4.dp)
+                                        PaperSkeletonBox(Modifier.fillMaxWidth(0.88f).height(12.dp), cornerRadius = 4.dp)
+                                        PaperSkeletonBox(Modifier.fillMaxWidth(0.72f).height(12.dp), cornerRadius = 4.dp)
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
                 is RecommendViewModel.UiState.Error -> {
@@ -99,7 +130,7 @@ fun RecommendScreen(
                             Modifier.align(Alignment.Center),
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
-                            Text("加载失败", color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
+                            Text("加载失败", color = EBookTheme.colors.textSecondary)
                             Spacer(Modifier.height(8.dp))
                             TextButton(onClick = { viewModel.refresh() }) { Text("重试") }
                         }
@@ -163,6 +194,7 @@ private fun RecommendCard(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(EBookTheme.radius.card),
         colors = CardDefaults.cardColors(containerColor = EBookTheme.colors.surfacePrimary),
+        border = BorderStroke(0.6.dp, EBookTheme.colors.divider),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
     ) {
         Row(Modifier.fillMaxWidth().clickable { onClick() }.padding(EBookTheme.spacing.md)) {
@@ -179,6 +211,7 @@ private fun RecommendCard(
                     Text(
                         item.title,
                         fontWeight = FontWeight.SemiBold,
+                        color = EBookTheme.colors.textPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
@@ -186,12 +219,12 @@ private fun RecommendCard(
                     Text(
                         if (item.isLocal) "本地" else item.source.ifBlank { "联网" },
                         fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.primary,
+                        color = EBookTheme.colors.accent,
                         modifier = Modifier.padding(start = 6.dp),
                     )
                     IconButton(
                         onClick = onDismiss,
-                        modifier = Modifier.size(24.dp),
+                        modifier = Modifier.size(28.dp),
                     ) {
                         Icon(ArcaneIcons.CloseCross, "不感兴趣", Modifier.size(15.dp),
                             tint = EBookTheme.colors.textTertiary)
@@ -199,17 +232,17 @@ private fun RecommendCard(
                 }
                 if (item.author.isNotBlank()) {
                     Text(item.author, fontSize = 13.sp,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f), maxLines = 1)
+                        color = EBookTheme.colors.textSecondary, maxLines = 1)
                 }
                 if (item.reason.isNotBlank()) {
                     Spacer(Modifier.height(4.dp))
                     Text(item.reason, fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        color = EBookTheme.colors.accent, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 if (item.description.isNotBlank()) {
                     Spacer(Modifier.height(4.dp))
                     Text(item.description, fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f),
+                        color = EBookTheme.colors.textTertiary,
                         maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
             }

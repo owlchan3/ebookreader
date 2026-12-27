@@ -69,6 +69,7 @@ import com.ebookreader.data.local.entity.DailyReadingSessionEntity
 import com.ebookreader.domain.model.Book
 import com.ebookreader.ui.common.ArcaneIcons
 import com.ebookreader.ui.common.EditorialTopBar
+import com.ebookreader.ui.common.PaperSkeletonBox
 import com.ebookreader.ui.common.archivalPaperBackground
 import com.ebookreader.ui.theme.EBookTheme
 import java.text.SimpleDateFormat
@@ -109,8 +110,36 @@ fun StatsScreen(
         },
     ) { padding ->
         if (loading) {
-            Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(color = EBookTheme.colors.accent)
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding)
+                    .padding(horizontal = EBookTheme.spacing.lg, vertical = EBookTheme.spacing.md),
+                verticalArrangement = Arrangement.spacedBy(EBookTheme.spacing.lg),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(EBookTheme.spacing.sm),
+                ) {
+                    repeat(3) {
+                        PaperSkeletonBox(
+                            modifier = Modifier.weight(1f).height(84.dp),
+                            cornerRadius = EBookTheme.radius.card,
+                        )
+                    }
+                }
+                PaperSkeletonBox(
+                    modifier = Modifier.fillMaxWidth().height(190.dp),
+                    cornerRadius = EBookTheme.radius.card,
+                )
+                PaperSkeletonBox(
+                    modifier = Modifier.fillMaxWidth().height(120.dp),
+                    cornerRadius = EBookTheme.radius.card,
+                )
+                PaperSkeletonBox(
+                    modifier = Modifier.fillMaxWidth().height(140.dp),
+                    cornerRadius = EBookTheme.radius.card,
+                )
             }
         } else {
             Column(

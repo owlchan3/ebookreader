@@ -22,7 +22,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
@@ -43,6 +42,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ebookreader.ui.common.AppBottomSheet
+import com.ebookreader.ui.common.AppTextField
 import com.ebookreader.ui.common.ArcaneIcons
 import com.ebookreader.ui.common.EditorialTopBar
 import com.ebookreader.ui.common.archivalPaperBackground
@@ -368,7 +368,7 @@ private fun TtsInputSheet(
     AppBottomSheet(title = title, archiveCode = "CONFIG", onDismissRequest = onDismiss) {
         Text(description, style = EBookTheme.typography.bodySecondary, color = EBookTheme.colors.textSecondary)
         Spacer(Modifier.height(12.dp))
-        OutlinedTextField(
+        AppTextField(
             value = input,
             onValueChange = { input = it },
             label = { Text(title) },
@@ -404,7 +404,7 @@ private fun TtsOptionPickerSheet(
     AppBottomSheet(title = title, archiveCode = "PICKER", onDismissRequest = onDismiss) {
         Text(description, style = EBookTheme.typography.bodySecondary, color = EBookTheme.colors.textSecondary)
         Spacer(Modifier.height(12.dp))
-        OutlinedTextField(
+        AppTextField(
             value = input,
             onValueChange = { input = it },
             label = { Text(title) },

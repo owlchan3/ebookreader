@@ -652,6 +652,22 @@ object ArcaneIcons {
         }
     }
 
+    /** 刷新：复古细线对称双弧循环箭头（语义直观区分于 TimeRewind 时钟回溯） */
+    val RefreshCycle: ImageVector by lazy {
+        arcaneVector("RefreshCycle") {
+            finePath {
+                // 上半弧（左→右顺时针）与右上箭头
+                moveTo(5.6f, 10.6f)
+                arcTo(6.6f, 6.6f, 0f, isMoreThanHalf = false, isPositiveArc = true, 17.6f, 8.2f)
+                moveTo(14.7f, 8.5f); lineTo(18.0f, 8.6f); lineTo(17.7f, 5.2f)
+                // 下半弧（右→左顺时针）与左下箭头
+                moveTo(18.4f, 13.4f)
+                arcTo(6.6f, 6.6f, 0f, isMoreThanHalf = false, isPositiveArc = true, 6.4f, 15.8f)
+                moveTo(9.3f, 15.5f); lineTo(6.0f, 15.4f); lineTo(6.3f, 18.8f)
+            }
+        }
+    }
+
     /** TTS 下一句 */
     val SkipNext: ImageVector by lazy {
         arcaneVector("SkipNext") {

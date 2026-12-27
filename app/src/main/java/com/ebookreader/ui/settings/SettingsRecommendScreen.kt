@@ -23,7 +23,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.InputChip
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -43,6 +42,7 @@ import androidx.compose.ui.unit.sp
 import com.ebookreader.data.network.PreferredGenre
 import com.ebookreader.ui.common.AppBottomSheet
 import com.ebookreader.ui.common.AppConfirmDialog
+import com.ebookreader.ui.common.AppTextField
 import com.ebookreader.ui.common.ArcaneIcons
 import com.ebookreader.ui.common.EditorialTopBar
 import com.ebookreader.ui.common.archivalPaperBackground
@@ -129,12 +129,12 @@ fun SettingsRecommendScreen(
                                     trailingIcon = {
                                         IconButton(
                                             onClick = { viewModel.removePreferredGenre(g.name) },
-                                            modifier = Modifier.size(16.dp),
+                                            modifier = Modifier.size(28.dp),
                                         ) {
                                             Icon(
                                                 ArcaneIcons.CloseCross,
                                                 contentDescription = "删除",
-                                                modifier = Modifier.size(12.dp),
+                                                modifier = Modifier.size(13.dp),
                                                 tint = EBookTheme.colors.textSecondary,
                                             )
                                         }
@@ -197,7 +197,7 @@ fun SettingsRecommendScreen(
                 color = EBookTheme.colors.textSecondary,
             )
             Spacer(Modifier.height(12.dp))
-            OutlinedTextField(
+            AppTextField(
                 value = newGenre,
                 onValueChange = { newGenre = it },
                 label = { Text("题材名称") },
@@ -234,7 +234,7 @@ fun SettingsRecommendScreen(
                 color = EBookTheme.colors.textSecondary,
             )
             Spacer(Modifier.height(12.dp))
-            OutlinedTextField(
+            AppTextField(
                 value = weightInput,
                 onValueChange = { weightInput = it },
                 label = { Text("权重") },
@@ -242,7 +242,7 @@ fun SettingsRecommendScreen(
                 singleLine = true,
             )
             Spacer(Modifier.height(10.dp))
-            OutlinedTextField(
+            AppTextField(
                 value = englishInput,
                 onValueChange = { englishInput = it },
                 label = { Text("英文标签（可选）") },
@@ -277,7 +277,7 @@ fun SettingsRecommendScreen(
                 color = EBookTheme.colors.textSecondary,
             )
             Spacer(Modifier.height(12.dp))
-            OutlinedTextField(
+            AppTextField(
                 value = keyInput,
                 onValueChange = { keyInput = it },
                 label = { Text("API Key") },
@@ -329,7 +329,7 @@ fun SettingsRecommendScreen(
                 HorizontalDivider(Modifier.padding(vertical = 8.dp), color = EBookTheme.colors.divider)
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(
+                AppTextField(
                     value = newUrl,
                     onValueChange = { newUrl = it },
                     label = { Text("新地址") },
@@ -361,11 +361,11 @@ fun SettingsRecommendScreen(
                 color = EBookTheme.colors.textSecondary,
             )
             Spacer(Modifier.height(10.dp))
-            OutlinedTextField(tokenInput, { tokenInput = it }, label = { Text("refresh_token") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+            AppTextField(tokenInput, { tokenInput = it }, label = { Text("refresh_token") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
             Spacer(Modifier.height(8.dp))
-            OutlinedTextField(clientIdInput, { clientIdInput = it }, label = { Text("client_id") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+            AppTextField(clientIdInput, { clientIdInput = it }, label = { Text("client_id") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
             Spacer(Modifier.height(8.dp))
-            OutlinedTextField(clientSecretInput, { clientSecretInput = it }, label = { Text("client_secret") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+            AppTextField(clientSecretInput, { clientSecretInput = it }, label = { Text("client_secret") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
             Spacer(Modifier.height(10.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = {

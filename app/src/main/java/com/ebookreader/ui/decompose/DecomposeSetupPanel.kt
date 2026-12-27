@@ -17,10 +17,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -37,6 +34,8 @@ import com.ebookreader.domain.decompose.BookModalityRouter
 import com.ebookreader.domain.model.BookModality
 import com.ebookreader.domain.model.DecomposeRequest
 import com.ebookreader.domain.model.PromptPreset
+import com.ebookreader.ui.common.AppFilterPill
+import com.ebookreader.ui.common.AppTextField
 import com.ebookreader.ui.theme.EBookTheme
 
 private val SELECTABLE_MODALITIES = listOf(
@@ -112,10 +111,10 @@ fun DecomposeSetupPanel(
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     SELECTABLE_MODALITIES.forEach { mod ->
-                        FilterChip(
+                        AppFilterPill(
+                            label = mod.label,
                             selected = selectedModality == mod,
                             onClick = { selectedModality = mod },
-                            label = { Text(mod.label, fontSize = 12.sp) },
                         )
                     }
                 }
@@ -130,7 +129,7 @@ fun DecomposeSetupPanel(
                         text = "提示：此类离散条目/诗歌/参考书默认关闭全量逐章拆书，推荐直接使用「极速导读 (L1)」以节省 85%+ 费用。",
                         fontSize = 12.sp,
                         lineHeight = 17.sp,
-                        color = MaterialTheme.colorScheme.primary,
+                        color = EBookTheme.colors.accent,
                     )
                 }
             }
@@ -149,11 +148,11 @@ fun DecomposeSetupPanel(
                     Surface(
                         onClick = { selectedTier = opt.key },
                         shape = RoundedCornerShape(10.dp),
-                        color = if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                        color = if (isSelected) EBookTheme.colors.accentContainer.copy(alpha = 0.65f)
                         else EBookTheme.colors.background,
                         border = BorderStroke(
-                            width = if (isSelected) 1.2.dp else 0.75.dp,
-                            color = if (isSelected) MaterialTheme.colorScheme.primary else EBookTheme.colors.divider,
+                            width = if (isSelected) 1.dp else 0.75.dp,
+                            color = if (isSelected) EBookTheme.colors.accent else EBookTheme.colors.divider,
                         ),
                     ) {
                         Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp)) {
@@ -161,7 +160,7 @@ fun DecomposeSetupPanel(
                                 text = opt.title,
                                 fontSize = 13.sp,
                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                color = if (isSelected) MaterialTheme.colorScheme.primary else EBookTheme.colors.textPrimary,
+                                color = if (isSelected) EBookTheme.colors.accent else EBookTheme.colors.textPrimary,
                             )
                             Spacer(Modifier.height(2.dp))
                             Text(
@@ -188,7 +187,7 @@ fun DecomposeSetupPanel(
                     fontSize = 12.sp,
                     color = EBookTheme.colors.textSecondary,
                 )
-                OutlinedTextField(
+                AppTextField(
                     value = focusPrompt,
                     onValueChange = { focusPrompt = it },
                     modifier = Modifier.fillMaxWidth(),
@@ -203,8 +202,10 @@ fun DecomposeSetupPanel(
                     ) {
                         modalityPresets.forEach { preset ->
                             val active = selectedPresetId == preset.id
-                            FilterChip(
+                            AppFilterPill(
+                                label = preset.name.removePrefix("定向："),
                                 selected = active,
+                                fontSize = 11.sp,
                                 onClick = {
                                     if (active) {
                                         selectedPresetId = ""
@@ -215,7 +216,6 @@ fun DecomposeSetupPanel(
                                         }
                                     }
                                 },
-                                label = { Text(preset.name.removePrefix("定向："), fontSize = 11.sp) },
                             )
                         }
                     }

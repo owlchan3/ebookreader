@@ -1,11 +1,14 @@
 package com.ebookreader.ui.reader
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -44,12 +47,15 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.layout.onSizeChanged
+import com.ebookreader.ui.common.AppTextField
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -163,41 +169,93 @@ internal fun ReaderAiFloatingOverlay(
                 ReaderAiOverlayMode.HIDDEN -> Unit
                 ReaderAiOverlayMode.COLLAPSED -> {
                     val isBusy = isThinking || isStreaming
-                    var dragX by remember { mutableFloatStateOf(0f) }
-                    var dragY by remember { mutableFloatStateOf(0f) }
-                    val baseY = (capsuleYFraction.coerceIn(0.15f, 0.78f) * heightPx).roundToInt()
+                    val scope = rememberCoroutineScope()
+                    val marginPx = with(density) { 10.dp.toPx() }
+                    val minYPx = with(density) { 56.dp.toPx() }
+                    val maxYPx = (heightPx - with(density) { 120.dp.toPx() }).coerceAtLeast(minYPx)
+                    var capsuleWidthPx by remember { mutableFloatStateOf(with(density) { 72.dp.toPx() }) }
+                    var isDragging by remember { mutableStateOf(false) }
+
+                    val rightDockX = (widthPx - capsuleWidthPx - marginPx).coerceAtLeast(marginPx)
+                    val initialX = if (dockRight) rightDockX else marginPx
+                    val initialY = (capsuleYFraction.coerceIn(0.15f, 0.78f) * heightPx).coerceIn(minYPx, maxYPx)
+                    val offsetX = remember { Animatable(initialX) }
+                    val offsetY = remember { Animatable(initialY) }
+
+                    LaunchedEffect(widthPx, heightPx, capsuleWidthPx, dockRight) {
+                        if (!isDragging) {
+                            val targetX = if (dockRight) (widthPx - capsuleWidthPx - marginPx).coerceAtLeast(marginPx) else marginPx
+                            val targetY = (capsuleYFraction.coerceIn(0.15f, 0.78f) * heightPx).coerceIn(minYPx, maxYPx)
+                            offsetX.snapTo(targetX)
+                            offsetY.snapTo(targetY)
+                        }
+                    }
 
                     Box(modifier = Modifier.fillMaxSize()) {
                         ReaderAiMiniCapsule(
                             isBusy = isBusy,
                             modifier = Modifier
-                                .align(if (dockRight) Alignment.TopEnd else Alignment.TopStart)
+                                .align(Alignment.TopStart)
+                                .onSizeChanged { size ->
+                                    if (size.width > 0) capsuleWidthPx = size.width.toFloat()
+                                }
                                 .offset {
                                     IntOffset(
-                                        x = dragX.roundToInt() + if (dockRight) -with(density) { 10.dp.roundToPx() } else with(density) { 10.dp.roundToPx() },
-                                        y = (baseY + dragY.roundToInt()).coerceIn(
-                                            with(density) { 56.dp.roundToPx() },
-                                            (heightPx - with(density) { 120.dp.roundToPx() }).roundToInt(),
-                                        ),
+                                        x = offsetX.value.roundToInt(),
+                                        y = offsetY.value.roundToInt(),
                                     )
                                 }
-                                .pointerInput(dockRight, widthPx, heightPx) {
+                                .pointerInput(widthPx, heightPx, capsuleWidthPx) {
                                     detectDragGestures(
+                                        onDragStart = { isDragging = true },
                                         onDragEnd = {
-                                            val curCenterX = (if (dockRight) widthPx - 48f else 48f) + dragX
-                                            dockRight = curCenterX >= widthPx / 2f
-                                            capsuleYFraction = ((baseY + dragY) / heightPx).coerceIn(0.15f, 0.78f)
-                                            dragX = 0f
-                                            dragY = 0f
+                                            isDragging = false
+                                            val centerX = offsetX.value + capsuleWidthPx / 2f
+                                            val snapRight = centerX >= widthPx / 2f
+                                            dockRight = snapRight
+                                            val clampedY = offsetY.value.coerceIn(minYPx, maxYPx)
+                                            capsuleYFraction = (clampedY / heightPx).coerceIn(0.15f, 0.78f)
+                                            val targetX = if (snapRight) {
+                                                (widthPx - capsuleWidthPx - marginPx).coerceAtLeast(marginPx)
+                                            } else {
+                                                marginPx
+                                            }
+                                            scope.launch {
+                                                offsetX.animateTo(
+                                                    targetValue = targetX,
+                                                    animationSpec = spring(
+                                                        dampingRatio = Spring.DampingRatioMediumBouncy,
+                                                        stiffness = Spring.StiffnessMediumLow,
+                                                    ),
+                                                )
+                                            }
                                         },
                                         onDragCancel = {
-                                            dragX = 0f
-                                            dragY = 0f
+                                            isDragging = false
+                                            val targetX = if (dockRight) {
+                                                (widthPx - capsuleWidthPx - marginPx).coerceAtLeast(marginPx)
+                                            } else {
+                                                marginPx
+                                            }
+                                            scope.launch {
+                                                offsetX.animateTo(
+                                                    targetValue = targetX,
+                                                    animationSpec = spring(
+                                                        dampingRatio = Spring.DampingRatioMediumBouncy,
+                                                        stiffness = Spring.StiffnessMediumLow,
+                                                    ),
+                                                )
+                                            }
                                         },
                                     ) { change, dragAmount ->
                                         change.consume()
-                                        dragX += dragAmount.x
-                                        dragY += dragAmount.y
+                                        val nextX = (offsetX.value + dragAmount.x)
+                                            .coerceIn(0f, (widthPx - capsuleWidthPx).coerceAtLeast(0f))
+                                        val nextY = (offsetY.value + dragAmount.y).coerceIn(minYPx, maxYPx)
+                                        scope.launch {
+                                            offsetX.snapTo(nextX)
+                                            offsetY.snapTo(nextY)
+                                        }
                                     }
                                 },
                             onClick = { onModeChange(ReaderAiOverlayMode.EXPANDED) },
@@ -825,7 +883,7 @@ private fun ReaderAiExpandedPanel(
                     .padding(horizontal = 8.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.Bottom,
             ) {
-                OutlinedTextField(
+                AppTextField(
                     value = inputText,
                     onValueChange = onInputTextChange,
                     modifier = Modifier.weight(1f),

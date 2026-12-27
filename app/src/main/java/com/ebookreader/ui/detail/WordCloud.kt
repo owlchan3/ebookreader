@@ -1,5 +1,6 @@
 package com.ebookreader.ui.detail
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
@@ -11,7 +12,6 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -20,6 +20,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
@@ -37,6 +39,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import com.ebookreader.domain.model.Keyword
+import com.ebookreader.ui.theme.EBookTheme
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.math.sqrt
@@ -90,13 +93,24 @@ fun WordCloud(
             }
         }
 
+        val accentColor = EBookTheme.colors.accent
+        val primaryInk = EBookTheme.colors.textPrimary
+        val secondaryInk = EBookTheme.colors.textSecondary
+        val tertiaryInk = EBookTheme.colors.textTertiary
+
         Box(Modifier.fillMaxSize()) {
             placements.forEach { p ->
+                val wordColor: Color = when {
+                    p.word.weight >= 0.78f -> accentColor
+                    p.word.weight >= 0.56f -> lerp(primaryInk, accentColor, ((p.word.weight - 0.56f) / 0.22f).coerceIn(0f, 1f))
+                    p.word.weight >= 0.34f -> lerp(secondaryInk, primaryInk, ((p.word.weight - 0.34f) / 0.22f).coerceIn(0f, 1f))
+                    else -> lerp(tertiaryInk, secondaryInk, (p.word.weight / 0.34f).coerceIn(0f, 1f))
+                }
                 Text(
                     text = p.word.keyword,
                     fontSize = p.fontSize.sp,
                     fontWeight = fontWeightFor(p.word.weight),
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
+                    color = wordColor,
                     modifier = Modifier
                         .offset { IntOffset(p.x, p.y) }
                         .clickable { selected = p },
@@ -111,13 +125,14 @@ fun WordCloud(
                 val by = (sel.y - totalH - gap).coerceAtLeast(0)
                 Surface(
                     modifier = Modifier.offset { IntOffset(bx, by) },
-                    shape = RoundedCornerShape(8.dp),
-                    color = MaterialTheme.colorScheme.inverseSurface,
+                    shape = RoundedCornerShape(EBookTheme.radius.small),
+                    color = EBookTheme.colors.surfacePrimary,
+                    border = BorderStroke(0.75.dp, EBookTheme.colors.accent.copy(alpha = 0.55f)),
                     shadowElevation = 3.dp,
                 ) {
                     Text(
                         text = "${sel.word.keyword} · 权重 ${"%.2f".format(sel.word.weight)}",
-                        color = MaterialTheme.colorScheme.inverseOnSurface,
+                        color = EBookTheme.colors.textPrimary,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Medium,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),

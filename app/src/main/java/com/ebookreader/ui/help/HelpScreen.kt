@@ -1,6 +1,10 @@
 package com.ebookreader.ui.help
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -8,21 +12,19 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -58,8 +60,8 @@ val helpSections = listOf(
         HelpItem("配置", "在「设置 → 拓展功能 → 语音朗读」中选择合成方案（系统引擎 / OpenAI 兼容）与语速。"),
     )),
     HelpSection("AI 智能助手", listOf(
-        HelpItem("对话问答", "对当前书籍提问，基于正文内容回答。"),
-        HelpItem("导入参考书", "对话页点「导入书籍」，选择其他书籍加入对话上下文，AI 会跨多本书综合回答并标注出处（当前书给原文开头结尾，参考书给简介）。"),
+        HelpItem("对话问答", "对当前书籍提问，基于正文内容与拆书结果回答。"),
+        HelpItem("世界书与跨书设定", "如需在系列多本书之间共享世界观或人物设定，请在「设置 → AI 智能助手 → Prompt 编排栈与世界书」中按标签/系列挂载世界书词条。"),
         HelpItem("章节过滤", "可选择特定章节，只基于这些章节回答。"),
         HelpItem("导出对话", "可将当前对话导出为文本。"),
         HelpItem("智能简介", "自动生成书籍简介。"),
@@ -108,16 +110,37 @@ fun HelpScreen(onBack: () -> Unit) {
             )
         },
     ) { padding ->
-        LazyColumn(Modifier.fillMaxSize().padding(padding).padding(16.dp)) {
-            helpSections.forEach { section ->
+        LazyColumn(Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp)) {
+            helpSections.forEachIndexed { idx, section ->
                 item(key = "header_${section.category}") {
-                    Text(
-                        section.category,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(top = 16.dp, bottom = 8.dp),
-                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = if (idx == 0) 12.dp else 18.dp, bottom = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "%02d".format(idx + 1),
+                            style = EBookTheme.typography.numericCaption,
+                            color = EBookTheme.colors.accent,
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = section.category,
+                            style = EBookTheme.typography.bodySecondary.copy(
+                                fontWeight = FontWeight.SemiBold,
+                                letterSpacing = 0.5.sp,
+                            ),
+                            color = EBookTheme.colors.textPrimary,
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(0.5.dp)
+                                .background(EBookTheme.colors.divider),
+                        )
+                    }
                 }
                 items(section.items, key = { "${section.category}_${it.title}" }) { item ->
                     HelpCard(item)
@@ -133,18 +156,25 @@ fun HelpScreen(onBack: () -> Unit) {
 @Composable
 private fun HelpCard(item: HelpItem) {
     Card(
-        Modifier.fillMaxWidth().padding(vertical = 4.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        shape = RoundedCornerShape(EBookTheme.radius.card),
+        colors = CardDefaults.cardColors(containerColor = EBookTheme.colors.surfacePrimary),
+        border = BorderStroke(0.6.dp, EBookTheme.colors.divider),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
     ) {
         Column(Modifier.padding(12.dp)) {
-            Text(item.title, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+            Text(
+                item.title,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium,
+                color = EBookTheme.colors.textPrimary,
+            )
             Spacer(Modifier.height(4.dp))
             Text(
                 item.description,
                 fontSize = 13.sp,
                 lineHeight = 20.sp,
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
+                color = EBookTheme.colors.textSecondary,
             )
         }
     }

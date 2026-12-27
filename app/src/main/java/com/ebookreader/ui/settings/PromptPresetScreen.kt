@@ -41,7 +41,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -58,7 +57,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -77,6 +78,8 @@ import com.ebookreader.domain.prompt.LorebookMatcher
 import com.ebookreader.domain.prompt.PromptKeys
 import com.ebookreader.domain.prompt.PromptTemplateEngine
 import com.ebookreader.ui.common.AppBottomSheet
+import com.ebookreader.ui.common.AppConfirmDialog
+import com.ebookreader.ui.common.AppTextField
 import com.ebookreader.ui.common.ArcaneIcons
 import com.ebookreader.ui.common.EditorialTopBar
 import com.ebookreader.ui.common.archivalPaperBackground
@@ -100,8 +103,10 @@ fun PromptPresetScreen(
     val selectedLoreScope by viewModel.selectedLoreScope.collectAsState()
 
     var editingPreset by remember { mutableStateOf<PromptPreset?>(null) }
+    var pendingDeletePreset by remember { mutableStateOf<PromptPreset?>(null) }
     var creatingPresetCategory by remember { mutableStateOf<PromptCategory?>(null) }
     var editingLore by remember { mutableStateOf<LorebookEntry?>(null) }
+    var pendingDeleteLore by remember { mutableStateOf<LorebookEntry?>(null) }
     var creatingLore by remember { mutableStateOf(false) }
     var showImportLoreSheet by remember { mutableStateOf(false) }
     var showRestoreAllSheet by remember { mutableStateOf(false) }
@@ -242,9 +247,7 @@ fun PromptPresetScreen(
                 Toast.makeText(context, "已恢复默认内容", Toast.LENGTH_SHORT).show()
             },
             onDelete = {
-                viewModel.deleteCustomPreset(target.id)
-                editingPreset = null
-                Toast.makeText(context, "已删除自定义项", Toast.LENGTH_SHORT).show()
+                pendingDeletePreset = target
             },
         )
     }
@@ -300,9 +303,7 @@ fun PromptPresetScreen(
                 Toast.makeText(context, "世界书词条已保存", Toast.LENGTH_SHORT).show()
             },
             onDelete = {
-                viewModel.deleteLoreEntry(entry.id)
-                editingLore = null
-                Toast.makeText(context, "已删除词条", Toast.LENGTH_SHORT).show()
+                pendingDeleteLore = entry
             },
         )
     }
@@ -404,6 +405,38 @@ fun PromptPresetScreen(
         }
     }
 
+    pendingDeletePreset?.let { target ->
+        AppConfirmDialog(
+            title = "删除自定义项",
+            message = "确定要删除自定义 Prompt「${target.name}」吗？此操作无法撤销。",
+            confirmText = "删除",
+            isDanger = true,
+            onConfirm = {
+                viewModel.deleteCustomPreset(target.id)
+                pendingDeletePreset = null
+                editingPreset = null
+                Toast.makeText(context, "已删除自定义项", Toast.LENGTH_SHORT).show()
+            },
+            onDismiss = { pendingDeletePreset = null },
+        )
+    }
+
+    pendingDeleteLore?.let { target ->
+        AppConfirmDialog(
+            title = "删除世界书词条",
+            message = "确定要删除词条「${target.title}」吗？此操作无法撤销。",
+            confirmText = "删除",
+            isDanger = true,
+            onConfirm = {
+                viewModel.deleteLoreEntry(target.id)
+                pendingDeleteLore = null
+                editingLore = null
+                Toast.makeText(context, "已删除词条", Toast.LENGTH_SHORT).show()
+            },
+            onDismiss = { pendingDeleteLore = null },
+        )
+    }
+
     if (showRestoreAllSheet) {
         AppBottomSheet(
             title = "恢复全部内置默认",
@@ -491,32 +524,47 @@ private fun StackTabContent(
 
         itemsIndexed(stackBlocks, key = { _, item -> item.id }) { index, block ->
             val checked = block.id in enabledInProfile
+            val haptic = LocalHapticFeedback.current
             SettingsGroupCard(modifier = Modifier.clickable { onEditPreset(block) }) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 14.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
+                        .padding(start = 6.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(
-                            text = "▲",
-                            fontSize = 11.sp,
-                            color = if (index > 0) EBookTheme.colors.accent else EBookTheme.colors.divider,
+                        Box(
                             modifier = Modifier
-                                .clickable(enabled = index > 0) { onMoveBlock(block.id, -1) }
-                                .padding(horizontal = 6.dp, vertical = 2.dp),
-                        )
-                        Text(
-                            text = "▼",
-                            fontSize = 11.sp,
-                            color = if (index < stackBlocks.lastIndex) EBookTheme.colors.accent else EBookTheme.colors.divider,
+                                .size(36.dp)
+                                .clickable(enabled = index > 0) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onMoveBlock(block.id, -1)
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = "▲",
+                                fontSize = 12.sp,
+                                color = if (index > 0) EBookTheme.colors.accent else EBookTheme.colors.divider,
+                            )
+                        }
+                        Box(
                             modifier = Modifier
-                                .clickable(enabled = index < stackBlocks.lastIndex) { onMoveBlock(block.id, 1) }
-                                .padding(horizontal = 6.dp, vertical = 2.dp),
-                        )
+                                .size(36.dp)
+                                .clickable(enabled = index < stackBlocks.lastIndex) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onMoveBlock(block.id, 1)
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = "▼",
+                                fontSize = 12.sp,
+                                color = if (index < stackBlocks.lastIndex) EBookTheme.colors.accent else EBookTheme.colors.divider,
+                            )
+                        }
                     }
-                    Spacer(Modifier.width(8.dp))
+                    Spacer(Modifier.width(6.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -1008,14 +1056,14 @@ private fun PromptPresetEditorSheet(
                     )
                 }
             }
-            OutlinedTextField(
+            AppTextField(
                 value = name,
                 onValueChange = { name = it },
                 label = { Text("名称") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
-            OutlinedTextField(
+            AppTextField(
                 value = description,
                 onValueChange = { description = it },
                 label = { Text("用途说明") },
@@ -1023,7 +1071,7 @@ private fun PromptPresetEditorSheet(
                 modifier = Modifier.fillMaxWidth(),
             )
 
-            OutlinedTextField(
+            AppTextField(
                 value = systemPrompt,
                 onValueChange = { systemPrompt = it },
                 label = { Text("System Prompt（规则与方法）") },
@@ -1035,7 +1083,7 @@ private fun PromptPresetEditorSheet(
             )
 
             if (category != PromptCategory.STACK_BLOCK) {
-                OutlinedTextField(
+                AppTextField(
                     value = userPrompt,
                     onValueChange = { userPrompt = it },
                     label = { Text("User Prompt（指令模板，可留空）") },
@@ -1176,7 +1224,7 @@ private fun LorebookEditorSheet(
             }
 
             if (scopeType == LoreScopeType.TAG_SERIES) {
-                OutlinedTextField(
+                AppTextField(
                     value = scopeId,
                     onValueChange = { scopeId = it },
                     label = { Text("标签 / 系列名（命中该标签的书自动共享）") },
@@ -1228,14 +1276,14 @@ private fun LorebookEditorSheet(
                 }
             }
 
-            OutlinedTextField(
+            AppTextField(
                 value = title,
                 onValueChange = { title = it },
                 label = { Text("词条标题（如：韩立 / 郡县制）") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
-            OutlinedTextField(
+            AppTextField(
                 value = keysInput,
                 onValueChange = { keysInput = it },
                 label = { Text("触发词 / 别名（逗号或顿号分隔）") },
@@ -1243,7 +1291,7 @@ private fun LorebookEditorSheet(
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
-            OutlinedTextField(
+            AppTextField(
                 value = content,
                 onValueChange = { content = it },
                 label = { Text("设定内容（建议精炼 1–3 句以节省 Token）") },
@@ -1251,7 +1299,7 @@ private fun LorebookEditorSheet(
                 maxLines = 8,
                 modifier = Modifier.fillMaxWidth(),
             )
-            OutlinedTextField(
+            AppTextField(
                 value = priorityInput,
                 onValueChange = { if (it.length <= 3) priorityInput = it.filter(Char::isDigit) },
                 label = { Text("优先级（0–100，预算不足时优先保留高优先级）") },

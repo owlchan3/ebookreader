@@ -23,7 +23,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -42,6 +41,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ebookreader.ui.common.AppBottomSheet
+import com.ebookreader.ui.common.AppTextField
 import com.ebookreader.ui.common.ArcaneIcons
 import com.ebookreader.ui.common.EditorialTopBar
 import com.ebookreader.ui.common.archivalPaperBackground
@@ -206,7 +206,7 @@ fun SettingsAiScreen(
                 color = EBookTheme.colors.textSecondary,
             )
             Spacer(Modifier.height(12.dp))
-            OutlinedTextField(
+            AppTextField(
                 value = keyInput,
                 onValueChange = { keyInput = it },
                 label = { Text("API Key") },
@@ -246,7 +246,7 @@ fun SettingsAiScreen(
                 color = EBookTheme.colors.textSecondary,
             )
             Spacer(Modifier.height(12.dp))
-            OutlinedTextField(
+            AppTextField(
                 value = urlInput,
                 onValueChange = { urlInput = it },
                 label = { Text("Base URL") },
@@ -329,7 +329,7 @@ fun SettingsAiScreen(
                     Text("自定义模型", fontWeight = if (showCustomInput) FontWeight.Bold else FontWeight.Normal)
                 }
                 if (showCustomInput) {
-                    OutlinedTextField(
+                    AppTextField(
                         value = customModelInput,
                         onValueChange = { customModelInput = it },
                         label = { Text("模型名称") },
@@ -457,7 +457,7 @@ fun SettingsAiScreen(
                 color = EBookTheme.colors.textSecondary,
             )
             Spacer(Modifier.height(12.dp))
-            OutlinedTextField(
+            AppTextField(
                 value = mapModel,
                 onValueChange = { mapModel = it },
                 label = { Text("逐章模型 Map（低价）") },
@@ -466,7 +466,7 @@ fun SettingsAiScreen(
                 singleLine = true,
             )
             Spacer(Modifier.height(10.dp))
-            OutlinedTextField(
+            AppTextField(
                 value = reduceModel,
                 onValueChange = { reduceModel = it },
                 label = { Text("综合模型 Reduce（强推理可选）") },
@@ -475,7 +475,7 @@ fun SettingsAiScreen(
                 singleLine = true,
             )
             Spacer(Modifier.height(10.dp))
-            OutlinedTextField(
+            AppTextField(
                 value = baseUrlInput,
                 onValueChange = { baseUrlInput = it },
                 label = { Text("逐章 API 地址") },
@@ -484,7 +484,7 @@ fun SettingsAiScreen(
                 singleLine = true,
             )
             Spacer(Modifier.height(10.dp))
-            OutlinedTextField(
+            AppTextField(
                 value = apiKeyInput,
                 onValueChange = { apiKeyInput = it },
                 label = { Text("逐章 API Key") },

@@ -66,7 +66,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -103,10 +102,12 @@ import com.ebookreader.ui.common.AppBottomSheet
 import com.ebookreader.ui.common.AppConfirmDialog
 import com.ebookreader.ui.common.AppDropdownMenu
 import com.ebookreader.ui.common.AppDropdownMenuItem
+import com.ebookreader.ui.common.AppTextField
 import com.ebookreader.ui.common.ArcaneDivider
 import com.ebookreader.ui.common.AnimatedFlowItem
 import com.ebookreader.ui.common.ArcaneIcons
 import com.ebookreader.ui.common.LiquidFillChip
+import com.ebookreader.ui.common.PaperSkeletonBox
 import com.ebookreader.ui.common.archivalPaperBackground
 import com.ebookreader.ui.common.BookCover
 import com.ebookreader.ui.common.EditorialTopBar
@@ -308,14 +309,19 @@ fun BookDetailScreen(
                 if (showingKeywords) {
                     when {
                         isGeneratingKeywords -> {
-                            Row(
-                                Modifier.fillMaxWidth().padding(vertical = EBookTheme.spacing.md),
-                                horizontalArrangement = Arrangement.Center,
-                                verticalAlignment = Alignment.CenterVertically,
+                            Column(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = EBookTheme.spacing.sm),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                                Spacer(Modifier.width(EBookTheme.spacing.md))
-                                Text("正在提取关键词…", color = EBookTheme.colors.textSecondary)
+                                PaperSkeletonBox(
+                                    modifier = Modifier.fillMaxWidth().height(120.dp),
+                                    cornerRadius = EBookTheme.radius.card,
+                                )
+                                Text(
+                                    "正在提取关键词…",
+                                    fontSize = 12.sp,
+                                    color = EBookTheme.colors.textSecondary,
+                                )
                             }
                         }
                         keywords.isEmpty() -> {
@@ -340,7 +346,7 @@ fun BookDetailScreen(
                             WordCloud(keywords = keywords)
                             Spacer(Modifier.height(EBookTheme.spacing.xs))
                             TextButton(onClick = { viewModel.generateKeywords() }) {
-                                Icon(ArcaneIcons.TimeRewind, null, Modifier.size(16.dp))
+                                Icon(ArcaneIcons.RefreshCycle, null, Modifier.size(16.dp))
                                 Spacer(Modifier.width(EBookTheme.spacing.xs))
                                 Text("重新生成")
                             }
@@ -462,14 +468,16 @@ fun BookDetailScreen(
                 if (showingRec) {
                     when {
                         isGeneratingRecommendations -> {
-                            Row(
-                                Modifier.fillMaxWidth().padding(vertical = EBookTheme.spacing.md),
-                                horizontalArrangement = Arrangement.Center,
-                                verticalAlignment = Alignment.CenterVertically,
+                            Column(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = EBookTheme.spacing.sm),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
-                                CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                                Spacer(Modifier.width(EBookTheme.spacing.md))
-                                Text("正在生成推荐…", color = EBookTheme.colors.textSecondary)
+                                repeat(2) {
+                                    PaperSkeletonBox(
+                                        modifier = Modifier.fillMaxWidth().height(84.dp),
+                                        cornerRadius = EBookTheme.radius.card,
+                                    )
+                                }
                             }
                         }
                         recommendations.isEmpty() -> {
@@ -556,7 +564,7 @@ fun BookDetailScreen(
             archiveCode = "NEW TAG",
             onDismissRequest = { showNewTagDialog = false },
         ) {
-            OutlinedTextField(
+            AppTextField(
                 value = newName,
                 onValueChange = { newName = it },
                 label = { Text("标签名称") },
@@ -603,8 +611,8 @@ fun BookDetailScreen(
     // Edit metadata bottom sheet
     if (showEditDialog && book != null) {
         val b = book!!
-        var editTitle by remember { mutableStateOf(TextFieldValue(b.title)) }
-        var editAuthor by remember { mutableStateOf(TextFieldValue(b.author)) }
+        var editTitle by remember { mutableStateOf(b.title) }
+        var editAuthor by remember { mutableStateOf(b.author) }
         var editDesc by remember { mutableStateOf(b.description) }
         AppBottomSheet(
             title = "编辑书籍信息",
@@ -612,7 +620,7 @@ fun BookDetailScreen(
             onDismissRequest = { showEditDialog = false },
         ) {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                OutlinedTextField(
+                AppTextField(
                     value = editTitle,
                     onValueChange = { editTitle = it },
                     minLines = 1,
@@ -621,7 +629,7 @@ fun BookDetailScreen(
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Spacer(Modifier.height(EBookTheme.spacing.md))
-                OutlinedTextField(
+                AppTextField(
                     value = editAuthor,
                     onValueChange = { editAuthor = it },
                     minLines = 1,
@@ -630,7 +638,7 @@ fun BookDetailScreen(
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Spacer(Modifier.height(EBookTheme.spacing.md))
-                OutlinedTextField(
+                AppTextField(
                     value = editDesc,
                     onValueChange = { editDesc = it },
                     label = { Text("简介") },
@@ -671,7 +679,7 @@ fun BookDetailScreen(
                     Spacer(Modifier.width(EBookTheme.spacing.sm))
                     Button(
                         onClick = {
-                            viewModel.updateBookInfo(editTitle.text.trim(), editAuthor.text.trim(), editDesc.trim())
+                            viewModel.updateBookInfo(editTitle.trim(), editAuthor.trim(), editDesc.trim())
                             showEditDialog = false
                         },
                         shape = RoundedCornerShape(EBookTheme.radius.pill),

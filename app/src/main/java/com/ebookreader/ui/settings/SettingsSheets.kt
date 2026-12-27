@@ -22,7 +22,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.InputChip
 import androidx.compose.material3.InputChipDefaults
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -39,6 +38,7 @@ import com.ebookreader.data.network.ChapterPattern
 import com.ebookreader.domain.model.Tag
 import com.ebookreader.ui.common.AppBottomSheet
 import com.ebookreader.ui.common.AppConfirmDialog
+import com.ebookreader.ui.common.AppTextField
 import com.ebookreader.ui.common.ArcaneIcons
 import com.ebookreader.ui.theme.EBookTheme
 import com.ebookreader.ui.theme.readTagChipColors
@@ -102,9 +102,9 @@ internal fun SettingsTagsSheet(
                                     trailingIcon = {
                                         IconButton(
                                             onClick = { deletingTag = tag },
-                                            modifier = Modifier.size(16.dp),
+                                            modifier = Modifier.size(28.dp),
                                         ) {
-                                            Icon(ArcaneIcons.TrashCanister, "删除", Modifier.size(13.dp), tint = EBookTheme.colors.danger)
+                                            Icon(ArcaneIcons.TrashCanister, "删除", Modifier.size(14.dp), tint = EBookTheme.colors.danger)
                                         }
                                     },
                                 )
@@ -120,7 +120,7 @@ internal fun SettingsTagsSheet(
         Spacer(Modifier.height(12.dp))
 
         Row(verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(
+            AppTextField(
                 value = newTagName,
                 onValueChange = { newTagName = it },
                 label = { Text("新建标签") },
@@ -146,7 +146,7 @@ internal fun SettingsTagsSheet(
     editingTag?.let { tag ->
         var editName by remember(tag.id) { mutableStateOf(tag.name) }
         AppBottomSheet(title = "编辑标签", archiveCode = "EDIT", onDismissRequest = { editingTag = null }) {
-            OutlinedTextField(
+            AppTextField(
                 value = editName,
                 onValueChange = { editName = it },
                 label = { Text("标签名称") },
@@ -267,9 +267,9 @@ internal fun SettingsChapterPatternsSheet(
                             trailingIcon = {
                                 IconButton(
                                     onClick = { onRemovePattern(p.pattern) },
-                                    modifier = Modifier.size(16.dp),
+                                    modifier = Modifier.size(28.dp),
                                 ) {
-                                    Icon(ArcaneIcons.TrashCanister, "删除规则", Modifier.size(13.dp), tint = EBookTheme.colors.danger)
+                                    Icon(ArcaneIcons.TrashCanister, "删除规则", Modifier.size(14.dp), tint = EBookTheme.colors.danger)
                                 }
                             },
                         )
@@ -280,7 +280,7 @@ internal fun SettingsChapterPatternsSheet(
         HorizontalDivider(color = EBookTheme.colors.divider)
         Spacer(Modifier.height(12.dp))
         Row(verticalAlignment = Alignment.Top) {
-            OutlinedTextField(
+            AppTextField(
                 value = patternInput,
                 onValueChange = { patternInput = it },
                 label = { Text("正则表达式") },

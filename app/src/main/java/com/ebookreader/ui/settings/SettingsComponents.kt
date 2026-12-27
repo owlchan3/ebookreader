@@ -26,6 +26,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -184,6 +186,11 @@ internal fun SettingsSwitchRow(
     onCheckedChange: (Boolean) -> Unit,
     onClick: (() -> Unit)? = null,
 ) {
+    val haptic = LocalHapticFeedback.current
+    val onToggle: (Boolean) -> Unit = { next ->
+        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        onCheckedChange(next)
+    }
     if (onClick != null) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -248,7 +255,7 @@ internal fun SettingsSwitchRow(
             )
             Switch(
                 checked = checked,
-                onCheckedChange = onCheckedChange,
+                onCheckedChange = onToggle,
                 modifier = Modifier.padding(start = 12.dp, end = 16.dp),
                 colors = SwitchDefaults.colors(
                     checkedThumbColor = EBookTheme.colors.onAccent,
@@ -262,7 +269,7 @@ internal fun SettingsSwitchRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable { onCheckedChange(!checked) }
+                .clickable { onToggle(!checked) }
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -298,7 +305,7 @@ internal fun SettingsSwitchRow(
             Spacer(Modifier.width(10.dp))
             Switch(
                 checked = checked,
-                onCheckedChange = onCheckedChange,
+                onCheckedChange = onToggle,
                 colors = SwitchDefaults.colors(
                     checkedThumbColor = EBookTheme.colors.onAccent,
                     checkedTrackColor = EBookTheme.colors.accent,
