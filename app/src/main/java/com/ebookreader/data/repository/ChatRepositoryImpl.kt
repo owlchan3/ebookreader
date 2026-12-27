@@ -194,19 +194,38 @@ class ChatRepositoryImpl(
                 return@withLock false // no re-index needed
             }
 
-            // Need to index: extract full content, then chunk
+            // Need to index: extract chapters (for EPUB, extract via TOC in 1 pass instead of 3x Jsoup.parse)
             Timber.i("Indexing book $bookId: ${book.title} (${book.format})")
-            val fullText = extractContent(file.path, book.format)
-            if (fullText.isBlank()) {
-                Timber.w("Cannot index book $bookId: empty content")
-                return@withLock false
+            val isEpubFile = file.extension.equals("epub", ignoreCase = true)
+            val rawChapters: List<Pair<String, String>> = if (isEpubFile) {
+                val byReadium = extractEpubChaptersByReadium(file)
+                val tocChapters = if (byReadium.isNotEmpty()) byReadium else extractEpubChaptersByToc(file)
+                val tocLength = tocChapters.sumOf { it.second.length }
+                if (tocChapters.isNotEmpty() && tocLength >= 500) {
+                    tocChapters
+                } else {
+                    val fullText = extractContent(file.path, book.format)
+                    if (fullText.isBlank() && tocChapters.isEmpty()) {
+                        Timber.w("Cannot index book $bookId: empty content")
+                        return@withLock false
+                    }
+                    if (tocChapters.isNotEmpty() && (fullText.isBlank() || tocLength >= fullText.length / 2)) {
+                        tocChapters
+                    } else {
+                        listOf("" to fullText)
+                    }
+                }
+            } else {
+                val fullText = extractContent(file.path, book.format)
+                if (fullText.isBlank()) {
+                    Timber.w("Cannot index book $bookId: empty content")
+                    return@withLock false
+                }
+                extractChapters(file, book.format, fullText)
             }
 
             // Delete old chunks for this book
             bookChunkDao.deleteChunksForBook(bookId)
-
-            // Detect chapter boundaries for EPUB/XHTML（EPUB 直接读取导航目录，与阅读器目录完全一致）
-            val rawChapters = extractChapters(file, book.format, fullText)
 
             // Chunk each chapter with overlap
             val chunks = mutableListOf<com.ebookreader.data.local.entity.BookChunkEntity>()
@@ -860,9 +879,9 @@ class ChatRepositoryImpl(
                     spineText = readSpineTexts(file, opfDir, spineHrefs)
                 }
             }
-            // 兜底：遍历所有 XHTML/HTML 文件拼接正文。若 spine 路径匹配只命中部分章节（例如只
-            // 取到封面/版权页等前言），正文会比全量兜底明显偏短，此时改用全量兜底，保证拿到完整
-            // 正文（否则关键词会只剩「出版社」等前言通用词）。
+            // 仅当主路 spine 正文为空或疑似只命中封面/版权页（<200 字）时才走全量 HTML 兜底，
+            // 避免正常 EPUB 无条件重复 Jsoup.parse 全书第二遍。
+            if (spineText.length >= 200) return spineText
             val fallback = extractEpubAllHtml(file)
             if (fallback.length > spineText.length) return fallback
             if (spineText.isNotBlank()) return spineText

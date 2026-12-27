@@ -5,6 +5,9 @@ import ai.onnxruntime.OnnxTensor
 import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
 import timber.log.Timber
+import java.io.BufferedOutputStream
+import java.io.File
+import java.io.FileOutputStream
 import java.nio.LongBuffer
 import kotlin.math.sqrt
 
@@ -53,13 +56,17 @@ class EmbeddingModel(context: Context) {
 
     init {
         try {
-            val modelBytes = context.assets.open("ml/bge-small-zh.onnx").use { it.readBytes() }
+            val modelFile = ensureModelFileCached(context)
             val loadedVocab = loadVocab(context)
             if (loadedVocab.isEmpty()) {
                 loadError = "词表为空"
                 Timber.w("EmbeddingModel: vocab empty, model unavailable")
             } else {
-                val sess = env.createSession(modelBytes)
+                val sess = OrtSession.SessionOptions().use { opts ->
+                    opts.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
+                    opts.setIntraOpNumThreads(Runtime.getRuntime().availableProcessors().coerceIn(2, 4))
+                    env.createSession(modelFile.absolutePath, opts)
+                }
                 // Determine output mode (pooled vs last_hidden_state) and embedding dim.
                 val probe = runProbe(sess)
                 session = sess
@@ -74,6 +81,40 @@ class EmbeddingModel(context: Context) {
             Timber.e(e, "EmbeddingModel init failed — falling back to BM25")
             available = false
         }
+    }
+
+    /**
+     * 将 `assets/ml/bge-small-zh.onnx` 一次性流式释放到内部缓存目录，
+     * 供 ONNX Runtime 按路径直接映射加载，避免 `readBytes()` 分配 24MB 双份 JVM 峰值内存。
+     */
+    private fun ensureModelFileCached(context: Context): File {
+        val cacheDir = File(context.applicationContext.cacheDir, "ml").apply { mkdirs() }
+        val target = File(cacheDir, "bge-small-zh.onnx")
+        val assetLen = try {
+            context.assets.openFd("ml/bge-small-zh.onnx").use { it.length }
+        } catch (_: Exception) {
+            -1L
+        }
+        if (target.isFile && target.length() > 0L && (assetLen <= 0L || target.length() == assetLen)) {
+            return target
+        }
+        val tmp = File(cacheDir, "bge-small-zh.onnx.tmp")
+        try {
+            context.assets.open("ml/bge-small-zh.onnx").use { input ->
+                BufferedOutputStream(FileOutputStream(tmp), 32 * 1024).use { output ->
+                    input.copyTo(output, 32 * 1024)
+                }
+            }
+            if (target.exists()) target.delete()
+            if (!tmp.renameTo(target)) {
+                tmp.copyTo(target, overwrite = true)
+                tmp.delete()
+            }
+        } catch (e: Exception) {
+            tmp.delete()
+            throw e
+        }
+        return target
     }
 
     fun isAvailable(): Boolean = available

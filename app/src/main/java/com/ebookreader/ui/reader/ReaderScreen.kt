@@ -175,6 +175,11 @@ fun ReaderScreen(
             aiChatViewModel.init(bookId)
         }
     }
+    LaunchedEffect(aiOverlayMode) {
+        if (aiOverlayMode == ReaderAiOverlayMode.EXPANDED) {
+            viewModel.prioritizeIndexing()
+        }
+    }
     val selectionActionPresets by remember(aiEnabled) {
         if (aiEnabled) {
             Injector.promptPresetRepository().observeAll().map { list ->

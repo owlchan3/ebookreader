@@ -313,6 +313,9 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
     private val httpClient = DefaultHttpClient()
     private var activePublication: Publication? = null
     private var readingStartTime: Long = 0
+    private var bgIndexJob: Job? = null
+    private var bgIndexBookId: Long = -1L
+    private var bgIndexStarted: Boolean = false
 
     fun loadBook(bookId: Long) {
         if (loadedBookId == bookId) return // Already loaded, skip re-initialization
@@ -340,9 +343,28 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                 refreshDecorations()
             }
         }
-        // 阅读时后台生成向量索引（分块 + 向量化），供「与书对话」的 RAG 检索使用。
-        // ensureIndexed 已含「有当前索引就跳过」的短路；两者都在 IO 线程，不阻塞阅读。
-        viewModelScope.launch {
+        // 延迟 3s 后再在低优先级后台执行分块与向量化，避免开书瞬间抢占首屏 CPU/IO 与 SQLite 写锁；
+        // 若用户提前点开阅读内 AI 浮层，由 prioritizeIndexing() 取消延迟立即执行。
+        scheduleBackgroundIndexing(bookId, delayMs = 3_000L)
+    }
+
+    /** 用户主动展开阅读器 AI 浮层时调用：若后台索引仍在延迟等待中，立即取消延迟优先启动。 */
+    fun prioritizeIndexing() {
+        val bookId = loadedBookId ?: return
+        if (bookId <= 0L) return
+        if (bgIndexBookId == bookId && bgIndexStarted) return
+        scheduleBackgroundIndexing(bookId, delayMs = 0L)
+    }
+
+    private fun scheduleBackgroundIndexing(bookId: Long, delayMs: Long) {
+        bgIndexJob?.cancel()
+        bgIndexBookId = bookId
+        bgIndexStarted = false
+        bgIndexJob = viewModelScope.launch(Dispatchers.IO) {
+            if (delayMs > 0L) {
+                delay(delayMs)
+            }
+            bgIndexStarted = true
             try {
                 val repo = Injector.chatRepository()
                 repo.ensureIndexed(bookId)
