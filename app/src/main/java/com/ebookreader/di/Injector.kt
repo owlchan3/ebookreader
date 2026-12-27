@@ -3,7 +3,9 @@ package com.ebookreader.di
 import android.content.Context
 import com.ebookreader.data.dictionary.DictionaryService
 import com.ebookreader.data.local.AppDatabase
+import com.ebookreader.data.ml.EmbeddingModel
 import com.ebookreader.data.ml.KeywordExtractor
+import com.ebookreader.data.ml.KeywordUpgradeManager
 import com.ebookreader.data.network.ApiKeyManager
 import com.ebookreader.data.network.CloudTtsClient
 import com.ebookreader.data.network.DeepSeekClient
@@ -23,10 +25,13 @@ import com.ebookreader.domain.repository.KeywordRepository
 import com.ebookreader.domain.repository.LorebookRepository
 import com.ebookreader.domain.repository.PromptPresetRepository
 import com.ebookreader.domain.repository.TagRepository
+import com.ebookreader.ui.recommend.BookVectorStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.sync.Mutex
 import okhttp3.OkHttpClient
+import java.io.File
 
 /**
  * 全局手动单例依赖装配器：
@@ -58,17 +63,31 @@ object Injector {
         DeepSeekClient(apiKeyManager, promptPresetRepository, sharedOkHttp)
     }
     private val cloudTtsClient: CloudTtsClient by lazy { CloudTtsClient(apiKeyManager, sharedOkHttp) }
+    private val embeddingMutex = Mutex()
+    private val sharedEmbeddingModel: EmbeddingModel by lazy { EmbeddingModel(requireContext()) }
+    private val bookVectorStore: BookVectorStore by lazy {
+        BookVectorStore(
+            cacheFile = File(requireContext().filesDir, "recommend/book_vectors.bin"),
+            embeddingModelProvider = { sharedEmbeddingModel },
+            embedMutex = embeddingMutex,
+        )
+    }
     private val chatRepository: ChatRepository by lazy {
         ChatRepositoryImpl(
             database.chatDao(),
             database.bookChunkDao(),
             database.chunkEmbeddingDao(),
             requireContext(),
+            sharedEmbeddingModel = { sharedEmbeddingModel },
+            embedMutex = embeddingMutex,
         )
     }
     private val keywordRepository: KeywordRepository by lazy { KeywordRepositoryImpl(database.bookKeywordDao()) }
     private val keywordExtractor: KeywordExtractor by lazy {
         KeywordExtractor(requireContext(), chatRepository, database.bookChunkDao())
+    }
+    private val keywordUpgradeManager: KeywordUpgradeManager by lazy {
+        KeywordUpgradeManager(keywordRepository, keywordExtractor, apiKeyManager, processIoScope)
     }
     private val dictionaryService: DictionaryService by lazy { DictionaryService(requireContext()) }
 
@@ -107,4 +126,8 @@ object Injector {
     fun promptPresetRepository(): PromptPresetRepository = promptPresetRepository
 
     fun lorebookRepository(): LorebookRepository = lorebookRepository
+
+    fun bookVectorStore(): BookVectorStore = bookVectorStore
+
+    fun keywordUpgradeManager(): KeywordUpgradeManager = keywordUpgradeManager
 }

@@ -160,7 +160,7 @@ fun RecommendScreen(
                             items(state.items, key = { it.dismissKey }) { item ->
                                 RecommendCard(
                                     item = item,
-                                    onDismiss = { viewModel.dismiss(item.dismissKey) },
+                                    onDismiss = { viewModel.dismiss(item) },
                                     onClick = {
                                         if (item.isLocal) {
                                             onBookClick(item.bookId)

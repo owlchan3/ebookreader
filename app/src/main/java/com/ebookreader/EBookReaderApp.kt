@@ -20,6 +20,7 @@ class EBookReaderApp : Application(), ImageLoaderFactory {
         val isNightMode = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
             Configuration.UI_MODE_NIGHT_YES
         PaperTexture.prewarmAsync(isDark = isNightMode)
+        Injector.keywordUpgradeManager().startBackgroundUpgradeIfNeeded()
     }
 
     override fun newImageLoader(): ImageLoader =

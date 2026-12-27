@@ -4,18 +4,12 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.ebookreader.data.network.ApiKeyManager
-import com.ebookreader.data.network.BookRecommendClient
 import com.ebookreader.data.network.OnlineBook
-import com.ebookreader.data.network.PixivClient
-import com.ebookreader.data.network.Xiu2BookSourceClient
+import com.ebookreader.data.network.OnlineSourceHub
 import com.ebookreader.di.Injector
 import com.ebookreader.domain.model.Book
 import com.ebookreader.domain.repository.BookRepository
 import com.ebookreader.domain.repository.KeywordRepository
-import com.ebookreader.domain.repository.TagRepository
-import kotlinx.coroutines.Deferred
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -35,7 +29,9 @@ data class RecommendationItem(
     val source: String = "",    // 联网推荐来源（豆瓣/起点/…）；本地为空
     val link: String?,         // 联网详情页链接
     val dismissKey: String,
-    val score: Double = 0.0,   // 联网推荐的命中得分
+    val score: Double = 0.0,   // 推荐得分
+    val tags: List<String> = emptyList(),          // 书目关联标签（供负反馈衰减与多样性重排）
+    val matchedGenres: List<String> = emptyList(), // 触发本次推荐的题材/关键词
 )
 
 class RecommendViewModel(application: Application) : AndroidViewModel(application) {
@@ -45,6 +41,7 @@ class RecommendViewModel(application: Application) : AndroidViewModel(applicatio
     private val keywordExtractor = Injector.keywordExtractor()
     private val apiKeyManager: ApiKeyManager = Injector.apiKeyManager()
     private val tagRepository = Injector.tagRepository()
+    private val bookVectorStore = Injector.bookVectorStore()
 
     sealed class UiState {
         object Loading : UiState()
@@ -58,6 +55,14 @@ class RecommendViewModel(application: Application) : AndroidViewModel(applicatio
     private val _isRefreshing = MutableStateFlow(false)
     val isRefreshing: StateFlow<Boolean> = _isRefreshing.asStateFlow()
 
+    companion object {
+        /** 单批本地目标数（匹配 8 + 未读探索 2），配合联网 18 本合计约 24~28 本。 */
+        private const val LOCAL_BATCH_TARGET = 10
+        private const val LOCAL_SCORED_TARGET = 8
+        private const val ONLINE_BATCH_TARGET = 18
+        private const val ONLINE_QUERY_COUNT = 3
+    }
+
     init {
         refresh()
     }
@@ -68,190 +73,307 @@ class RecommendViewModel(application: Application) : AndroidViewModel(applicatio
             val hadContent = _uiState.value is UiState.Loaded
             if (!hadContent) _uiState.value = UiState.Loading
             try {
-                val items = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-                    // 单次拉取全库与关键词并构建一次共现索引，避免主线程卡顿与 4 遍重复读库
+                // Phase 1（< 150ms）：本地画像 + 已有磁盘缓存向量 + 本地批量，首次进入立即出结果，不干等网络与 ONNX 编码
+                val phase1 = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                    val nowMs = System.currentTimeMillis()
                     val books = bookRepository.getAllBooks().first()
                     val allKeywords = keywordRepository.getAllKeywordsByBook()
+                    val allBookTags = runCatching { tagRepository.getAllBookTags() }.getOrDefault(emptyMap())
                     val cooccurrenceIndex = RecommendationScorer.buildCooccurrenceIndex(allKeywords)
 
-                    val profile = buildProfile(books, allKeywords, cooccurrenceIndex)
-                    val dismissed = apiKeyManager.getDismissedRecommendations()
-                    val recentlyShown = apiKeyManager.getRecentlyShownRecommendations()
-
-                    val bookClient = BookRecommendClient(apiKeyManager.getGoogleBooksApiKey())
-                    val pixivClient = PixivClient(
-                        apiKeyManager.getPixivRefreshToken(),
-                        apiKeyManager.getPixivClientId(),
-                        apiKeyManager.getPixivClientSecret(),
+                    val preferredGenres = apiKeyManager.getPreferredGenres()
+                    val rawNegAuthors = apiKeyManager.getNegativeAuthorPenalties()
+                    val rawNegTags = apiKeyManager.getNegativeTagPenalties()
+                    val builtProfile = UserPreferenceProfileBuilder.build(
+                        books = books,
+                        allKeywords = allKeywords,
+                        allBookTags = allBookTags,
+                        preferredGenres = preferredGenres,
+                        cooccurrenceIndex = cooccurrenceIndex,
+                        rawAuthorPenalties = rawNegAuthors,
+                        rawTagPenalties = rawNegTags,
+                        nowMs = nowMs,
                     )
-                    val xiu2Client = Xiu2BookSourceClient(getApplication(), "official_sources.json")
+                    val dismissed = apiKeyManager.getDismissedRecommendations()
+                    val exposureHistory = apiKeyManager.getRecommendationExposureHistory(nowMs)
 
-                    val localCandidates = recommendLocal(profile, books, allKeywords, cooccurrenceIndex)
-                    val randomCandidates = recommendRandom(books)
-                    val allLocal = localCandidates + randomCandidates
-                    val onlineCandidates = recommendOnline(profile, books, allLocal, bookClient, pixivClient, xiu2Client)
-
-                    // 本地：4 本关键词推荐（含已读）+ 1 本随机（未读）；关键词不足 4 本时用随机补齐到 5（只排除「不感兴趣」）
-                    val localScored = localCandidates.filter { it.dismissKey !in dismissed }.take(4)
-                    val usedKeys = localScored.map { it.dismissKey }.toSet()
-                    val localRandom = randomCandidates
-                        .filter { it.dismissKey !in dismissed && it.dismissKey !in usedKeys }
-                        .take(5 - localScored.size)
-                    val local = localScored + localRandom
-                    // 联网：按分数排序（recommendOnline 已排序），优先新鲜，不够用重复补齐到 8。
-                    // 用「书名|作者」去重/去近期展示，避免同一本书换个来源又重复出现。
-                    val onlinePool = onlineCandidates.filter { it.dismissKey !in dismissed }
-                    val fresh = onlinePool.filter { "${it.title}|${it.author}" !in recentlyShown }
-                    val repeated = onlinePool.filter { "${it.title}|${it.author}" in recentlyShown }
-                    val online = (fresh + repeated).take(8)
-                    val result = (local + online).shuffled()
-
-                    if (online.isNotEmpty()) {
-                        apiKeyManager.addRecentlyShownRecommendations(online.map { "${it.title}|${it.author}" }.toSet())
+                    // 仅瞬时读取已缓存的磁盘向量（< 5ms），绝不在刷新主路径同步跑 ONNX 编码；缺失向量放到后台静默补算
+                    val liveIds = books.map { it.id }.toSet()
+                    val bookVectors = bookVectorStore.getCachedVectors(liveIds)
+                    if (bookVectors.size < books.size) {
+                        val affinityScores = builtProfile.bookAffinities.mapValues { it.value.affinity }
+                        Injector.ioScope().launch {
+                            runCatching {
+                                bookVectorStore.ensureVectors(
+                                    books = books,
+                                    allBookTags = allBookTags,
+                                    allKeywords = allKeywords,
+                                    affinities = affinityScores,
+                                    maxSyncEncode = 32,
+                                )
+                            }
+                        }
                     }
+
+                    val topWeightedVectors = builtProfile.bookAffinities.values
+                        .sortedByDescending { it.affinity }
+                        .take(25)
+                        .mapNotNull { info ->
+                            val v = bookVectors[info.book.id] ?: return@mapNotNull null
+                            if (info.affinity > 0.0) v to info.affinity else null
+                        }
+                    val interestClusters = SemanticInterestClusterer.buildInterestClusters(
+                        weightedVectors = topWeightedVectors,
+                        maxClusters = 3,
+                    )
+
+                    val localCandidates = recommendLocal(
+                        builtProfile = builtProfile,
+                        books = books,
+                        allKeywords = allKeywords,
+                        cooccurrenceIndex = cooccurrenceIndex,
+                        bookVectors = bookVectors,
+                        interestClusters = interestClusters,
+                        exposureHistory = exposureHistory,
+                        nowMs = nowMs,
+                    )
+                    val randomCandidates = recommendRandom(books, builtProfile, exposureHistory, nowMs)
+
+                    // 本地：MMR 去重取 8 本高分匹配 + 2 本未读探索（合计最多 10 本，曝光过的书自动降权轮换）
+                    val localFiltered = localCandidates.filter { it.dismissKey !in dismissed }
+                    val localScored = RecommendationRanker.rerankWithMmr(
+                        candidates = localFiltered,
+                        targetCount = LOCAL_SCORED_TARGET,
+                        maxPerAuthor = 2,
+                        maxPerSource = LOCAL_SCORED_TARGET,
+                        explorationSlots = 1,
+                    )
+                    val usedLocalKeys = localScored.map { it.dismissKey }.toSet()
+                    val localExplore = randomCandidates
+                        .filter { it.dismissKey !in dismissed && it.dismissKey !in usedLocalKeys }
+                        .take((LOCAL_BATCH_TARGET - localScored.size).coerceAtLeast(0))
+                    val local = localScored + localExplore
+
+                    Triple(
+                        Pair(local, builtProfile),
+                        Triple(books, dismissed, exposureHistory),
+                        nowMs,
+                    )
+                }
+
+                val (local, builtProfile) = phase1.first
+                val (books, dismissed, exposureHistory) = phase1.second
+                val nowMs = phase1.third
+
+                // 首屏尚无内容时，先秒出本地批次，消除长时间空白骨架屏
+                if (!hadContent && local.isNotEmpty()) {
+                    _uiState.value = UiState.Loaded(local)
+                }
+
+                // Phase 2（单批精简并行 ~1.5~2.8s）：一次只拉取一批，按曝光降权恢复 + MMR 精选 18 本并交错合并至 ~24~28 本
+                val finalItems = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                    val onlineCandidates = recommendOnline(builtProfile, books, local, exposureHistory, nowMs)
+                        .filter { it.dismissKey !in dismissed }
+                    val online = RecommendationRanker.rerankWithMmr(
+                        candidates = onlineCandidates,
+                        targetCount = ONLINE_BATCH_TARGET,
+                        maxPerAuthor = 2,
+                        maxPerSource = 5,
+                        explorationSlots = 3,
+                    )
+                    val result = RecommendationRanker.interleaveLocalAndOnline(local, online)
+
+                    // 统一记录本地 + 联网已展示书目时间戳，被推荐后立即降权并随时间逐渐恢复
+                    val shownKeys = buildList(result.size) {
+                        for (item in result) {
+                            if (item.isLocal) add(item.dismissKey)
+                            else add(RecommendationRanker.dedupeKey(item.title, item.author))
+                        }
+                    }
+                    apiKeyManager.recordRecommendationExposures(shownKeys, nowMs)
                     result
                 }
-                _uiState.value = UiState.Loaded(items)
+                _uiState.value = UiState.Loaded(finalItems)
             } catch (_: Exception) {
-                if (!hadContent) _uiState.value = UiState.Error
+                if (!hadContent && _uiState.value !is UiState.Loaded) _uiState.value = UiState.Error
             }
             _isRefreshing.value = false
         }
     }
 
-    fun dismiss(key: String) {
-        apiKeyManager.addDismissedRecommendation(key)
+    fun dismiss(item: RecommendationItem) {
+        apiKeyManager.addDismissedRecommendation(item.dismissKey)
+        val feedbackTags = (item.matchedGenres + item.tags).distinct()
+        apiKeyManager.recordNegativeFeedback(item.author, feedbackTags)
         val current = (_uiState.value as? UiState.Loaded)?.items ?: return
-        _uiState.value = UiState.Loaded(current.filter { it.dismissKey != key })
+        _uiState.value = UiState.Loaded(current.filter { it.dismissKey != item.dismissKey })
     }
 
-    // ── 偏好画像：自动题材（书名/简介关键词）+ 作者；偏好题材单独存，仅供联网 ──
+    // ── 本地推荐：按喜爱度加权抽种子 + 钟形词频 + 四路融合 ──────────
 
-    private fun buildProfile(
+    private suspend fun recommendLocal(
+        builtProfile: BuiltUserProfile,
         books: List<Book>,
         allKeywords: Map<Long, List<com.ebookreader.domain.model.Keyword>>,
         cooccurrenceIndex: Map<String, Set<Long>>,
-    ): RecommendationScorer.Profile {
-        val preferredGenres = apiKeyManager.getPreferredGenres()
-        val preferredNames = preferredGenres.map { it.name }.toSet()
-        val keywordWeights = mutableMapOf<String, Double>()
-        val authorWeights = mutableMapOf<String, Double>()
-        for (book in books) {
-            if (book.totalReadingTime <= 0) continue
-            // 只统计已生成正文关键词的书；未生成关键词的书不参与画像
-            val keywords = allKeywords[book.id] ?: continue
-            val w = book.totalReadingTime.toDouble().coerceAtLeast(1.0)
-            for (kw in keywords) {
-                if (kw.keyword in preferredNames) continue  // 偏好题材已单独计分，避免重复/冲突（如负权重）
-                keywordWeights[kw.keyword] = (keywordWeights[kw.keyword] ?: 0.0) + w * kw.weight
-            }
-            val author = book.author.trim()
-            if (author.isNotBlank() && author != "未知作者") {
-                authorWeights[author] = (authorWeights[author] ?: 0.0) + w
-            }
-        }
-        // 共现语义迁移：对高权重题材词，注入与其在同一批书中共现的近邻词，提升跨书关联。
-        val baseTop = keywordWeights.entries.sortedByDescending { it.value }.take(15).associate { it.key to it.value }
-        val expandedTop = RecommendationScorer.expandByCooccurrence(baseTop, cooccurrenceIndex)
-        return RecommendationScorer.Profile(
-            preferredGenres = preferredGenres,
-            topKeywords = expandedTop.entries.sortedByDescending { it.value }.take(10).map { it.key to it.value },
-            topAuthors = authorWeights.entries.sortedByDescending { it.value }.take(6).map { it.key },
-        )
-    }
-
-    // ── 本地推荐：只用正文关键词 + 作者（不用偏好题材）──────────
-
-    private fun recommendLocal(
-        profile: RecommendationScorer.Profile,
-        books: List<Book>,
-        allKeywords: Map<Long, List<com.ebookreader.domain.model.Keyword>>,
-        cooccurrenceIndex: Map<String, Set<Long>>,
+        bookVectors: Map<Long, FloatArray> = emptyMap(),
+        interestClusters: List<InterestCluster> = emptyList(),
+        exposureHistory: Map<String, Long> = emptyMap(),
+        nowMs: Long = System.currentTimeMillis(),
     ): List<RecommendationItem> {
         if (books.size <= 1) return emptyList()
-        // 跨书库文档频率：词 → 含该词的书数；对「只在一本书出现的专名」降权、通用主题词上浮
+        val totalKeywordBooks = allKeywords.size
         val df = HashMap<String, Int>()
         for ((_, kws) in allKeywords) for (kw in kws) {
             df[kw.keyword] = (df[kw.keyword] ?: 0) + 1
         }
 
-        // 每一本（含已读）的「关键词 → 权重」映射（只保留已生成关键词的书）
-        data class Cand(val book: Book, val kwWeights: Map<String, Double>)
-        val all = books.mapNotNull { b ->
-            allKeywords[b.id]?.let { kws -> Cand(b, kws.associate { it.keyword to it.weight.toDouble() }) }
+        data class Cand(
+            val book: Book,
+            val affinity: Double,
+            val customTags: Set<String>,
+            val isReadOrFinished: Boolean,
+            val weightedKw: Map<String, Double>,
+            val metaWords: Set<String>,
+        )
+        val all = books.map { b ->
+            val info = builtProfile.bookAffinities[b.id]
+            val kws = allKeywords[b.id].orEmpty().associate { kw ->
+                kw.keyword to (kw.weight.toDouble() * RecommendationScorer.collectionWeight(df[kw.keyword] ?: 1, totalKeywordBooks))
+            }
+            val metaWords = (keywordExtractor.extractTitleKeywords(b.title) +
+                keywordExtractor.extractTitleKeywords(b.description.take(200))).toSet()
+            val finished = (info?.isRead == true) || (b.totalPages > 0 && b.currentPage.toDouble() / b.totalPages >= 0.95)
+            Cand(
+                book = b,
+                affinity = info?.affinity ?: 0.0,
+                customTags = info?.customTags ?: emptySet(),
+                isReadOrFinished = finished,
+                weightedKw = kws,
+                metaWords = metaWords,
+            )
         }
-        if (all.isEmpty()) return emptyList()
+        // 至少有标签、关键词或书名/简介信号的书可作为种子候选
+        val seedCandidates = all.filter { it.weightedKw.isNotEmpty() || it.customTags.isNotEmpty() || it.metaWords.isNotEmpty() }
+        if (seedCandidates.isEmpty()) return emptyList()
 
-        // 1. 加权随机抽 5 本作「种子书」提供关键词；近 3 天当过种子的书降权，每次刷新重新抽
+        // 1. 按喜爱度 affinity^0.75 加权抽 5 本作种子书；近 3 天当过种子的书降权至 0.35
         val recentSeeds = apiKeyManager.getRecentSeeds()
         val threeDaysAgo = System.currentTimeMillis() - 3L * 24 * 3600 * 1000
-        val seedCount = minOf(all.size, 5)
-        val seedPool = all.map { c ->
-            val isRecent = (recentSeeds[c.book.id] ?: 0L) >= threeDaysAgo
-            c to if (isRecent) 0.5 else 1.0
+        val seedCount = minOf(seedCandidates.size, 5)
+        val seedPool = seedCandidates.map { c ->
+            val baseW = if (c.affinity > 0.0) Math.pow(c.affinity, 0.75) else 0.15
+            val recencyDecay = if ((recentSeeds[c.book.id] ?: 0L) >= threeDaysAgo) 0.35 else 1.0
+            c to (baseW * recencyDecay)
         }
         val seeds = weightedRandomPick(seedPool, seedCount)
         apiKeyManager.recordSeeds(seeds.map { it.book.id })
         val seedIds = seeds.map { it.book.id }.toSet()
 
-        // 2. 每本种子的所有关键词 → 待匹配关键词池；权重 s 经 s/2+0.5 映射到 0.5~1.0（种子书权重累加）
-        val poolW = mutableMapOf<String, Double>()
+        // 2. 聚合种子池（按种子自身 affinity 加权）：标签池 + 关键词池（含共现扩展）+ 作者池 + 书名简介词池
+        val seedTagW = mutableMapOf<String, Double>()
+        val seedKwW = mutableMapOf<String, Double>()
+        val seedAuthors = mutableSetOf<String>()
+        val seedMetaWords = mutableSetOf<String>()
         for (s in seeds) {
-            for ((kw, w) in s.kwWeights.entries) {
-                poolW[kw] = (poolW[kw] ?: 0.0) + (w / 2.0 + 0.5)
+            val sw = s.affinity.coerceAtLeast(0.5)
+            for (tag in s.customTags) {
+                seedTagW[tag] = (seedTagW[tag] ?: 0.0) + sw
             }
+            for ((kw, w) in s.weightedKw) {
+                seedKwW[kw] = (seedKwW[kw] ?: 0.0) + sw * w
+            }
+            val author = s.book.author.trim()
+            if (author.isNotBlank() && author != "未知作者") seedAuthors.add(author)
+            seedMetaWords.addAll(s.metaWords)
         }
-        if (poolW.isEmpty()) return emptyList()
-        // 共现语义迁移：种子关键词的近邻（同一批书中共现）也参与匹配，放大题材相近的信号
-        val expandedPoolW = RecommendationScorer.expandByCooccurrence(poolW, cooccurrenceIndex)
+        val expandedSeedKw = RecommendationScorer.expandByCooccurrence(
+            seed = seedKwW,
+            index = cooccurrenceIndex,
+            totalBooks = totalKeywordBooks,
+        )
 
-        // 3. 对每一本书打分：score = Σ(待匹配关键词权重 × 该书同关键词权重)
-        data class Scored(val book: Book, val score: Double, val reason: String)
-        val scored = mutableListOf<Scored>()
+        // 3. 四路融合打分 + Stage R3 多兴趣簇语义加权（向量不可用时自动零损耗回退）
+        val scored = mutableListOf<RecommendationItem>()
         for (c in all) {
-            val matched = c.kwWeights.entries.mapNotNull { (kw, w) ->
-                expandedPoolW[kw]?.let { pw -> kw to (pw * w * RecommendationScorer.collectionWeight(df[kw] ?: 1)) }
-            }.filter { it.second > 0.0 }
-            if (matched.isEmpty()) continue
-            var score = matched.sumOf { it.second }
-            val names = matched.sortedByDescending { it.second }.take(2).map { it.first }
-            var reason = "关键词 ${names.joinToString("、") { "「$it」" }}"
-            val author = c.book.author.trim()
-            if (author.isNotBlank() && author != "未知作者" && author in profile.topAuthors) {
-                score += 0.6
-                reason += " · 同作者"
+            val fused = RecommendationScorer.scoreLocalFusion(
+                seedTagWeights = seedTagW,
+                seedKeywordWeights = expandedSeedKw,
+                seedAuthors = seedAuthors,
+                seedMetaWords = seedMetaWords,
+                candTags = c.customTags,
+                candKeywords = c.weightedKw,
+                candAuthor = c.book.author,
+                candMetaWords = c.metaWords,
+                isReadOrFinished = c.isReadOrFinished,
+                isSeedBook = c.book.id in seedIds,
+                profile = builtProfile.scorerProfile,
+            )
+            val candVec = bookVectors[c.book.id]
+            val semanticSim = if (candVec != null && interestClusters.isNotEmpty()) {
+                SemanticInterestClusterer.scoreAgainstClusters(candVec, interestClusters)
+            } else 0.0
+
+            val readMul = if (c.isReadOrFinished) 0.35 else 1.25
+            val seedMul = if (c.book.id in seedIds) 0.2 else 1.0
+            val semanticTerm = semanticSim * readMul * seedMul
+
+            val baseScore = when {
+                interestClusters.isNotEmpty() && candVec != null && fused.score > 0.0 ->
+                    0.72 * fused.score + 0.28 * semanticTerm
+                interestClusters.isNotEmpty() && semanticSim >= 0.55 ->
+                    0.50 * semanticTerm
+                else -> fused.score
             }
-            // 种子书打折（它们提供了关键词、天然和自己最像），让「与种子相似但不同」的书浮上来
-            if (c.book.id in seedIds) score *= 0.2
-            scored.add(Scored(c.book, score, reason))
-        }
-        scored.sortByDescending { it.score }
-        return scored.take(4).map { s ->
-            RecommendationItem(
-                isLocal = true,
-                bookId = s.book.id,
-                title = s.book.title,
-                author = s.book.author,
-                cover = s.book.coverPath,
-                description = s.book.description,
-                reason = s.reason,
-                link = null,
-                dismissKey = "book:${s.book.id}",
+            // 曝光降权 + 随时间逐渐恢复：刚推荐过的本地书权重降至 0.12，确保连续刷新换新书
+            val dismissKey = "book:${c.book.id}"
+            val exposureMul = RecommendationRanker.exposureRecoveryFactor(exposureHistory[dismissKey], nowMs)
+            val finalScore = baseScore * exposureMul
+            if (finalScore <= 0.0) continue
+            val finalReason = when {
+                fused.score <= 0.0 && semanticSim >= 0.55 -> "语义风格相似"
+                semanticSim >= 0.70 && !fused.reason.contains("语义") -> "${fused.reason} · 语义契合"
+                else -> fused.reason
+            }
+            scored.add(
+                RecommendationItem(
+                    isLocal = true,
+                    bookId = c.book.id,
+                    title = c.book.title,
+                    author = c.book.author,
+                    cover = c.book.coverPath,
+                    description = c.book.description,
+                    reason = finalReason,
+                    link = null,
+                    dismissKey = dismissKey,
+                    score = finalScore,
+                    tags = c.customTags.toList(),
+                    matchedGenres = fused.matchedTags,
+                )
             )
         }
+        return scored.sortedByDescending { it.score }.take(24)
     }
 
-    // ── 本地随机推荐：从未读的书里随机挑 ──────────
+    // ── 本地随机探索：从未读完的书里按曝光恢复权重抽样 ──────────
 
-    private suspend fun recommendRandom(books: List<Book>): List<RecommendationItem> {
-        // 未读完 = 未标记「已阅」且进度未到 100%（当前页 < 总页）；读完的书不进随机推荐
-        val readIds = runCatching {
-            val readTagId = tagRepository.ensureReadTagExists()
-            tagRepository.getAllBookTags().filterValues { tags -> tags.any { it.id == readTagId } }.keys
-        }.getOrDefault(emptySet())
-        return books.filter { b ->
-            b.id !in readIds && !(b.totalPages > 0 && b.currentPage >= b.totalPages)
-        }.shuffled().take(10).map { book ->
+    private fun recommendRandom(
+        books: List<Book>,
+        builtProfile: BuiltUserProfile,
+        exposureHistory: Map<String, Long>,
+        nowMs: Long,
+    ): List<RecommendationItem> {
+        val unread = books.filter { b ->
+            val info = builtProfile.bookAffinities[b.id]
+            val isRead = info?.isRead == true
+            !isRead && !(b.totalPages > 0 && b.currentPage >= b.totalPages)
+        }
+        val weighted = unread.map { book ->
+            val factor = RecommendationRanker.exposureRecoveryFactor(exposureHistory["book:${book.id}"], nowMs)
+            book to factor
+        }
+        return weightedRandomPick(weighted, minOf(12, weighted.size)).map { book ->
+            val customTags = builtProfile.bookAffinities[book.id]?.customTags?.toList().orEmpty()
             RecommendationItem(
                 isLocal = true,
                 bookId = book.id,
@@ -259,129 +381,126 @@ class RecommendViewModel(application: Application) : AndroidViewModel(applicatio
                 author = book.author,
                 cover = book.coverPath,
                 description = book.description,
-                reason = "随机推荐",
+                reason = "书库探索",
                 link = null,
                 dismissKey = "book:${book.id}",
+                tags = customTags,
             )
         }
     }
 
-    // ── 联网推荐：加权随机选题材搜索，按命中题材加减分，取分最高 ──────────
+    // ── 联网推荐：一次只拉一批精简并发 + 跨源去重合并 + 源内校准 + 曝光降权恢复 ──────────
 
     private suspend fun recommendOnline(
-        profile: RecommendationScorer.Profile,
+        builtProfile: BuiltUserProfile,
         books: List<Book>,
         local: List<RecommendationItem>,
-        bookClient: BookRecommendClient,
-        pixivClient: PixivClient,
-        xiu2Client: Xiu2BookSourceClient,
+        exposureHistory: Map<String, Long>,
+        nowMs: Long,
     ): List<RecommendationItem> {
-        // 1. 随机抽取 ≤40 本书的标题，提取题材词；df = 该词出现在多少个标题里，作权重
-        val titleKeywordDf = mutableMapOf<String, Int>()
-        val sample = if (books.size <= 40) books else books.shuffled().take(40)
-        for (book in sample) {
+        val profile = builtProfile.scorerProfile
+
+        // 高喜爱度书名题材词兜底（仅当书库无标签无关键词时生效）
+        val fallbackTitleWeights = mutableMapOf<String, Double>()
+        val highAffinityBooks = books.sortedByDescending { builtProfile.bookAffinities[it.id]?.affinity ?: 0.0 }.take(20)
+        for (book in highAffinityBooks) {
+            val aff = (builtProfile.bookAffinities[book.id]?.affinity ?: 1.0).coerceAtLeast(0.5)
             for (kw in keywordExtractor.extractTitleKeywords(book.title)) {
-                titleKeywordDf[kw] = (titleKeywordDf[kw] ?: 0) + 1
+                fallbackTitleWeights[kw] = (fallbackTitleWeights[kw] ?: 0.0) + aff
             }
         }
+        val searchQueries = RecommendationRanker.generateSearchQueries(
+            builtProfile = builtProfile,
+            fallbackTitleKeywords = fallbackTitleWeights.entries.map { it.key to it.value },
+            count = ONLINE_QUERY_COUNT,
+        )
+        val topSafeAuthor = profile.topAuthors.firstOrNull { RecommendationScorer.isSafeSearchAuthor(it) }
 
-        // 2. tag 池 = 标题题材词(df 加权) + 偏好主题词(正权重)，加权随机选出搜索 tag
-        val tagPool = mutableListOf<Pair<String, Double>>()
-        tagPool += titleKeywordDf.map { it.key to it.value.toDouble() }
-        tagPool += profile.preferredGenres.filter { it.weight > 0 }.map { it.name to it.weight }
-        val searchQueries = weightedRandomSelect(tagPool, 4).ifEmpty { listOf("小说") }
+        val sourceHub = OnlineSourceHub(getApplication(), apiKeyManager)
+        val fetched = sourceHub.fetchForQueries(searchQueries, topSafeAuthor)
+        if (fetched.isEmpty()) return emptyList()
 
-        val raw = mutableListOf<RecommendationItem>()
-        val seen = mutableSetOf<String>()
-        fun addAll(list: List<OnlineBook>, tag: String?, fallbackReason: String, requireMatch: Boolean = true) {
-            for (b in list) {
-                val dedupeKey = "${b.title}|${b.author}"
-                if (!seen.add(dedupeKey)) continue
-                if (!RecommendationScorer.qualityGatePass(b)) continue  // 低质书硬门控
-                val (score, topGenre) = RecommendationScorer.scoreCandidate(b.title, b.description.orEmpty(), b.tags, b.popularity, profile, tag)
-                // tag 搜索要求必须命中该 tag（或画像题材），过滤「搜了词但内容不相关」的结果
-                if (requireMatch && topGenre == null) continue
-                val reason = if (topGenre != null) "「$topGenre」题材推荐" else fallbackReason
-                raw.add(
-                    RecommendationItem(
+        // 按归一化书名+作者跨源合并去重，保留封面/简介/评分最全的版本，同时保留搜索上下文
+        val contextByDedupeKey = LinkedHashMap<String, Triple<String?, String, Boolean>>()
+        val toMerge = ArrayList<Pair<OnlineBook, Double>>(fetched.size)
+        for (f in fetched) {
+            if (!RecommendationScorer.qualityGatePass(f.book)) continue
+            val dk = RecommendationRanker.dedupeKey(f.book.title, f.book.author)
+            val prev = contextByDedupeKey[dk]
+            if (prev == null || (prev.first == null && f.searchTag != null)) {
+                contextByDedupeKey[dk] = Triple(f.searchTag, f.fallbackReason, f.requireStrictMatch)
+            } else if (!f.requireStrictMatch && prev.third) {
+                contextByDedupeKey[dk] = prev.copy(third = false)
+            }
+            toMerge.add(f.book to 0.0)
+        }
+        val mergedBooks = RecommendationRanker.mergeOnlineBooks(toMerge).map { it.first }
+
+        // 排除书库已有的书（归一化书名+作者，避免把本地已导入书又作为联网书推荐）
+        val ownedKeys = (books.map { RecommendationRanker.dedupeKey(it.title, it.author) } +
+            local.map { RecommendationRanker.dedupeKey(it.title, it.author) }).toSet()
+
+        val scoredCandidates = mutableListOf<RecommendationRanker.ScoredOnlineCandidate>()
+        for (b in mergedBooks) {
+            val dk = RecommendationRanker.dedupeKey(b.title, b.author)
+            if (dk in ownedKeys) continue
+            val (tag, fallbackReason, requireStrictMatch) = contextByDedupeKey[dk]
+                ?: Triple(null, "精选推荐", false)
+            val (rawRel, topGenre) = RecommendationScorer.scoreCandidate(
+                title = b.title,
+                description = b.description.orEmpty(),
+                tags = b.tags,
+                popularity = b.popularity,
+                profile = profile,
+                searchTag = tag,
+                author = b.author,
+            )
+            // 仅对自带丰富 tags/简介的源强制字面命中；豆瓣/网文等弱元数据搜索源不再因字面缺词被误杀
+            if (requireStrictMatch && topGenre == null) continue
+            // 极度负面（被用户多次点不感兴趣）直接过滤
+            if (rawRel < -1.2) continue
+
+            val quality = RecommendationScorer.qualityScore(b)
+            val reason = when {
+                topGenre != null -> "「$topGenre」题材推荐"
+                else -> fallbackReason
+            }
+            val descText = listOfNotNull(
+                b.rating?.let { "评分 $it" },
+                b.description,
+            ).joinToString(" · ")
+            scoredCandidates.add(
+                RecommendationRanker.ScoredOnlineCandidate(
+                    item = RecommendationItem(
                         isLocal = false,
                         title = b.title,
                         author = b.author,
                         cover = b.coverUrl,
-                        description = listOfNotNull(b.rating?.let { "评分 $it" }, b.description).joinToString(" · "),
+                        description = descText,
                         reason = reason,
                         source = b.source,
                         link = b.link,
                         dismissKey = b.key,
-                        score = score + 1.0 * RecommendationScorer.qualityScore(b),
-                    )
+                        score = rawRel + quality,
+                        tags = b.tags,
+                        matchedGenres = listOfNotNull(topGenre, tag).distinct(),
+                    ),
+                    rawRelevance = rawRel,
+                    rawQuality = quality,
+                    source = b.source,
                 )
-            }
+            )
         }
 
-        // 3. 并行发起所有搜索（各源内部已捕获异常返回空列表），显著缩短首次加载时间
-        data class Pending(val deferred: Deferred<List<OnlineBook>>, val tag: String?, val reason: String, val requireMatch: Boolean)
-        val pending = mutableListOf<Pending>()
-        coroutineScope {
-            fun fire(block: suspend () -> List<OnlineBook>, tag: String?, reason: String, requireMatch: Boolean) {
-                pending.add(Pending(async { block() }, tag, reason, requireMatch))
+        // 跨源源内归一化校准 + 曝光降权逐渐恢复（刚推荐过的书乘 0.12，随 24~72h 平滑恢复）
+        return RecommendationRanker.calibrateCrossSource(scoredCandidates)
+            .map { item ->
+                val dk = RecommendationRanker.dedupeKey(item.title, item.author)
+                val exposureMul = RecommendationRanker.exposureRecoveryFactor(exposureHistory[dk], nowMs)
+                item.copy(score = item.score * exposureMul)
             }
-            for (q in searchQueries) {
-                // Open Library 只收英文 subject，且 q 至少 3 字符；中文题材词先转英文标签再搜
-                val olQuery = RecommendationScorer.englishSearchTag(q)
-                fire({ bookClient.searchGoogleBooks(q, 12) }, q, "题材「$q」", true)
-                fire({ bookClient.searchOpenLibrary(olQuery, 12) }, q, "题材「$q」", true)
-                fire({ bookClient.searchDouban(q, 20) }, q, "题材「$q」", true)
-                fire({ pixivClient.searchNovels(q, 8) }, q, "Pixiv 题材「$q」", true)
-                fire({ xiu2Client.search(q, 8) }, q, "题材「$q」", true)
-            }
-            // 作者搜索（作者命中本身就相关，不强制题材命中）；仅用纯汉字作者名，排除外文名避免多义误匹配
-            val author = profile.topAuthors.firstOrNull { RecommendationScorer.isSafeSearchAuthor(it) }
-            if (author != null) {
-                fire({ bookClient.searchGoogleBooks(author, 12) }, null, "作者：$author", false)
-                fire({ bookClient.searchOpenLibrary(author, 12) }, null, "作者：$author", false)
-                fire({ bookClient.searchDouban(author, 15) }, null, "作者：$author", false)
-                fire({ xiu2Client.search(author, 8) }, null, "作者：$author", false)
-            }
-            // Pixiv 官方推荐（自身已相关，不强制题材命中）
-            fire({ pixivClient.recommendedNovels(10) }, null, "Pixiv 推荐", false)
-        }
-        // coroutineScope 返回时所有搜索已完成；按发起顺序统一评分/去重。
-        for (p in pending) {
-            addAll(p.deferred.await(), p.tag, p.reason, p.requireMatch)
-        }
-
-        val localKeys = local.map { "${it.title}|${it.author}" }.toSet()
-        val filtered = raw.filter { "${it.title}|${it.author}" !in localKeys }
-
-        // 每源固定名额：保证 Google / 豆瓣 / Open Library / Pixiv 都露脸，不被高分源霸榜
-        fun cap(prefix: String, n: Int): List<RecommendationItem> =
-            filtered.filter { it.dismissKey.startsWith(prefix) }
-                .sortedByDescending { it.score }.take(n)
-        val knownPrefixes = listOf("db:", "gb:", "ol:", "pixiv:", "qd:", "jj:", "sf:")
-        val capped = cap("db:", 8) + cap("gb:", 8) + cap("ol:", 8) + cap("pixiv:", 2) +
-            cap("qd:", 3) + cap("jj:", 3) + cap("sf:", 3) +
-            filtered.filter { item -> knownPrefixes.none { item.dismissKey.startsWith(it) } }
-        return capped.sortedByDescending { it.score }.take(30)
-    }
-
-    /** 按权重加权随机选取 count 个题材（只选正权重）。 */
-    private fun weightedRandomSelect(items: List<Pair<String, Double>>, count: Int): List<String> {
-        val remaining = items.filter { it.second > 0 }.toMutableList()
-        val result = mutableListOf<String>()
-        val random = Random
-        while (result.size < count && remaining.isNotEmpty()) {
-            val total = remaining.sumOf { it.second }
-            var r = random.nextDouble() * total
-            var idx = remaining.lastIndex
-            for ((i, item) in remaining.withIndex()) {
-                r -= item.second
-                if (r <= 0) { idx = i; break }
-            }
-            val picked = remaining.removeAt(idx)
-            if (picked.first !in result) result.add(picked.first)
-        }
-        return result
+            .sortedByDescending { it.score }
+            .take(60)
     }
 
     /** 按权重加权随机选取 count 个元素（泛型版，供种子书抽样等使用）。 */

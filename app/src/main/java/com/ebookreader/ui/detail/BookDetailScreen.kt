@@ -309,17 +309,19 @@ fun BookDetailScreen(
                 if (showingKeywords) {
                     when {
                         isGeneratingKeywords -> {
-                            Column(
-                                modifier = Modifier.fillMaxWidth().padding(vertical = EBookTheme.spacing.sm),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = EBookTheme.spacing.md),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
-                                PaperSkeletonBox(
-                                    modifier = Modifier.fillMaxWidth().height(120.dp),
-                                    cornerRadius = EBookTheme.radius.card,
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = EBookTheme.colors.accent,
                                 )
                                 Text(
                                     "正在提取关键词…",
-                                    fontSize = 12.sp,
+                                    fontSize = 13.sp,
                                     color = EBookTheme.colors.textSecondary,
                                 )
                             }

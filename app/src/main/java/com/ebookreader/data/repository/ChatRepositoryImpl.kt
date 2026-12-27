@@ -47,13 +47,12 @@ class ChatRepositoryImpl(
     private val bookChunkDao: BookChunkDao,
     private val chunkEmbeddingDao: ChunkEmbeddingDao,
     private val context: Context,
+    private val sharedEmbeddingModel: (() -> EmbeddingModel)? = null,
+    private val embedMutex: Mutex = Mutex(),
 ) : ChatRepository {
 
-    /** Loaded lazily on first use (background IO thread), so app startup isn't blocked by the model. */
-    private val embeddingModel: EmbeddingModel by lazy { EmbeddingModel(context) }
-
-    /** 序列化对 ONNX 会话的访问：OrtSession.run 非线程安全，且多入口可能并发调用 embed。 */
-    private val embedMutex = Mutex()
+    /** Loaded lazily on first use (background IO thread), shared with BookVectorStore to avoid double ONNX memory. */
+    private val embeddingModel: EmbeddingModel by lazy { sharedEmbeddingModel?.invoke() ?: EmbeddingModel(context) }
 
     /** 序列化分块索引：阅读页与对话页都可能触发 ensureIndexed，delete+insert 非原子。 */
     private val indexMutex = Mutex()
