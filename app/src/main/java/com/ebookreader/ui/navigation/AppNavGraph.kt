@@ -166,16 +166,11 @@ fun AppNavGraph(navController: NavHostController, modifier: Modifier = Modifier)
                     defaultValue = ""
                 },
             ),
-            enterTransition = {
-                fadeIn(tween(260)) +
-                    scaleIn(initialScale = 0.96f, animationSpec = tween(280, easing = FastOutSlowInEasing)) +
-                    slideInHorizontally(tween(280, easing = FastOutSlowInEasing)) { it / 5 }
-            },
-            popExitTransition = {
-                fadeOut(tween(220)) +
-                    scaleOut(targetScale = 0.96f, animationSpec = tween(240)) +
-                    slideOutHorizontally(tween(240)) { it / 6 }
-            },
+            // 去除滑入/缩放位移动画，避免 WebView 初始化与位移动画抢占主线程造成中途卡顿；直接干净切入阅读纸面
+            enterTransition = { EnterTransition.None },
+            exitTransition = { ExitTransition.None },
+            popEnterTransition = { EnterTransition.None },
+            popExitTransition = { ExitTransition.None },
         ) { backStackEntry ->
             val bookId = backStackEntry.arguments?.getLong("bookId") ?: return@composable
             val targetChapter = backStackEntry.arguments?.getString("targetChapter").orEmpty()

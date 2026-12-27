@@ -218,7 +218,10 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
     private val _preferences = MutableStateFlow(ReflowableWebPreferences())
     val preferences: StateFlow<ReflowableWebPreferences> = _preferences.asStateFlow()
 
-    private val _themeKey = MutableStateFlow("default")
+    private val _themeKey = MutableStateFlow(
+        application.getSharedPreferences("reader_prefs", Context.MODE_PRIVATE)
+            .getString("reader_theme", "default") ?: "default"
+    )
     val themeKey: StateFlow<String> = _themeKey.asStateFlow()
 
     /** 翻页模式：false=左右翻页（默认），true=上下滚动。 */

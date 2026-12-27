@@ -298,9 +298,28 @@ fun ReaderScreen(
             }
         }
 
-        Box(Modifier.fillMaxSize()) {
+        val readerSurfaceColor = when (themeKey) {
+            "sepia" -> Color(0xFFEFE3CC)
+            "sage" -> Color(0xFFE4ECE6)
+            "dark" -> Color(0xFF181614)
+            else -> Color(0xFFFAF6EE)
+        }
+        Box(Modifier.fillMaxSize().background(readerSurfaceColor)) {
             when (val state = uiState) {
-                is ReaderUiState.Loading -> CircularProgressIndicator(Modifier.align(Alignment.Center))
+                is ReaderUiState.Loading -> {
+                    // 快速开书（< 280ms）不闪转圈，直接保持纸色底面静候文字落纸；仅在长书耗时加载时显示指示器
+                    var showSpinner by remember(bookId) { mutableStateOf(false) }
+                    LaunchedEffect(bookId) {
+                        delay(280)
+                        showSpinner = true
+                    }
+                    if (showSpinner) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.align(Alignment.Center),
+                            color = EBookTheme.colors.accent,
+                        )
+                    }
+                }
                 is ReaderUiState.Error -> Text(
                     state.message,
                     color = MaterialTheme.colorScheme.error,
