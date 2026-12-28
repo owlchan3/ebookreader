@@ -8,11 +8,13 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -40,6 +42,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -307,13 +310,67 @@ fun ReaderScreen(
             "dark" -> Color(0xFF181614)
             else -> Color(0xFFFAF6EE)
         }
-        // 内容就绪后纸色薄纱 180ms 平滑淡出，柔和过渡 WebView 首帧落纸，消除生硬闪现
+        // 物理书脊 3D 翻开 / 合上动效控制器：
+        // 打开时先在合拢书封背后悄悄完成 EPUB IO 与 WebView 首帧挂载，随后绕左侧书脊平滑翻开；
+        // 关闭时（系统返回手势或顶栏返回键）先将书封平滑向右翻回合上，再无缝退回书架/详情页。
+        val bookOpenProgress = remember(bookId) { Animatable(0f) }
+        var isClosingBook by remember(bookId) { mutableStateOf(false) }
         val contentReady = uiState !is ReaderUiState.Loading
-        val openVeilAlpha by animateFloatAsState(
-            targetValue = if (contentReady) 0f else 1f,
-            animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
-            label = "reader_open_veil",
-        )
+        val latestContentReady by rememberUpdatedState(contentReady)
+
+        LaunchedEffect(bookId) {
+            // Phase A：微抬右侧书口（0 -> 0.08，85ms），同时在书封背后放行 IO 与 WebView 初始化
+            bookOpenProgress.animateTo(
+                targetValue = 0.08f,
+                animationSpec = tween(durationMillis = 85, easing = FastOutSlowInEasing),
+            )
+            // 最多等 190ms 让内容就绪后再大幅翻开，掩盖首帧加载卡顿；超长书不死等
+            var waited = 0L
+            while (!latestContentReady && waited < 190L) {
+                delay(18L)
+                waited += 18L
+            }
+            if (!isClosingBook) {
+                // Phase B：绕左侧书脊丝滑翻开至平铺（0.08 -> 1.0，300ms）
+                bookOpenProgress.animateTo(
+                    targetValue = 1f,
+                    animationSpec = tween(
+                        durationMillis = 300,
+                        easing = CubicBezierEasing(0.22f, 0.72f, 0.28f, 1.0f),
+                    ),
+                )
+            }
+        }
+
+        val triggerCloseBook: () -> Unit = {
+            if (!isClosingBook) {
+                isClosingBook = true
+                isUiVisible = false
+                aiOverlayMode = ReaderAiOverlayMode.HIDDEN
+                viewModel.saveProgress()
+                scope.launch {
+                    bookOpenProgress.animateTo(
+                        targetValue = 0f,
+                        animationSpec = tween(
+                            durationMillis = 250,
+                            easing = CubicBezierEasing(0.40f, 0.0f, 0.22f, 1.0f),
+                        ),
+                    )
+                    onBack()
+                }
+            }
+        }
+
+        // 拦截系统返回键/侧滑返回，播放「合上书籍」动效后再退回（目录抽屉/AI 展开面板打开时优先交由它们处理）
+        BackHandler(
+            enabled = !drawerState.isOpen &&
+                !isClosingBook &&
+                aiOverlayMode != ReaderAiOverlayMode.EXPANDED &&
+                !isSelecting,
+        ) {
+            triggerCloseBook()
+        }
+
         Box(Modifier.fillMaxSize().background(readerSurfaceColor)) {
             when (val state = uiState) {
                 is ReaderUiState.Loading -> {
@@ -602,13 +659,14 @@ fun ReaderScreen(
                 }
             }
 
-            // 内容就绪后 180ms 纸色薄纱渐隐，柔和承接 WebView 首帧渲染
-            if (contentReady && openVeilAlpha > 0.01f) {
-                Box(
-                    Modifier
-                        .fillMaxSize()
-                        .background(readerSurfaceColor.copy(alpha = openVeilAlpha))
-                        .zIndex(0.5f),
+            // 物理书脊 3D 翻开 / 合上覆层（仅在开关书瞬间存在，展开完毕后零开销移出）
+            if (bookOpenProgress.value < 0.998f) {
+                BookOpenCloseOverlay(
+                    openProgress = bookOpenProgress.value,
+                    title = book?.title.orEmpty(),
+                    author = book?.author.orEmpty(),
+                    themeKey = themeKey,
+                    modifier = Modifier.zIndex(10f),
                 )
             }
 
@@ -645,7 +703,7 @@ fun ReaderScreen(
                     bookTitle = book?.title ?: "阅读",
                     pageLabel = pageLabel,
                     aiEnabled = aiEnabled,
-                    onBack = { viewModel.saveProgress(); onBack() },
+                    onBack = { triggerCloseBook() },
                     onChatClick = {
                         viewModel.saveProgress()
                         aiInitialized = true

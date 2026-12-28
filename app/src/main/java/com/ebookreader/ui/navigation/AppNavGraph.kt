@@ -72,10 +72,15 @@ fun AppNavGraph(navController: NavHostController, modifier: Modifier = Modifier)
             Screen.Settings.route,
         )
         val rootTabRoutes = rootTabOrder.toSet()
+        fun isReaderRoute(route: String?): Boolean = route?.startsWith("reader/") == true
 
         fun AnimatedContentTransitionScope<NavBackStackEntry>.rootTabEnter(): EnterTransition {
             val fromRoute = initialState.destination.route
             val toRoute = targetState.destination.route
+            // 从阅读页合上书籍返回书架时保持书架原地静止淡现，绝不横向滑入
+            if (isReaderRoute(fromRoute)) {
+                return fadeIn(tween(160))
+            }
             if (fromRoute in rootTabRoutes && toRoute in rootTabRoutes) {
                 val forward = rootTabOrder.indexOf(toRoute) >= rootTabOrder.indexOf(fromRoute)
                 // 主页 Tab 切换：更长更柔的方向滑移 + 延迟淡入 + 微缩放，让切换方向清晰可感
@@ -91,6 +96,10 @@ fun AppNavGraph(navController: NavHostController, modifier: Modifier = Modifier)
         fun AnimatedContentTransitionScope<NavBackStackEntry>.rootTabExit(): ExitTransition {
             val fromRoute = initialState.destination.route
             val toRoute = targetState.destination.route
+            // 从书架翻开书籍进入阅读页时保持书架原地静止，交给阅读页执行 3D 翻开动效
+            if (isReaderRoute(toRoute)) {
+                return fadeOut(tween(120))
+            }
             if (fromRoute in rootTabRoutes && toRoute in rootTabRoutes) {
                 val forward = rootTabOrder.indexOf(toRoute) >= rootTabOrder.indexOf(fromRoute)
                 return slideOutHorizontally(tween(360, easing = FastOutSlowInEasing)) {
@@ -138,6 +147,22 @@ fun AppNavGraph(navController: NavHostController, modifier: Modifier = Modifier)
                     scaleIn(initialScale = 0.94f, animationSpec = tween(260, easing = FastOutSlowInEasing)) +
                     slideInVertically(tween(260, easing = FastOutSlowInEasing)) { it / 18 }
             },
+            exitTransition = {
+                if (isReaderRoute(targetState.destination.route)) {
+                    fadeOut(tween(120))
+                } else {
+                    slideOutHorizontally(tween(220, easing = FastOutSlowInEasing)) { -it / 10 } +
+                        fadeOut(tween(180))
+                }
+            },
+            popEnterTransition = {
+                if (isReaderRoute(initialState.destination.route)) {
+                    fadeIn(tween(160))
+                } else {
+                    slideInHorizontally(tween(240, easing = FastOutSlowInEasing)) { -it / 10 } +
+                        fadeIn(tween(220))
+                }
+            },
             popExitTransition = {
                 fadeOut(tween(200)) +
                     scaleOut(targetScale = 0.95f, animationSpec = tween(220)) +
@@ -166,17 +191,11 @@ fun AppNavGraph(navController: NavHostController, modifier: Modifier = Modifier)
                     defaultValue = ""
                 },
             ),
-            // 柔和书页展开/收合动效：打开时仅做轻缩放+淡入，同时 ReaderViewModel 延后至转场落地后再挂 WebView 掩盖卡顿；关闭时自然收合不生硬
-            enterTransition = {
-                fadeIn(tween(200, easing = FastOutSlowInEasing)) +
-                    scaleIn(initialScale = 0.96f, animationSpec = tween(220, easing = FastOutSlowInEasing))
-            },
-            exitTransition = { fadeOut(tween(180)) },
-            popEnterTransition = { fadeIn(tween(180)) },
-            popExitTransition = {
-                fadeOut(tween(200, easing = FastOutSlowInEasing)) +
-                    scaleOut(targetScale = 0.96f, animationSpec = tween(220, easing = FastOutSlowInEasing))
-            },
+            // 开关书改由 ReaderScreen 内置 3D 书脊「翻开 / 合上」覆层主导；此处仅做极简原地淡入淡出，彻底去掉滑出感
+            enterTransition = { fadeIn(tween(90)) },
+            exitTransition = { fadeOut(tween(140)) },
+            popEnterTransition = { fadeIn(tween(140)) },
+            popExitTransition = { fadeOut(tween(150, easing = FastOutSlowInEasing)) },
         ) { backStackEntry ->
             val bookId = backStackEntry.arguments?.getLong("bookId") ?: return@composable
             val targetChapter = backStackEntry.arguments?.getString("targetChapter").orEmpty()
