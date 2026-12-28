@@ -159,6 +159,7 @@ fun ReaderScreen(
     val fontSize by viewModel.fontSize.collectAsState()
     val themeKey by viewModel.themeKey.collectAsState()
     val scrollMode by viewModel.scrollMode.collectAsState()
+    val pageTurnMode by viewModel.pageTurnMode.collectAsState()
     val brightness by viewModel.brightness.collectAsState()
     val chineseConversion by viewModel.chineseConversion.collectAsState()
     val searchQuery by viewModel.searchQuery.collectAsState()
@@ -319,24 +320,24 @@ fun ReaderScreen(
         val latestContentReady by rememberUpdatedState(contentReady)
 
         LaunchedEffect(bookId) {
-            // Phase A：微抬右侧书口（0 -> 0.08，85ms），同时在书封背后放行 IO 与 WebView 初始化
+            // Phase A：指尖轻掀纸页右角（0 -> 0.05，55ms），在柔纸背后悄悄放行 EPUB IO 与 WebView 首帧挂载
             bookOpenProgress.animateTo(
-                targetValue = 0.08f,
-                animationSpec = tween(durationMillis = 85, easing = FastOutSlowInEasing),
+                targetValue = 0.05f,
+                animationSpec = tween(durationMillis = 55, easing = FastOutSlowInEasing),
             )
-            // 最多等 190ms 让内容就绪后再大幅翻开，掩盖首帧加载卡顿；超长书不死等
+            // 最多等 160ms 让快书完成首帧挂载后再轻柔翻过，掩盖卡顿且不拖泥带水
             var waited = 0L
-            while (!latestContentReady && waited < 190L) {
-                delay(18L)
-                waited += 18L
+            while (!latestContentReady && waited < 160L) {
+                delay(16L)
+                waited += 16L
             }
             if (!isClosingBook) {
-                // Phase B：绕左侧书脊丝滑翻开至平铺（0.08 -> 1.0，300ms）
+                // Phase B：像翻过一片薄纸一样轻盈柔滑地从右向左滑过（0.05 -> 1.0，360ms）
                 bookOpenProgress.animateTo(
                     targetValue = 1f,
                     animationSpec = tween(
-                        durationMillis = 300,
-                        easing = CubicBezierEasing(0.22f, 0.72f, 0.28f, 1.0f),
+                        durationMillis = 360,
+                        easing = CubicBezierEasing(0.22f, 0.14f, 0.18f, 1.0f),
                     ),
                 )
             }
@@ -349,11 +350,12 @@ fun ReaderScreen(
                 aiOverlayMode = ReaderAiOverlayMode.HIDDEN
                 viewModel.saveProgress()
                 scope.launch {
+                    // 轻柔地将一片纸页自左向右拂回盖合（290ms），落地后淡出回书架/详情页
                     bookOpenProgress.animateTo(
                         targetValue = 0f,
                         animationSpec = tween(
-                            durationMillis = 250,
-                            easing = CubicBezierEasing(0.40f, 0.0f, 0.22f, 1.0f),
+                            durationMillis = 290,
+                            easing = CubicBezierEasing(0.26f, 0.08f, 0.22f, 1.0f),
                         ),
                     )
                     onBack()
@@ -461,6 +463,20 @@ fun ReaderScreen(
                                 .fillMaxSize()
                                 .readerPaperTextureOverlay(themeKey),
                         )
+
+                        // 可选「拟真翻页」手势与贝塞尔折角翻页覆层（仅在选择拟真翻页时启用，长按选词自动透传）
+                        if (pageTurnMode == "curl" && !scrollMode) {
+                            PageCurlOverlay(
+                                controller = controller,
+                                themeKey = themeKey,
+                                enabled = !isSelecting &&
+                                    !drawerState.isOpen &&
+                                    !isClosingBook &&
+                                    aiOverlayMode != ReaderAiOverlayMode.EXPANDED &&
+                                    bookOpenProgress.value >= 0.99f,
+                                onCenterTap = { isUiVisible = !isUiVisible },
+                            )
+                        }
 
                         customSelectionRect?.let { rect ->
                             CustomSelectionOverlay(
@@ -967,12 +983,12 @@ fun ReaderScreen(
             fontSize = fontSize,
             brightness = brightness,
             themeKey = themeKey,
-            scrollMode = scrollMode,
+            pageTurnMode = pageTurnMode,
             chineseConversion = chineseConversion,
             onApplyFontSize = { viewModel.applyFontSize(it) },
             onApplyBrightness = { viewModel.applyBrightness(it) },
             onApplyTheme = { viewModel.applyTheme(it) },
-            onApplyScrollMode = { viewModel.applyScrollMode(it) },
+            onApplyPageTurnMode = { viewModel.applyPageTurnMode(it) },
             onApplyConversion = { viewModel.applyChineseConversion(it) },
             onDismiss = { showSettingsSheet = false },
         )

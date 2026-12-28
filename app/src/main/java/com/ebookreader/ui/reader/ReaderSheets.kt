@@ -806,12 +806,12 @@ internal fun ReaderTypographySettingsSheet(
     fontSize: Double,
     brightness: Float,
     themeKey: String,
-    scrollMode: Boolean,
+    pageTurnMode: String,
     chineseConversion: String,
     onApplyFontSize: (Double) -> Unit,
     onApplyBrightness: (Float) -> Unit,
     onApplyTheme: (String) -> Unit,
-    onApplyScrollMode: (Boolean) -> Unit,
+    onApplyPageTurnMode: (String) -> Unit,
     onApplyConversion: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -903,12 +903,13 @@ internal fun ReaderTypographySettingsSheet(
             ArcaneDivider()
             Spacer(Modifier.height(EBookTheme.spacing.sm))
 
-            // 翻页模式
+            // 翻页模式（左右平滑翻页 / 拟真折角翻页 / 上下连续滚动）
             Text("翻页方式", fontWeight = FontWeight.Medium, fontSize = 14.sp)
             Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OptionPill("左右翻页", selected = !scrollMode) { onApplyScrollMode(false) }
-                OptionPill("上下滚动", selected = scrollMode) { onApplyScrollMode(true) }
+                OptionPill("左右翻页", selected = pageTurnMode == "slide") { onApplyPageTurnMode("slide") }
+                OptionPill("拟真翻页", selected = pageTurnMode == "curl") { onApplyPageTurnMode("curl") }
+                OptionPill("上下滚动", selected = pageTurnMode == "scroll") { onApplyPageTurnMode("scroll") }
             }
 
             Spacer(Modifier.height(EBookTheme.spacing.md))

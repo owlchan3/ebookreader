@@ -68,15 +68,16 @@
 - **核心机制**：仅对 `mediaType?.isHtml == true` 写入 `Cache-Control: no-store`，防止更新应用或注入脚本变更后 WebView 命中旧 HTML 缓存。
 - **不可破坏不变量**：只对 HTML 禁缓存，不要对图片/字体加 `no-store`，且保持 `Accept-Ranges: bytes` 分片响应逻辑。
 
-### 模块 E：流式点按与跨章平滑翻页动画
+### 模块 E：流式点按与跨章平滑翻页动画及拟真瞬跳接口
 - **文件**：`WebViewScrollController.kt`、`ReflowableWebRenditionState.kt`。
-- **改动原因**：点按左右边缘翻页与跨章翻页原直接调用同步 `scrollBy` / `scrollToPage`，存在 `0ms` 生硬瞬跳感。
+- **改动原因**：点按左右边缘翻页与跨章翻页原直接调用同步 `scrollBy` / `scrollToPage`，存在 `0ms` 生硬瞬跳感；同时应用层「拟真翻页」模式需要在翻页覆层下方做 `0ms` 瞬时切页而不触发内置滑动动画。
 - **核心机制**：
-  - `WebViewScrollController` 的 `moveLeft`/`moveRight`/`moveTop`/`moveBottom` 改用可随时中断的 `ValueAnimator`（`230ms`、`DecelerateInterpolator(1.6f)`），并维护 `animatedTargetX/Y` 作为 `canMove*` 与连点目标的计算基准。
-  - `ReflowableNavigationDelegate.moveForward/Backward` 跨章时改为 `pagerState.animateScrollToPage(..., tween(260, FastOutSlowInEasing))`。
+  - `WebViewScrollController` 的 `moveLeft`/`moveRight`/`moveTop`/`moveBottom` 默认使用可随时中断的 `ValueAnimator`（`230ms`、`DecelerateInterpolator(1.6f)`），并支持 `animated = false` 时同步 `scrollToImmediate`；维护 `animatedTargetX/Y` 作为 `canMove*` 与连点目标的计算基准。
+  - `ReflowableNavigationDelegate.moveForward/Backward` 跨章时使用 `pagerState.animateScrollToPage(..., tween(260, FastOutSlowInEasing))`；新增 `jumpForward()` / `jumpBackward()` 供应用层拟真翻页瞬时推进页码，不影响原有滑动与滚动路径。
 - **不可破坏不变量**：
   1. `scrollBy`、`scrollToMin`、`scrollToMax`、`moveToProgression` 及 `go()`（含 5s 超时）**必须保持同步逻辑不变**，以免破坏模块 B 首屏落位与手指拖拽跟手性。
   2. 连点翻页必须基于 `currentEffectiveScrollX/Y()` 累加页码，防止动画未结束时连点卡在同一页。
+  3. `jumpForward/Backward` 必须走 `navigatorMutex.tryMutate` 并仅影响 `animated = false` 分支，不得改变 `moveForward/Backward` 默认行为。
 
 ### 模块 F：流式开书首屏提速、削减预载 WebView 与容器 O(1) 资源查找
 - **文件**：`ReflowableWebRenditionFactory.kt`、`ReflowableWebRendition.kt`、`WebViewServer.kt`。

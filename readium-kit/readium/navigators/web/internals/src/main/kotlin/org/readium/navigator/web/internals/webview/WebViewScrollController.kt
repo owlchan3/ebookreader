@@ -61,36 +61,48 @@ public class WebViewScrollController(
     public val canMoveBottom: Boolean
         get() = webView.maxScrollY - currentEffectiveScrollY() > webView.height / 2
 
-    public fun moveLeft() {
+    public fun moveLeft(animated: Boolean = true) {
         val pageWidth = webView.width
         if (pageWidth <= 0) return
         val snapped = ((currentEffectiveScrollX() + pageWidth / 2) / pageWidth) * pageWidth
         val targetX = (snapped - pageWidth).coerceIn(0, webView.maxScrollX.coerceAtLeast(0))
-        animateScrollTo(targetX, webView.scrollY, durationMs = 230L)
+        if (animated) animateScrollTo(targetX, webView.scrollY, durationMs = 230L)
+        else scrollToImmediate(targetX, webView.scrollY)
     }
 
-    public fun moveRight() {
+    public fun moveRight(animated: Boolean = true) {
         val pageWidth = webView.width
         if (pageWidth <= 0) return
         val snapped = ((currentEffectiveScrollX() + pageWidth / 2) / pageWidth) * pageWidth
         val targetX = (snapped + pageWidth).coerceIn(0, webView.maxScrollX.coerceAtLeast(0))
-        animateScrollTo(targetX, webView.scrollY, durationMs = 230L)
+        if (animated) animateScrollTo(targetX, webView.scrollY, durationMs = 230L)
+        else scrollToImmediate(targetX, webView.scrollY)
     }
 
-    public fun moveTop() {
+    public fun moveTop(animated: Boolean = true) {
         val pageHeight = webView.height
         if (pageHeight <= 0) return
         val snapped = ((currentEffectiveScrollY() + pageHeight / 2) / pageHeight) * pageHeight
         val targetY = (snapped - pageHeight).coerceIn(0, webView.maxScrollY.coerceAtLeast(0))
-        animateScrollTo(webView.scrollX, targetY, durationMs = 230L)
+        if (animated) animateScrollTo(webView.scrollX, targetY, durationMs = 230L)
+        else scrollToImmediate(webView.scrollX, targetY)
     }
 
-    public fun moveBottom() {
+    public fun moveBottom(animated: Boolean = true) {
         val pageHeight = webView.height
         if (pageHeight <= 0) return
         val snapped = ((currentEffectiveScrollY() + pageHeight / 2) / pageHeight) * pageHeight
         val targetY = (snapped + pageHeight).coerceIn(0, webView.maxScrollY.coerceAtLeast(0))
-        animateScrollTo(webView.scrollX, targetY, durationMs = 230L)
+        if (animated) animateScrollTo(webView.scrollX, targetY, durationMs = 230L)
+        else scrollToImmediate(webView.scrollX, targetY)
+    }
+
+    private fun scrollToImmediate(targetX: Int, targetY: Int) {
+        activeAnimator?.cancel()
+        activeAnimator = null
+        animatedTargetX = targetX
+        animatedTargetY = targetY
+        webView.scrollTo(targetX, targetY)
     }
 
     public fun scrollBy(delta: Offset): Offset {
@@ -295,21 +307,21 @@ public class WebViewScrollController(
         }
     }
 
-    public fun moveForward(orientation: Orientation, direction: LayoutDirection): Unit =
+    public fun moveForward(orientation: Orientation, direction: LayoutDirection, animated: Boolean = true): Unit =
         when (orientation) {
-            Orientation.Vertical -> moveBottom()
+            Orientation.Vertical -> moveBottom(animated)
             Orientation.Horizontal -> when (direction) {
-                LayoutDirection.Ltr -> moveRight()
-                LayoutDirection.Rtl -> moveLeft()
+                LayoutDirection.Ltr -> moveRight(animated)
+                LayoutDirection.Rtl -> moveLeft(animated)
             }
         }
 
-    public fun moveBackward(orientation: Orientation, direction: LayoutDirection): Unit =
+    public fun moveBackward(orientation: Orientation, direction: LayoutDirection, animated: Boolean = true): Unit =
         when (orientation) {
-            Orientation.Vertical -> moveTop()
+            Orientation.Vertical -> moveTop(animated)
             Orientation.Horizontal -> when (direction) {
-                LayoutDirection.Ltr -> moveLeft()
-                LayoutDirection.Rtl -> moveRight()
+                LayoutDirection.Ltr -> moveLeft(animated)
+                LayoutDirection.Rtl -> moveRight(animated)
             }
         }
 
