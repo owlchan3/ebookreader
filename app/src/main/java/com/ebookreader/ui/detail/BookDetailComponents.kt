@@ -55,6 +55,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -68,6 +70,9 @@ import com.ebookreader.ui.common.ArcaneIcons
 import com.ebookreader.ui.common.BookCover
 import com.ebookreader.ui.common.LiquidDropletSegmentedPill
 import com.ebookreader.ui.common.rememberPaperCoverSwatch
+import com.ebookreader.ui.reader.BOOK_TRANSITION_COVER_DECODE_H
+import com.ebookreader.ui.reader.BOOK_TRANSITION_COVER_DECODE_W
+import com.ebookreader.ui.reader.LocalBookOpenTransitionController
 import com.ebookreader.ui.recommend.RecommendationItem
 import com.ebookreader.ui.theme.EBookTheme
 
@@ -176,18 +181,26 @@ internal fun BookDetailHeaderSection(
                     ),
                     label = "detail_cover_press",
                 )
+                val transitionController = LocalBookOpenTransitionController.current
+                val hideStaticCover = transitionController?.hiddenSourceBookId == book.id
                 BookCover(
                     title = book.title,
                     author = book.author,
                     format = book.format,
                     coverModel = book.coverPath,
                     elevation = 8.dp,
+                    decodeWidthPx = BOOK_TRANSITION_COVER_DECODE_W,
+                    decodeHeightPx = BOOK_TRANSITION_COVER_DECODE_H,
                     modifier = Modifier
                         .width(114.dp)
                         .aspectRatio(0.71f)
+                        .onGloballyPositioned { coords ->
+                            transitionController?.registerCoverBounds(book.id, coords.boundsInWindow())
+                        }
                         .graphicsLayer {
                             scaleX = coverScale
                             scaleY = coverScale
+                            alpha = if (hideStaticCover) 0f else 1f
                         }
                         .clickable(
                             interactionSource = coverInteraction,

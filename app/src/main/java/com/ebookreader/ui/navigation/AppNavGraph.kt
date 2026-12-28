@@ -77,9 +77,9 @@ fun AppNavGraph(navController: NavHostController, modifier: Modifier = Modifier)
         fun AnimatedContentTransitionScope<NavBackStackEntry>.rootTabEnter(): EnterTransition {
             val fromRoute = initialState.destination.route
             val toRoute = targetState.destination.route
-            // 从阅读页合上书籍返回书架时保持书架原地静止淡现，绝不横向滑入
+            // 从阅读页返回书架时温和淡现，配合顶层封面聚焦缩回（无白闪、无横滑）
             if (isReaderRoute(fromRoute)) {
-                return fadeIn(tween(160))
+                return fadeIn(tween(240, easing = FastOutSlowInEasing))
             }
             if (fromRoute in rootTabRoutes && toRoute in rootTabRoutes) {
                 val forward = rootTabOrder.indexOf(toRoute) >= rootTabOrder.indexOf(fromRoute)
@@ -96,9 +96,9 @@ fun AppNavGraph(navController: NavHostController, modifier: Modifier = Modifier)
         fun AnimatedContentTransitionScope<NavBackStackEntry>.rootTabExit(): ExitTransition {
             val fromRoute = initialState.destination.route
             val toRoute = targetState.destination.route
-            // 从书架翻开书籍进入阅读页时保持书架原地静止，交给阅读页执行 3D 翻开动效
+            // 从书架进入阅读页时温和淡出，配合顶层封面 1.6x 放大虚化（无白闪、无横滑）
             if (isReaderRoute(toRoute)) {
-                return fadeOut(tween(120))
+                return fadeOut(tween(240, easing = FastOutSlowInEasing))
             }
             if (fromRoute in rootTabRoutes && toRoute in rootTabRoutes) {
                 val forward = rootTabOrder.indexOf(toRoute) >= rootTabOrder.indexOf(fromRoute)
@@ -149,7 +149,7 @@ fun AppNavGraph(navController: NavHostController, modifier: Modifier = Modifier)
             },
             exitTransition = {
                 if (isReaderRoute(targetState.destination.route)) {
-                    fadeOut(tween(120))
+                    fadeOut(tween(240, easing = FastOutSlowInEasing))
                 } else {
                     slideOutHorizontally(tween(220, easing = FastOutSlowInEasing)) { -it / 10 } +
                         fadeOut(tween(180))
@@ -157,7 +157,7 @@ fun AppNavGraph(navController: NavHostController, modifier: Modifier = Modifier)
             },
             popEnterTransition = {
                 if (isReaderRoute(initialState.destination.route)) {
-                    fadeIn(tween(160))
+                    fadeIn(tween(260, easing = FastOutSlowInEasing))
                 } else {
                     slideInHorizontally(tween(240, easing = FastOutSlowInEasing)) { -it / 10 } +
                         fadeIn(tween(220))
@@ -191,11 +191,11 @@ fun AppNavGraph(navController: NavHostController, modifier: Modifier = Modifier)
                     defaultValue = ""
                 },
             ),
-            // 开关书改由 ReaderScreen 内置 3D 书脊「翻开 / 合上」覆层主导；此处仅做极简原地淡入淡出，彻底去掉滑出感
-            enterTransition = { fadeIn(tween(90)) },
+            // 阅读页进出采用温和原地交叉淡化，与顶层封面 1.6x 柔焦动效同步；开书动效期间延后挂 WebView 零卡顿
+            enterTransition = { fadeIn(tween(260, easing = FastOutSlowInEasing)) },
             exitTransition = { fadeOut(tween(140)) },
             popEnterTransition = { fadeIn(tween(140)) },
-            popExitTransition = { fadeOut(tween(150, easing = FastOutSlowInEasing)) },
+            popExitTransition = { fadeOut(tween(240, easing = FastOutSlowInEasing)) },
         ) { backStackEntry ->
             val bookId = backStackEntry.arguments?.getLong("bookId") ?: return@composable
             val targetChapter = backStackEntry.arguments?.getString("targetChapter").orEmpty()

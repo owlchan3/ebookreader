@@ -111,6 +111,8 @@ import com.ebookreader.ui.common.PaperSkeletonBox
 import com.ebookreader.ui.common.archivalPaperBackground
 import com.ebookreader.ui.common.BookCover
 import com.ebookreader.ui.common.EditorialTopBar
+import com.ebookreader.ui.reader.BookCoverSnapshot
+import com.ebookreader.ui.reader.LocalBookOpenTransitionController
 import com.ebookreader.ui.theme.EBookTheme
 import com.ebookreader.ui.theme.readTagChipColors
 
@@ -218,12 +220,28 @@ fun BookDetailScreen(
                     .verticalScroll(scrollState),
             ) {
                 // 1. 全宽沉浸氛围渐变头图（直抵顶部，消除顶栏上方大片空白；通过 lambda 延迟读滚动值，避免整页重组）
+                val transitionController = LocalBookOpenTransitionController.current
                 BookDetailHeaderSection(
                     book = currentBook,
                     aiEnabled = viewModel.isAiEnabled(),
                     decomposeStatus = decomposeStatus,
                     onEnlargeCover = { showEnlargeCover = true },
-                    onReadClick = onReadClick,
+                    onReadClick = {
+                        if (transitionController != null) {
+                            transitionController.startOpen(
+                                snapshot = BookCoverSnapshot(
+                                    bookId = currentBook.id,
+                                    title = currentBook.title,
+                                    author = currentBook.author,
+                                    format = currentBook.format,
+                                    coverPath = currentBook.coverPath,
+                                ),
+                                onNavigateToReader = onReadClick,
+                            )
+                        } else {
+                            onReadClick()
+                        }
+                    },
                     onDecomposeAction = {
                         if (hasDecomposition) {
                             onDecomposeClick(existingDecomposeBookType)
