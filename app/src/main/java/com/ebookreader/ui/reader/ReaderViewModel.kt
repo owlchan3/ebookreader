@@ -224,18 +224,8 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
     )
     val themeKey: StateFlow<String> = _themeKey.asStateFlow()
 
-    /** 翻页方式："slide"=左右翻页（默认）、"curl"=拟真翻页、"scroll"=上下滚动。 */
-    private val _pageTurnMode = MutableStateFlow(
-        run {
-            val prefs = application.getSharedPreferences("reader_prefs", Context.MODE_PRIVATE)
-            prefs.getString("reader_page_turn_mode", null)
-                ?: if (prefs.getBoolean("reader_scroll", false)) "scroll" else "slide"
-        }
-    )
-    val pageTurnMode: StateFlow<String> = _pageTurnMode.asStateFlow()
-
-    /** 翻页模式：false=左右/拟真分页（默认），true=上下滚动。 */
-    private val _scrollMode = MutableStateFlow(_pageTurnMode.value == "scroll")
+    /** 翻页模式：false=左右翻页（默认），true=上下滚动。 */
+    private val _scrollMode = MutableStateFlow(false)
     val scrollMode: StateFlow<Boolean> = _scrollMode.asStateFlow()
 
     /** 屏幕亮度（0.2~1.0，默认 1.0），通过半透明黑色遮罩实现。 */
@@ -1535,30 +1525,14 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun applyScrollMode(scroll: Boolean) {
-        applyPageTurnMode(if (scroll) "scroll" else "slide")
-    }
-
-    fun applyPageTurnMode(mode: String) {
-        val normalized = when (mode) {
-            "curl", "scroll", "slide" -> mode
-            else -> "slide"
-        }
-        val scroll = normalized == "scroll"
-        val scrollChanged = _scrollMode.value != scroll
-        _pageTurnMode.value = normalized
         _scrollMode.value = scroll
-        if (scrollChanged) {
-            val merged = buildPreferences()
-            _preferences.value = merged
-            val s = _uiState.value
-            if (s is ReaderUiState.Ready && s.controller != null) s.controller.preferences = merged
-        }
+        val merged = buildPreferences()
+        _preferences.value = merged
+        val s = _uiState.value
+        if (s is ReaderUiState.Ready && s.controller != null) s.controller.preferences = merged
         getApplication<Application>()
             .getSharedPreferences("reader_prefs", Context.MODE_PRIVATE)
-            .edit()
-            .putString("reader_page_turn_mode", normalized)
-            .putBoolean("reader_scroll", scroll)
-            .apply()
+            .edit().putBoolean("reader_scroll", scroll).apply()
     }
 
     fun applyTheme(key: String) {

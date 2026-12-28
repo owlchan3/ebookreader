@@ -97,6 +97,7 @@ fun BookCover(
     elevation: Dp = 3.dp,
     decodeWidthPx: Int = 384,
     decodeHeightPx: Int = 540,
+    crossfadeMillis: Int = 160,
     modifier: Modifier = Modifier,
 ) {
     val shape = RoundedCornerShape(EBookTheme.radius.bookCover)
@@ -129,14 +130,17 @@ fun BookCover(
                             .background(placeholderSwatch.paperTop),
                     )
                 }
-                val imageRequest = remember(coverModel, decodeWidthPx, decodeHeightPx) {
+                val imageRequest = remember(coverModel, decodeWidthPx, decodeHeightPx, crossfadeMillis) {
                     if (coverModel is ImageRequest) {
                         coverModel
                     } else {
                         ImageRequest.Builder(context)
                             .data(coverModel)
                             .size(decodeWidthPx, decodeHeightPx)
-                            .crossfade(160)
+                            .apply {
+                                if (crossfadeMillis > 0) crossfade(crossfadeMillis)
+                                else crossfade(false)
+                            }
                             .build()
                     }
                 }

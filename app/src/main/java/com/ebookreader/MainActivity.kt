@@ -18,10 +18,13 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -29,7 +32,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.toSize
+import androidx.compose.ui.zIndex
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
@@ -40,6 +47,9 @@ import com.ebookreader.ui.navigation.AppNavGraph
 import com.ebookreader.ui.navigation.Screen
 import com.ebookreader.ui.navigation.bottomNavItems
 import com.ebookreader.ui.navigation.recommendNavItem
+import com.ebookreader.ui.reader.BookOpenTransitionOverlay
+import com.ebookreader.ui.reader.LocalBookOpenTransitionController
+import com.ebookreader.ui.reader.rememberBookOpenTransitionController
 import com.ebookreader.ui.theme.EBookReaderTheme
 import com.ebookreader.ui.theme.EBookTheme
 
@@ -139,36 +149,53 @@ fun MainScreen() {
     }
 
     val showBottomBar = navItems.any { it.route == currentRoute }
+    val bookTransitionController = rememberBookOpenTransitionController()
 
-    Scaffold(
-        containerColor = EBookTheme.colors.background,
-        bottomBar = {
-            AnimatedVisibility(
-                visible = showBottomBar,
-                enter = slideInVertically(tween(220, easing = FastOutSlowInEasing)) { it } + fadeIn(tween(180)),
-                exit = slideOutVertically(tween(180, easing = FastOutSlowInEasing)) { it } + fadeOut(tween(140)),
-            ) {
-                EditorialBottomBar(
-                    items = navItems,
-                    currentRoute = currentRoute,
-                    onSelect = { item ->
-                        navController.navigate(item.route) {
-                            popUpTo(navController.graph.findStartDestination().id) {
-                                saveState = true
-                            }
-                            launchSingleTop = true
-                            restoreState = true
-                        }
-                    },
+    CompositionLocalProvider(LocalBookOpenTransitionController provides bookTransitionController) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .onGloballyPositioned { coords ->
+                    bookTransitionController.rootOriginInWindow = coords.positionInWindow()
+                    bookTransitionController.rootSizePx = coords.size.toSize()
+                },
+        ) {
+            Scaffold(
+                containerColor = EBookTheme.colors.background,
+                bottomBar = {
+                    AnimatedVisibility(
+                        visible = showBottomBar,
+                        enter = slideInVertically(tween(220, easing = FastOutSlowInEasing)) { it } + fadeIn(tween(180)),
+                        exit = slideOutVertically(tween(180, easing = FastOutSlowInEasing)) { it } + fadeOut(tween(140)),
+                    ) {
+                        EditorialBottomBar(
+                            items = navItems,
+                            currentRoute = currentRoute,
+                            onSelect = { item ->
+                                navController.navigate(item.route) {
+                                    popUpTo(navController.graph.findStartDestination().id) {
+                                        saveState = true
+                                    }
+                                    launchSingleTop = true
+                                    restoreState = true
+                                }
+                            },
+                        )
+                    }
+                },
+            ) { padding ->
+                AppNavGraph(
+                    navController = navController,
+                    modifier = Modifier
+                        .padding(padding)
+                        .consumeWindowInsets(padding),
                 )
             }
-        },
-    ) { padding ->
-        AppNavGraph(
-            navController = navController,
-            modifier = Modifier
-                .padding(padding)
-                .consumeWindowInsets(padding),
-        )
+
+            BookOpenTransitionOverlay(
+                controller = bookTransitionController,
+                modifier = Modifier.zIndex(99f),
+            )
+        }
     }
 }

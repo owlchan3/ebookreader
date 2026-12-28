@@ -302,14 +302,6 @@ public class ReflowableWebRenditionController internal constructor(
     public fun smoothScrollTo(progression: Double): Unit =
         navigationDelegate.smoothScrollTo(progression)
 
-    /** 无动画瞬间翻到下一页（供应用层拟真翻页在覆层下方同步推进真实页码）；已到末页返回 false。 */
-    public suspend fun jumpForward(): Boolean =
-        navigationDelegate.jumpForward()
-
-    /** 无动画瞬间翻到上一页（供应用层拟真翻页在覆层下方同步回退真实页码）；已到首页返回 false。 */
-    public suspend fun jumpBackward(): Boolean =
-        navigationDelegate.jumpBackward()
-
     /** 计算当前章节内一段文字 [textAnchor] 的渲染进度（0..1），供听书定位/翻页。 */
     public suspend fun getProgressionForTextAnchor(textAnchor: TextAnchor): Double? =
         navigationDelegate.getProgressionForTextAnchor(textAnchor)
@@ -577,56 +569,16 @@ internal class ReflowableNavigationDelegate(
         }
     }
 
-    /** 无动画瞬跳下一页，供应用层拟真翻页覆层使用，不影响默认左右平滑翻页路径。 */
-    suspend fun jumpForward(): Boolean {
-        var moved = false
-        coroutineScope {
-            navigatorMutex.tryMutate {
-                val currentResourceState = resourceStates[pagerState.currentPage]
-                val scrollController = currentResourceState.scrollController.value
-                if (scrollController != null && scrollController.canMoveForward()) {
-                    scrollController.moveForward(animated = false)
-                    moved = true
-                } else if (pagerState.currentPage < publication.readingOrder.items.size - 1) {
-                    pagerState.scrollToPage(pagerState.currentPage + 1)
-                    moved = true
-                }
-            }
-        }
-        return moved
-    }
-
-    /** 无动画瞬跳上一页，供应用层拟真翻页覆层使用，不影响默认左右平滑翻页路径。 */
-    suspend fun jumpBackward(): Boolean {
-        var moved = false
-        coroutineScope {
-            navigatorMutex.tryMutate {
-                val currentResourceState = resourceStates[pagerState.currentPage]
-                val scrollController = currentResourceState.scrollController.value
-                if (scrollController != null && scrollController.canMoveBackward()) {
-                    scrollController.moveBackward(animated = false)
-                    moved = true
-                } else if (pagerState.currentPage > 0) {
-                    pagerState.scrollToPage(pagerState.currentPage - 1)
-                    moved = true
-                }
-            }
-        }
-        return moved
-    }
-
-    private fun WebViewScrollController.moveForward(animated: Boolean = true) =
+    private fun WebViewScrollController.moveForward() =
         moveForward(
             orientation = overflow.axis.toOrientation(),
-            direction = overflow.readingProgression.toLayoutDirection(),
-            animated = animated,
+            direction = overflow.readingProgression.toLayoutDirection()
         )
 
-    private fun WebViewScrollController.moveBackward(animated: Boolean = true) =
+    private fun WebViewScrollController.moveBackward() =
         moveBackward(
             orientation = overflow.axis.toOrientation(),
-            direction = overflow.readingProgression.toLayoutDirection(),
-            animated = animated,
+            direction = overflow.readingProgression.toLayoutDirection()
         )
 
     private fun WebViewScrollController.canMoveForward(): Boolean =

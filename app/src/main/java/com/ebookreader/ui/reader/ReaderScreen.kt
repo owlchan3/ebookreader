@@ -12,10 +12,6 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.CubicBezierEasing
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -42,7 +38,6 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -159,7 +154,6 @@ fun ReaderScreen(
     val fontSize by viewModel.fontSize.collectAsState()
     val themeKey by viewModel.themeKey.collectAsState()
     val scrollMode by viewModel.scrollMode.collectAsState()
-    val pageTurnMode by viewModel.pageTurnMode.collectAsState()
     val brightness by viewModel.brightness.collectAsState()
     val chineseConversion by viewModel.chineseConversion.collectAsState()
     val searchQuery by viewModel.searchQuery.collectAsState()
@@ -311,34 +305,28 @@ fun ReaderScreen(
             "dark" -> Color(0xFF181614)
             else -> Color(0xFFFAF6EE)
         }
-        // 物理书脊 3D 翻开 / 合上动效控制器：
-        // 打开时先在合拢书封背后悄悄完成 EPUB IO 与 WebView 首帧挂载，随后绕左侧书脊平滑翻开；
-        // 关闭时（系统返回手势或顶栏返回键）先将书封平滑向右翻回合上，再无缝退回书架/详情页。
-        val bookOpenProgress = remember(bookId) { Animatable(0f) }
+
+        val bookTransitionController = LocalBookOpenTransitionController.current
         var isClosingBook by remember(bookId) { mutableStateOf(false) }
         val contentReady = uiState !is ReaderUiState.Loading
-        val latestContentReady by rememberUpdatedState(contentReady)
 
-        LaunchedEffect(bookId) {
-            // Phase A：指尖轻掀纸页右角（0 -> 0.05，55ms），在柔纸背后悄悄放行 EPUB IO 与 WebView 首帧挂载
-            bookOpenProgress.animateTo(
-                targetValue = 0.05f,
-                animationSpec = tween(durationMillis = 55, easing = FastOutSlowInEasing),
-            )
-            // 最多等 160ms 让快书完成首帧挂载后再轻柔翻过，掩盖卡顿且不拖泥带水
-            var waited = 0L
-            while (!latestContentReady && waited < 160L) {
-                delay(16L)
-                waited += 16L
+        LaunchedEffect(bookId, contentReady) {
+            if (contentReady) {
+                bookTransitionController?.markReaderReady(bookId)
             }
-            if (!isClosingBook) {
-                // Phase B：像翻过一片薄纸一样轻盈柔滑地从右向左滑过（0.05 -> 1.0，360ms）
-                bookOpenProgress.animateTo(
-                    targetValue = 1f,
-                    animationSpec = tween(
-                        durationMillis = 360,
-                        easing = CubicBezierEasing(0.22f, 0.14f, 0.18f, 1.0f),
-                    ),
+        }
+        LaunchedEffect(themeKey) {
+            bookTransitionController?.updateLiveThemeKey(themeKey)
+        }
+        LaunchedEffect(book, themeKey) {
+            book?.let { b ->
+                bookTransitionController?.updateLiveBookMeta(
+                    bookId = b.id,
+                    title = b.title,
+                    author = b.author,
+                    format = b.format,
+                    coverPath = b.coverPath,
+                    themeKey = themeKey,
                 )
             }
         }
@@ -349,21 +337,25 @@ fun ReaderScreen(
                 isUiVisible = false
                 aiOverlayMode = ReaderAiOverlayMode.HIDDEN
                 viewModel.saveProgress()
-                scope.launch {
-                    // 轻柔地将一片纸页自左向右拂回盖合（290ms），落地后淡出回书架/详情页
-                    bookOpenProgress.animateTo(
-                        targetValue = 0f,
-                        animationSpec = tween(
-                            durationMillis = 290,
-                            easing = CubicBezierEasing(0.26f, 0.08f, 0.22f, 1.0f),
-                        ),
+                val ctrl = bookTransitionController
+                if (ctrl != null) {
+                    val b = book
+                    ctrl.startClose(
+                        bookId = bookId,
+                        title = b?.title.orEmpty(),
+                        author = b?.author.orEmpty(),
+                        format = b?.format.orEmpty(),
+                        coverPath = b?.coverPath,
+                        themeKey = themeKey,
+                        onPopBackStack = onBack,
                     )
+                } else {
                     onBack()
                 }
             }
         }
 
-        // 拦截系统返回键/侧滑返回，播放「合上书籍」动效后再退回（目录抽屉/AI 展开面板打开时优先交由它们处理）
+        // 拦截系统返回键/侧滑返回，播放「虚化封面渐清晰并缩回原位」动效（目录抽屉/AI 面板/选词打开时优先由它们处理）
         BackHandler(
             enabled = !drawerState.isOpen &&
                 !isClosingBook &&
@@ -374,12 +366,16 @@ fun ReaderScreen(
         }
 
         Box(Modifier.fillMaxSize().background(readerSurfaceColor)) {
+            // 开书 320ms 封面放大虚化动效期间暂不挂载重的 WebView/PDF 视图（后台 IO 正常并行加载），
+            // 动效落地瞬间再挂载正文，彻底保证封面动效满帧顺滑、绝不半路卡停。
+            val deferHeavyRendition = bookTransitionController?.phase == BookTransitionPhase.OPENING
+            if (!deferHeavyRendition) {
             when (val state = uiState) {
                 is ReaderUiState.Loading -> {
-                    // 快速开书（< 280ms）不闪转圈，直接保持纸色底面静候文字落纸；仅在长书耗时加载时显示指示器
+                    // 快速开书（< 420ms）不闪转圈，直接保持纸色底面静候文字落纸；仅在长书耗时加载时显示指示器
                     var showSpinner by remember(bookId) { mutableStateOf(false) }
                     LaunchedEffect(bookId) {
-                        delay(280)
+                        delay(420)
                         showSpinner = true
                     }
                     if (showSpinner) {
@@ -463,20 +459,6 @@ fun ReaderScreen(
                                 .fillMaxSize()
                                 .readerPaperTextureOverlay(themeKey),
                         )
-
-                        // 可选「拟真翻页」手势与贝塞尔折角翻页覆层（仅在选择拟真翻页时启用，长按选词自动透传）
-                        if (pageTurnMode == "curl" && !scrollMode) {
-                            PageCurlOverlay(
-                                controller = controller,
-                                themeKey = themeKey,
-                                enabled = !isSelecting &&
-                                    !drawerState.isOpen &&
-                                    !isClosingBook &&
-                                    aiOverlayMode != ReaderAiOverlayMode.EXPANDED &&
-                                    bookOpenProgress.value >= 0.99f,
-                                onCenterTap = { isUiVisible = !isUiVisible },
-                            )
-                        }
 
                         customSelectionRect?.let { rect ->
                             CustomSelectionOverlay(
@@ -674,16 +656,6 @@ fun ReaderScreen(
                     }
                 }
             }
-
-            // 物理书脊 3D 翻开 / 合上覆层（仅在开关书瞬间存在，展开完毕后零开销移出）
-            if (bookOpenProgress.value < 0.998f) {
-                BookOpenCloseOverlay(
-                    openProgress = bookOpenProgress.value,
-                    title = book?.title.orEmpty(),
-                    author = book?.author.orEmpty(),
-                    themeKey = themeKey,
-                    modifier = Modifier.zIndex(10f),
-                )
             }
 
             // 亮度遮罩（亮度 < 1 时叠加半透明黑色）
@@ -983,12 +955,12 @@ fun ReaderScreen(
             fontSize = fontSize,
             brightness = brightness,
             themeKey = themeKey,
-            pageTurnMode = pageTurnMode,
+            scrollMode = scrollMode,
             chineseConversion = chineseConversion,
             onApplyFontSize = { viewModel.applyFontSize(it) },
             onApplyBrightness = { viewModel.applyBrightness(it) },
             onApplyTheme = { viewModel.applyTheme(it) },
-            onApplyPageTurnMode = { viewModel.applyPageTurnMode(it) },
+            onApplyScrollMode = { viewModel.applyScrollMode(it) },
             onApplyConversion = { viewModel.applyChineseConversion(it) },
             onDismiss = { showSettingsSheet = false },
         )
