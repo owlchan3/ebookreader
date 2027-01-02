@@ -233,10 +233,23 @@ class BookDetailViewModel(application: Application) : AndroidViewModel(applicati
                 bookRepository.updateBook(updated)
                 _book.value = updated
 
-                // 删除旧文件；若封面被替换，删除旧封面文件
-                runCatching { File(oldFile).takeIf { it.exists() && it.absolutePath != nb.filePath }?.delete() }
-                if (newCover != null && oldCover != null && oldCover != newCover) {
-                    runCatching { File(oldCover).takeIf { it.exists() }?.delete() }
+                // 删除旧文件及其附属缓存（.genv / 繁简副本 / 同源 .txt）；若封面被替换，删除旧封面文件
+                val filesDir = getApplication<Application>().filesDir
+                runCatching {
+                    com.ebookreader.data.local.BookStorageCleaner.deleteReplacedBookArtifacts(
+                        filesDir = filesDir,
+                        oldFilePath = oldFile,
+                        newFilePath = nb.filePath,
+                    )
+                }
+                if (newCover != null) {
+                    runCatching {
+                        com.ebookreader.data.local.BookStorageCleaner.deleteReplacedCover(
+                            filesDir = filesDir,
+                            oldCoverPath = oldCover,
+                            newCoverPath = newCover,
+                        )
+                    }
                 }
 
                 // 重建分块 + 重生成关键词（forceReindex 强制按新文件重新抽取正文）
@@ -574,7 +587,19 @@ class BookDetailViewModel(application: Application) : AndroidViewModel(applicati
     fun deleteBook() {
         val book = _book.value ?: return
         viewModelScope.launch {
-            bookRepository.deleteBooks(listOf(book.id))
+            withContext(Dispatchers.IO) {
+                val allBooks = runCatching { bookRepository.getAllBooks().first() }.getOrDefault(emptyList())
+                val remaining = allBooks.filter { it.id != book.id }
+                bookRepository.deleteBooks(listOf(book.id))
+                runCatching {
+                    com.ebookreader.data.local.BookStorageCleaner.deletePhysicalFilesForBooks(
+                        filesDir = getApplication<Application>().filesDir,
+                        deletedBooks = listOf(book),
+                        remainingBooks = remaining,
+                    )
+                }
+                runCatching { Injector.appDatabase().vacuum() }
+            }
             _isDeleted.value = true
         }
     }
@@ -663,6 +688,11 @@ class BookDetailViewModel(application: Application) : AndroidViewModel(applicati
                     bitmap.recycle()
                     val updated = book.copy(coverPath = coverFile.absolutePath)
                     bookRepository.updateBook(updated)
+                    com.ebookreader.data.local.BookStorageCleaner.deleteReplacedCover(
+                        filesDir = getApplication<Application>().filesDir,
+                        oldCoverPath = book.coverPath,
+                        newCoverPath = coverFile.absolutePath,
+                    )
                     _book.value = updated
                 }
                 _coverMessage.value = "封面已更新"

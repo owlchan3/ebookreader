@@ -111,21 +111,23 @@ fun SettingsStorageScreen(
                         Text("正在统计存储空间…", fontSize = 13.sp, color = EBookTheme.colors.textSecondary)
                     }
                 } else {
-                    val totalBytes = (detail.booksBytes + detail.coversBytes + detail.dbFileBytes).coerceAtLeast(1L)
+                    val rawTotal = detail.booksBytes + detail.coversBytes + detail.dictionaryBytes + detail.cacheBytes + detail.dbFileBytes
+                    val totalBytes = rawTotal.coerceAtLeast(1L)
                     val booksFrac = detail.booksBytes.toFloat() / totalBytes
                     val coversFrac = detail.coversBytes.toFloat() / totalBytes
+                    val dictCacheFrac = (detail.dictionaryBytes + detail.cacheBytes).toFloat() / totalBytes
                     val indexFrac = (detail.indexBytes.coerceAtMost(detail.dbFileBytes)).toFloat() / totalBytes
                     val otherDbFrac = ((detail.dbFileBytes - detail.indexBytes).coerceAtLeast(0L)).toFloat() / totalBytes
 
                     Column(Modifier.padding(16.dp)) {
                         Text(
-                            "应用总占用（估算）",
+                            "应用数据总占用（含缓存与数据库）",
                             style = EBookTheme.typography.caption,
                             color = EBookTheme.colors.textTertiary,
                         )
                         Spacer(Modifier.height(2.dp))
                         Text(
-                            formatSettingsBytes(detail.booksBytes + detail.coversBytes + detail.dbFileBytes),
+                            formatSettingsBytes(rawTotal),
                             style = EBookTheme.typography.numericStat,
                             color = EBookTheme.colors.textPrimary,
                         )
@@ -145,6 +147,9 @@ fun SettingsStorageScreen(
                             if (coversFrac > 0.01f) {
                                 Box(Modifier.weight(coversFrac).fillMaxHeight().background(EBookTheme.colors.success))
                             }
+                            if (dictCacheFrac > 0.01f) {
+                                Box(Modifier.weight(dictCacheFrac).fillMaxHeight().background(EBookTheme.colors.textSecondary.copy(alpha = 0.5f)))
+                            }
                             if (indexFrac > 0.01f) {
                                 Box(Modifier.weight(indexFrac).fillMaxHeight().background(EBookTheme.colors.accent.copy(alpha = 0.45f)))
                             }
@@ -162,10 +167,12 @@ fun SettingsStorageScreen(
                             modifier = Modifier.padding(start = 14.dp, bottom = 6.dp),
                         )
                         StorageBreakdownRow("封面缓存", detail.coversBytes, EBookTheme.colors.success)
-                        StorageBreakdownRow("检索索引", detail.indexBytes, EBookTheme.colors.accent.copy(alpha = 0.45f))
+                        StorageBreakdownRow("离线词典索引", detail.dictionaryBytes, EBookTheme.colors.textSecondary)
+                        StorageBreakdownRow("临时缓存与 WebView", detail.cacheBytes, EBookTheme.colors.textSecondary.copy(alpha = 0.65f))
+                        StorageBreakdownRow("检索索引（含向量）", detail.indexBytes, EBookTheme.colors.accent.copy(alpha = 0.45f))
                         StorageBreakdownRow("AI 分析结果", detail.decomposeBytes, EBookTheme.colors.textSecondary)
                         StorageBreakdownRow("对话记录", detail.chatBytes, EBookTheme.colors.textSecondary)
-                        StorageBreakdownRow("数据库文件", detail.dbFileBytes, EBookTheme.colors.textTertiary)
+                        StorageBreakdownRow("数据库文件（含 WAL）", detail.dbFileBytes, EBookTheme.colors.textTertiary)
                         Spacer(Modifier.height(8.dp))
                         Text(
                             "检索索引在对书籍使用 AI 对话或 AI 分析时自动生成，删除可释放空间，下次使用会自动重建。",
@@ -181,8 +188,8 @@ fun SettingsStorageScreen(
             SettingsGroupCard {
                 SettingsNavigationRow(
                     icon = ArcaneIcons.Hourglass,
-                    title = "清理重复文件",
-                    subtitle = "删除未被书库引用的临时/历史副本",
+                    title = "一键清理冗余文件与缓存",
+                    subtitle = "清理已删书残留、孤儿封面、临时缓存并压缩数据库",
                     onClick = { viewModel.cleanupStorage() },
                 )
                 SettingsHairlineDivider()

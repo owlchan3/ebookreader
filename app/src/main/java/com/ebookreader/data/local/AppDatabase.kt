@@ -85,9 +85,12 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun promptProfileDao(): PromptProfileDao
     abstract fun lorebookDao(): LorebookDao
 
-    /** 压缩数据库文件，回收删除数据后未释放的空间。需在后台线程调用。 */
+    /** 压缩数据库文件，回收删除数据后未释放的空间，并截断 WAL 日志。需在后台线程调用。 */
     fun vacuum() {
-        openHelper.writableDatabase.execSQL("VACUUM")
+        val db = openHelper.writableDatabase
+        db.query("PRAGMA wal_checkpoint(TRUNCATE)").close()
+        db.execSQL("VACUUM")
+        db.query("PRAGMA wal_checkpoint(TRUNCATE)").close()
     }
 
     /** 执行 WAL 检查点，把已提交事务合并回主库文件，确保 .db 自包含（导出备份前调用）。 */

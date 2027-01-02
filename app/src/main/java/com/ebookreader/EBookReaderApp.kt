@@ -6,8 +6,10 @@ import coil.ImageLoader
 import coil.ImageLoaderFactory
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
+import com.ebookreader.data.local.BookStorageCleaner
 import com.ebookreader.di.Injector
 import com.ebookreader.ui.common.PaperTexture
+import kotlinx.coroutines.launch
 import timber.log.Timber
 
 class EBookReaderApp : Application(), ImageLoaderFactory {
@@ -20,6 +22,9 @@ class EBookReaderApp : Application(), ImageLoaderFactory {
         val isNightMode = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
             Configuration.UI_MODE_NIGHT_YES
         PaperTexture.prewarmAsync(isDark = isNightMode)
+        Injector.ioScope().launch {
+            runCatching { BookStorageCleaner.sweepStaleTempCache(cacheDir) }
+        }
         Injector.keywordUpgradeManager().startBackgroundUpgradeIfNeeded()
     }
 

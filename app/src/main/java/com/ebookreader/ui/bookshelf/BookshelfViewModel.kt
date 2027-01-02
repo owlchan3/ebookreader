@@ -24,6 +24,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
@@ -546,9 +547,23 @@ class BookshelfViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun deleteSelected() {
-        viewModelScope.launch {
-            bookRepository.deleteBooks(_selectedIds.value.toList())
-            exitSelectionMode()
+        val idsToDelete = _selectedIds.value.toList()
+        if (idsToDelete.isEmpty()) return
+        exitSelectionMode()
+        viewModelScope.launch(Dispatchers.IO) {
+            val allBooks = runCatching { bookRepository.getAllBooks().first() }.getOrDefault(emptyList())
+            val idSet = idsToDelete.toSet()
+            val deletedBooks = allBooks.filter { it.id in idSet }
+            val remainingBooks = allBooks.filter { it.id !in idSet }
+            bookRepository.deleteBooks(idsToDelete)
+            runCatching {
+                com.ebookreader.data.local.BookStorageCleaner.deletePhysicalFilesForBooks(
+                    filesDir = getApplication<Application>().filesDir,
+                    deletedBooks = deletedBooks,
+                    remainingBooks = remainingBooks,
+                )
+            }
+            runCatching { Injector.appDatabase().vacuum() }
         }
     }
 

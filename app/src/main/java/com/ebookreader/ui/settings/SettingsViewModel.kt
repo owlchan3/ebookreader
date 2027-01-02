@@ -508,22 +508,24 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    /** 清理 books 目录里未被任何书籍引用的孤儿文件（历史 TXT→EPUB / EPUB→修复版 留下的副本）。 */
+    /** 清理孤儿书籍文件、孤儿封面、过期繁简副本、残留 TTS/图片缓存，并压缩 SQLite 回收空间。 */
     fun cleanupStorage() {
         viewModelScope.launch(Dispatchers.IO) {
             try {
+                val app = getApplication<Application>()
                 val books = Injector.bookRepository().getAllBooks().first()
-                val referenced = books.map { File(it.filePath).absolutePath }.toSet()
-                val booksDir = File(getApplication<Application>().filesDir, "books")
-                var deletedCount = 0
-                var freedBytes = 0L
-                booksDir.listFiles()?.forEach { file ->
-                    if (file.isFile && file.absolutePath !in referenced && !file.name.endsWith(".genv")) {
-                        freedBytes += file.length()
-                        if (file.delete()) deletedCount++
-                    }
-                }
-                _cleanupMessage.value = "已删除 $deletedCount 个重复文件，释放 ${formatBytes(freedBytes)}"
+                val dbFile = app.getDatabasePath("ebook_reader.db")
+                val dbBefore = dbFileSize(dbFile)
+                val fileResult = com.ebookreader.data.local.BookStorageCleaner.cleanupOrphanFiles(
+                    filesDir = app.filesDir,
+                    cacheDir = app.cacheDir,
+                    activeBooks = books,
+                )
+                runCatching { Injector.appDatabase().vacuum() }
+                val dbAfter = dbFileSize(dbFile)
+                val dbReclaimed = (dbBefore - dbAfter).coerceAtLeast(0L)
+                val totalFreed = fileResult.freedBytes + dbReclaimed
+                _cleanupMessage.value = "已清理 ${fileResult.deletedFiles} 个冗余文件并压缩数据库，释放 ${formatBytes(totalFreed)}"
             } catch (e: Exception) {
                 _cleanupMessage.value = "清理失败：${e.message}"
             }
@@ -585,10 +587,17 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                     }
                     .sortedByDescending { it }
                     .joinToString("\n")
+                val dictBytes = dirSize(File(filesDir, "dictionaries"))
+                val webviewDir = app.getDir("webview", android.content.Context.MODE_PRIVATE)
+                val cacheAndWebViewBytes = dirSize(app.cacheDir) + dirSize(webviewDir)
+                val indexTextBytes = db.bookChunkDao().getTotalIndexBytes()
+                val embeddingBytes = db.chunkEmbeddingDao().getTotalEmbeddingBytes()
                 _storageDetail.value = StorageDetail(
                     booksBytes = dirSize(booksDir),
                     coversBytes = dirSize(File(filesDir, "covers")),
-                    indexBytes = db.bookChunkDao().getTotalIndexBytes(),
+                    dictionaryBytes = dictBytes,
+                    cacheBytes = cacheAndWebViewBytes,
+                    indexBytes = indexTextBytes + embeddingBytes,
                     decomposeBytes = db.bookDecompositionDao().getTotalDecompositionBytes() +
                         db.chapterEntityDao().getTotalLedgerBytes(),
                     chatBytes = db.chatDao().getTotalMessageBytes(),
@@ -656,6 +665,8 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
 data class StorageDetail(
     val booksBytes: Long,
     val coversBytes: Long,
+    val dictionaryBytes: Long = 0L,
+    val cacheBytes: Long = 0L,
     val indexBytes: Long,
     val decomposeBytes: Long,
     val chatBytes: Long,

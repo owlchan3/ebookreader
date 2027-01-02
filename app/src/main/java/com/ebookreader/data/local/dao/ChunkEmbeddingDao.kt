@@ -25,4 +25,8 @@ interface ChunkEmbeddingDao {
 
     @Query("DELETE FROM chunk_embeddings")
     suspend fun deleteAllEmbeddings()
+
+    /** 全部向量 BLOB 占用的字节数（用于存储详情）。 */
+    @Query("SELECT COALESCE(SUM(LENGTH(vector)), 0) FROM chunk_embeddings")
+    suspend fun getTotalEmbeddingBytes(): Long
 }

@@ -53,8 +53,8 @@ interface BookChunkDao {
     @Query("SELECT bookId, COUNT(*) AS count FROM book_chunks GROUP BY bookId")
     suspend fun getChunkCountsPerBook(): List<BookChunkCount>
 
-    /** 索引总字节数（正文 + 事件摘要，用于存储详情）。 */
-    @Query("SELECT COALESCE(SUM(LENGTH(content)), 0) + COALESCE(SUM(LENGTH(eventSummary)), 0) FROM book_chunks")
+    /** 索引正文 UTF-8 实际字节数（正文 + 事件摘要，用于存储详情）。 */
+    @Query("SELECT COALESCE(SUM(LENGTH(CAST(content AS BLOB))), 0) + COALESCE(SUM(LENGTH(CAST(eventSummary AS BLOB))), 0) FROM book_chunks")
     suspend fun getTotalIndexBytes(): Long
 }
 
