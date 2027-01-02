@@ -34,8 +34,8 @@ android {
         applicationId = "com.ebookreader"
         minSdk = 26
         targetSdk = 36
-        versionCode = 72
-        versionName = "1.2.1"
+        versionCode = 73
+        versionName = "1.3.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
