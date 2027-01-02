@@ -194,7 +194,8 @@ public fun <T : WebView> WebView(
         modifier = modifier,
         onRelease = {
             onDispose(it)
-            state.webView = null
+            // A replacement may already be attached to this state when the old view is released.
+            if (state.webView === it) state.webView = null
         }
     )
 }

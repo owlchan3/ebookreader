@@ -174,7 +174,12 @@ public fun ReflowableWebRendition(
                     onSelectionApiChanged = { state.selectionDelegate.selectionApis[index] = it },
                     onSelectionChanged = onSelectionChanged,
                     onTap = { tapEvent ->
-                        inputListener.onTap(tapEvent, TapContext(viewportSize.value))
+                        // WebView 的点击可能晚于跨章动画到达，不能让旧章操作当前页。
+                        if (overflowNow.scroll ||
+                            (index == state.pagerState.currentPage && !state.pagerState.isScrollInProgress)
+                        ) {
+                            inputListener.onTap(tapEvent, TapContext(viewportSize.value))
+                        }
                     },
                     onLinkActivated = { url, outerHtml ->
                         coroutineScope.launch {

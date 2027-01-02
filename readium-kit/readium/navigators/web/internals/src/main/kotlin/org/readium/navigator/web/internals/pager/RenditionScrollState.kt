@@ -31,6 +31,8 @@ import timber.log.Timber
 public interface PageScrollState {
 
     public val scrollController: MutableState<WebViewScrollController?>
+
+    public val pageTurnReady: Boolean get() = true
 }
 
 public class RenditionScrollState(
@@ -58,27 +60,15 @@ public class RenditionScrollState(
         Timber.d("visiblePages ${pagerState.layoutInfo.visiblePagesInfo.map { it.index to it.offset }}")
         var deltaLeft = available
 
-        val firstPage = pagerState.layoutInfo.visiblePagesInfo.first()
+        val visible = pagerState.layoutInfo.visiblePagesInfo
+        val firstPage = visible.firstOrNull() ?: return 0f
+        val lastPage = visible.last()
 
-        val lastPage = pagerState.layoutInfo.visiblePagesInfo.last()
-
-        // This should not be needed if all WebViews are properly initialized at suitable scroll
-        // positions and any discontinuous move through the publication adjusts those positions.
-        if (firstPage == lastPage) {
-            // Set the page that will become visible to the right scroll position.
-            // EBookReader patch (模块 G)：当相邻章 WebView 尚未完成 onCreated（scrollController == null）时，
-            // 不再直接 return available 吞掉整次滑动手势（诗集一章一页快速连续滑动时极易触发锁死）；
-            // 放行交由 Pager 翻章，正向章首默认在 scroll=0，反向待 onDocumentResized 补齐贴尾。
-            when {
-                available > 0 -> {
-                    val prevPage = pageOnTheLeftOrTop(firstPage.index)
-                    prevPage?.let { scrollWebviewToEdge(prevPage, max = true) }
-                }
-                else -> {
-                    val nextPage = pageOnTheRightOrBottom(firstPage.index)
-                    nextPage?.let { scrollWebviewToEdge(nextPage, max = false) }
-                }
-            }
+        // An unloaded current page is not an edge. Once two chapters are visible,
+        // let the pager finish snapping even if the adjacent WebView is still loading.
+        if (firstPage == lastPage && !overflow.value.scroll && orientation == Orientation.Horizontal) {
+            val page = pageStates[firstPage.index]
+            if (!page.pageTurnReady || page.scrollController.value?.horizontalLayoutReady != true) return 0f
         }
 
         var firstTargetPage = when {
@@ -100,6 +90,17 @@ public class RenditionScrollState(
         val consumedInFirst = consumeInWebview(firstTargetPage.index, deltaLeft)
         deltaLeft -= consumedInFirst
         Timber.d("consumed $consumedInFirst in ${firstTargetPage.index}")
+
+        // Most deltas stay in the chapter. Avoid touching an adjacent WebView and
+        // dispatching a zero delta to the pager for every frame of such a swipe.
+        if (deltaLeft == 0f) return available
+        if (firstPage == lastPage) {
+            if (deltaLeft > 0) {
+                pageOnTheLeftOrTop(firstPage.index)?.let { scrollWebviewToEdge(it, max = true) }
+            } else {
+                pageOnTheRightOrBottom(firstPage.index)?.let { scrollWebviewToEdge(it, max = false) }
+            }
+        }
 
         val pageSize = pagerState.layoutInfo.pageSize.toFloat()
 
@@ -171,9 +172,9 @@ public class RenditionScrollState(
         if (reverseLayout) this else -this
 
     public fun onDocumentResized(index: Int) {
-        val firstPage = pagerState.layoutInfo.visiblePagesInfo.first()
-
-        val lastPage = pagerState.layoutInfo.visiblePagesInfo.last()
+        val visible = pagerState.layoutInfo.visiblePagesInfo
+        val firstPage = visible.firstOrNull() ?: return
+        val lastPage = visible.last()
 
         if (firstPage == lastPage ||
             (firstPage.index != index && direction == LayoutDirection.Ltr) ||

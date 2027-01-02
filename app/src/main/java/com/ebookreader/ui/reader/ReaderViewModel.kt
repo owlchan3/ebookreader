@@ -65,6 +65,7 @@ import org.readium.navigator.web.reflowable.preferences.ReflowableWebPreferences
 import org.readium.r2.navigator.preferences.ReadingProgression
 import org.readium.r2.shared.ExperimentalReadiumApi
 import org.readium.navigator.common.Decoration
+import org.readium.navigator.common.HtmlId
 import org.readium.navigator.common.Progression
 import org.readium.navigator.common.TextAnchor
 import org.readium.navigator.common.TextQuote
@@ -320,7 +321,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
     private var bgIndexBookId: Long = -1L
     private var bgIndexStarted: Boolean = false
 
-    fun loadBook(bookId: Long) {
+    fun loadBook(bookId: Long, targetChapter: String = "", onFeedback: (String) -> Unit = {}) {
         if (loadedBookId == bookId) return // Already loaded, skip re-initialization
         loadedBookId = bookId
         _returnReadingAnchor.value = null
@@ -334,7 +335,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                 .getString("reader_conversion_$bookId", "none") ?: "none"
             readingStartTime = System.currentTimeMillis()
             if (b != null) {
-                openPublication(b)
+                openPublication(b, targetChapter, onFeedback)
             }
         }
         viewModelScope.launch {
@@ -376,7 +377,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    private suspend fun openPublication(book: Book) {
+    private suspend fun openPublication(book: Book, targetChapter: String, onFeedback: (String) -> Unit) {
         _uiState.value = ReaderUiState.Loading
         val app = getApplication<Application>()
 
@@ -559,6 +560,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                 if (result.isPdf) {
                     timeoutJob.cancel()
                     pdfPageCount = result.totalPages
+                    if (targetChapter.isNotBlank()) onFeedback("PDF 暂不支持按章节名精确跳转")
                     _pdfPage.value = result.initialPage
                     _uiState.value = ReaderUiState.PdfReady(publication, result.filePath)
                     return
@@ -583,9 +585,19 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                 if (factory != null) {
                     val prefs = buildPreferences()
                     _preferences.value = prefs
+                    // 从分析页进书时直接创建目标章，避免先加载原位置及其邻章再立刻销毁。
+                    val target = if (targetChapter.isBlank()) null else {
+                        CitationParser.matchTocHref(targetChapter, result.tocItems.map { it.title to it.href })
+                            ?.let { Url(it) }
+                            ?.takeIf { url -> publication.readingOrder.any { it.url() == url.removeFragment() } }
+                    }
+                    val entry = target?.let { url ->
+                        ReflowableWebGoLocation(href = url.removeFragment(), htmlId = url.fragment?.let { HtmlId(it) })
+                    }
+                    if (targetChapter.isNotBlank() && entry == null) onFeedback("未在正文中找到该引用位置")
                     val state = factory.createRenditionState(
                         initialPreferences = prefs,
-                        initialLocation = initialLocation,
+                        initialLocation = entry ?: initialLocation,
                         // 复用已缓存的逐章 position 计数；首次开书缓存为空时先用每章 1 占位，
                         // 彻底避免阻塞开书首屏与后台 positionsByReadingOrder() 并发竞态（长书开书主要瓶颈）
                         positionCounts = result.positionCounts.takeIf { it.isNotEmpty() }?.toList()
@@ -599,6 +611,19 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                         snapshotFlow { state.controller }.collect { ctrl ->
                             if (ctrl != null) {
                                 _uiState.value = ReaderUiState.Ready(publication, state, ctrl)
+                                if (entry != null) {
+                                    // 用开书前的快照，不能用此时已经指向分析章节的 ctrl.location。
+                                    val original = initialLocation?.href ?: publication.readingOrder.first().url()
+                                    _returnReadingAnchor.value = ReturnReadingAnchor(
+                                        locatorJson = if (initialLocation == null) "{}" else result.currentLocatorJson,
+                                        pageIndex = result.initialPage,
+                                        chapterTitle = result.tocItems.firstOrNull {
+                                            Url(it.href)?.removeFragment() == original
+                                        }?.title.orEmpty(),
+                                        pageLabel = "第${result.initialPage + 1}页",
+                                    )
+                                    onFeedback("已跳转至：$targetChapter")
+                                }
                                 refreshDecorations()
                                 snapshotFlow { ctrl.location }.collect { loc ->
                                     try {
