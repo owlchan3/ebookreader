@@ -1,29 +1,38 @@
 package com.ebookreader.ui.decompose
 
 import android.app.Application
+import android.content.Intent
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.ebookreader.di.Injector
-import com.ebookreader.domain.decompose.BookModalityRouter
+import com.ebookreader.domain.model.AnalysisDepth
+import com.ebookreader.domain.model.AnalysisRequest
+import com.ebookreader.domain.model.BookDecomposition
 import com.ebookreader.domain.model.BookModality
-import com.ebookreader.domain.model.DecomposeRequest
-import com.ebookreader.domain.model.PromptCategory
-import com.ebookreader.domain.model.PromptPreset
-import com.ebookreader.domain.prompt.PromptKeys
+import com.ebookreader.domain.model.ChapterEntityLedger
+import com.ebookreader.domain.model.OutlineNode
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
-/** 拆书 ViewModel：转发到进程级 [DecomposeEngine]，管理启动配置、P0 模态预设芯片、多报告切换与前台服务。 */
+@OptIn(ExperimentalCoroutinesApi::class)
 class DecomposeViewModel(application: Application) : AndroidViewModel(application) {
 
-    private val promptPresetRepository = Injector.promptPresetRepository()
     private val bookRepository = Injector.bookRepository()
 
-    val state: StateFlow<DecomposeState> = DecomposeEngine.state
+    private val bookIdFlow = MutableStateFlow(-1L)
+
+    val state: StateFlow<DecomposeState> = bookIdFlow
+        .filter { it > 0L }
+        .flatMapLatest { id -> DecomposeEngine.stateForBook(id) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, DecomposeState.Idle)
 
     private val _bookTitle = MutableStateFlow("")
     val bookTitle: StateFlow<String> = _bookTitle.asStateFlow()
@@ -31,108 +40,167 @@ class DecomposeViewModel(application: Application) : AndroidViewModel(applicatio
     private val _bookAuthor = MutableStateFlow("")
     val bookAuthor: StateFlow<String> = _bookAuthor.asStateFlow()
 
-    private val _detectedModality = MutableStateFlow(BookModality.NARRATIVE)
-    val detectedModality: StateFlow<BookModality> = _detectedModality.asStateFlow()
+    private val _detectedModality = MutableStateFlow<BookModality?>(null)
+    val detectedModality: StateFlow<BookModality?> = _detectedModality.asStateFlow()
 
-    private val _modalityPresets = MutableStateFlow<List<PromptPreset>>(emptyList())
-    val modalityPresets: StateFlow<List<PromptPreset>> = _modalityPresets.asStateFlow()
+    private val _defaultDepth = MutableStateFlow(DecomposeEngine.defaultDepth())
+    val defaultDepth: StateFlow<AnalysisDepth> = _defaultDepth.asStateFlow()
 
-    private val _defaultTier = MutableStateFlow(DecomposeEngine.defaultTier())
-    val defaultTier: StateFlow<String> = _defaultTier.asStateFlow()
+    private val _showNewAnalysisForm = MutableStateFlow(false)
+    val showNewAnalysisForm: StateFlow<Boolean> = _showNewAnalysisForm.asStateFlow()
 
-    private val _showCreateNewSetup = MutableStateFlow(false)
-    val showCreateNewSetup: StateFlow<Boolean> = _showCreateNewSetup.asStateFlow()
+    private val _entityLedger = MutableStateFlow<List<ChapterEntityLedger>>(emptyList())
+    val entityLedger: StateFlow<List<ChapterEntityLedger>> = _entityLedger.asStateFlow()
 
-    fun bookTypeLabel(type: String): String = DecomposeEngine.bookTypeLabel(type)
+    private val _passagePreview = MutableStateFlow<PassagePreview?>(null)
+    val passagePreview: StateFlow<PassagePreview?> = _passagePreview.asStateFlow()
 
-    /** 进入页面时载入已有报告 + 0 Token 预判书籍模态 + 加载 P0 拆书预设芯片。 */
-    fun initialize(bookId: Long, hintBookType: String) {
-        _defaultTier.value = DecomposeEngine.defaultTier()
-        _showCreateNewSetup.value = false
-        DecomposeEngine.load(bookId)
+    private val _loadingChapterStructure = MutableStateFlow<String?>(null)
+    val loadingChapterStructure: StateFlow<String?> = _loadingChapterStructure.asStateFlow()
+
+    private var loadedLedgerForReportId = -1L
+
+    init {
         viewModelScope.launch {
-            try {
-                bookRepository.getBookById(bookId)?.let { book ->
-                    _bookTitle.value = book.title
-                    _bookAuthor.value = book.author
-                }
-            } catch (_: Exception) { }
-            _detectedModality.value = try {
-                DecomposeEngine.previewModality(bookId, hintBookType)
-            } catch (_: Exception) {
-                BookModalityRouter.modalityForBookType(hintBookType)
-            }
-            _modalityPresets.value = try {
-                promptPresetRepository.ensureSeeded()
-                promptPresetRepository.observeAll().first()
-                    .filter { preset ->
-                        preset.category == PromptCategory.DECOMPOSE_TEMPLATE &&
-                            (preset.id.startsWith("decompose_modality_") || !preset.isBuiltIn)
+            state.collect { s ->
+                if (s is DecomposeState.Done) {
+                    val rid = s.decomposition.id
+                    if (rid > 0L && rid != loadedLedgerForReportId) {
+                        loadedLedgerForReportId = rid
+                        _entityLedger.value = DecomposeEngine.loadEntityLedger(rid)
                     }
-            } catch (_: Exception) {
-                emptyList()
+                } else if (s is DecomposeState.Idle) {
+                    loadedLedgerForReportId = -1L
+                    _entityLedger.value = emptyList()
+                }
             }
         }
     }
 
-    fun openNewReportSetup() {
-        _defaultTier.value = DecomposeEngine.defaultTier()
-        _showCreateNewSetup.value = true
+    fun initialize(bookId: Long) {
+        bookIdFlow.value = bookId
+        _defaultDepth.value = DecomposeEngine.defaultDepth()
+        _showNewAnalysisForm.value = false
+        DecomposeEngine.load(bookId)
+        viewModelScope.launch {
+            runCatching { bookRepository.getBookById(bookId) }.getOrNull()?.let { b ->
+                _bookTitle.value = b.title
+                _bookAuthor.value = b.author
+            }
+            _detectedModality.value = runCatching {
+                DecomposeEngine.previewModality(bookId)
+            }.getOrNull()
+        }
     }
 
-    fun closeNewReportSetup() {
-        _showCreateNewSetup.value = false
+    fun isOtherBookRunning(bookId: Long): Boolean = DecomposeEngine.isRunningOnAnotherBook(bookId)
+
+    fun bookTypeLabel(type: String): String = DecomposeEngine.bookTypeLabel(type)
+
+    fun openNewAnalysisForm() {
+        _defaultDepth.value = DecomposeEngine.defaultDepth()
+        _showNewAnalysisForm.value = true
+    }
+
+    fun closeNewAnalysisForm() {
+        _showNewAnalysisForm.value = false
     }
 
     fun selectReport(bookId: Long, reportId: Long) {
-        _showCreateNewSetup.value = false
+        _showNewAnalysisForm.value = false
         DecomposeEngine.selectReport(bookId, reportId)
     }
 
-    fun start(bookId: Long, bookType: String) {
-        startAnalysis(bookId, DecomposeRequest(bookType = bookType))
+    fun start(bookId: Long, request: AnalysisRequest) {
+        _showNewAnalysisForm.value = false
+        loadedLedgerForReportId = -1L
+        DecomposeEngine.startAnalysis(bookId, request)
     }
 
-    fun startAnalysis(bookId: Long, request: DecomposeRequest) {
-        _showCreateNewSetup.value = false
-        DecomposeEngine.startAnalysis(bookId, request)
-        startService(bookId, request.bookType.ifBlank { "auto" })
+    fun continueInBackground(bookId: Long) {
+        when (DecomposeEngine.stateForBook(bookId).value) {
+            is DecomposeState.Generating, is DecomposeState.NeedsRetry -> launchForegroundService(bookId, "auto")
+            else -> Unit
+        }
     }
 
     fun answerRetry(retry: Boolean) = DecomposeEngine.answerRetry(retry)
 
-    fun cancel() = DecomposeEngine.cancel()
+    fun pauseOrLeave(bookId: Long) = DecomposeEngine.cancel(bookId)
 
-    fun deleteReport(bookId: Long, reportId: Long, onNoReportsLeft: () -> Unit) =
-        DecomposeEngine.deleteReport(bookId, reportId, onNoReportsLeft)
-
-    fun deleteProgressAndRestart(bookId: Long, bookType: String) {
-        DecomposeEngine.deleteProgressAndRestart(bookId, bookType)
-        startService(bookId, bookType)
+    fun deleteReport(bookId: Long, reportId: Long, onEmpty: () -> Unit) {
+        loadedLedgerForReportId = -1L
+        DecomposeEngine.deleteReport(bookId, reportId, onEmpty)
     }
 
-    /** 辅助：从 P0 预设 ID 列表找出适合该模态的默认芯片。 */
-    fun recommendedPresetFor(modality: BookModality): PromptPreset? {
-        val targetId = when (modality) {
-            BookModality.NARRATIVE -> PromptKeys.DECOMPOSE_MODALITY_NARRATIVE
-            BookModality.ARGUMENT -> PromptKeys.DECOMPOSE_MODALITY_ARGUMENT
-            BookModality.CONCEPT_STEM -> PromptKeys.DECOMPOSE_MODALITY_CONCEPT_STEM
-            BookModality.DISCRETE_REF -> PromptKeys.DECOMPOSE_MODALITY_DISCRETE_REF
-            BookModality.CLASSICAL_HISTORY -> PromptKeys.DECOMPOSE_MODALITY_CLASSICAL_HISTORY
-            BookModality.ALL -> PromptKeys.DECOMPOSE_MODALITY_NARRATIVE
+    fun discardRunningProgress(bookId: Long) {
+        DecomposeEngine.discardRunningAndReturn(bookId)
+    }
+
+    fun openCitation(
+        bookId: Long,
+        token: String,
+        sentenceContext: String,
+        decomposition: BookDecomposition,
+    ) {
+        viewModelScope.launch {
+            DecomposeEngine.lookupCitationPassage(bookId, token, sentenceContext, decomposition)?.let {
+                _passagePreview.value = it
+            }
         }
-        return _modalityPresets.value.firstOrNull { it.id == targetId }
     }
 
-    private fun startService(bookId: Long, bookType: String) {
-        try {
+    fun dismissCitation() {
+        _passagePreview.value = null
+    }
+
+    fun loadChapterStructure(
+        bookId: Long,
+        reportId: Long,
+        chapterIndex: Int,
+        chapterTitle: String,
+        onReady: (OutlineNode) -> Unit,
+        onError: (String) -> Unit,
+    ) {
+        if (_loadingChapterStructure.value != null) return
+        _loadingChapterStructure.value = chapterTitle
+        viewModelScope.launch {
+            val res = DecomposeEngine.loadOrBuildChapterStructure(bookId, reportId, chapterIndex, chapterTitle)
+            _loadingChapterStructure.value = null
+            res.fold(onSuccess = onReady, onFailure = { onError(it.message ?: "生成本章结构失败") })
+        }
+    }
+
+    fun saveToAnnotations(
+        bookId: Long,
+        selectedText: String,
+        noteText: String,
+        chapterHint: String,
+        onDone: (Boolean) -> Unit,
+    ) {
+        viewModelScope.launch {
+            onDone(DecomposeEngine.saveNoteToBookAnnotations(bookId, selectedText, noteText, chapterHint))
+        }
+    }
+
+    fun syncToLorebook(bookId: Long, reportId: Long, onDone: (Int) -> Unit) {
+        viewModelScope.launch {
+            val count = runCatching { DecomposeEngine.syncReportToLorebook(bookId, reportId) }.getOrDefault(-1)
+            onDone(count)
+        }
+    }
+
+    private fun launchForegroundService(bookId: Long, bookType: String) {
+        runCatching {
             val ctx = getApplication<Application>()
-            val intent = android.content.Intent(ctx, DecomposeService::class.java).apply {
+            val intent = Intent(ctx, DecomposeService::class.java).apply {
                 putExtra(EXTRA_BOOK_ID, bookId)
                 putExtra(EXTRA_BOOK_TYPE, bookType)
             }
             ContextCompat.startForegroundService(ctx, intent)
-        } catch (_: Exception) { }
+        }.onFailure {
+            android.util.Log.w("DecomposeService", "系统未允许后台保活，分析将随应用进程继续", it)
+        }
     }
 
     companion object {

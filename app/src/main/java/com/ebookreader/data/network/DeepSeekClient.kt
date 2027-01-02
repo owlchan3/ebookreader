@@ -9,15 +9,22 @@ import com.ebookreader.domain.prompt.PromptTemplateEngine
 import com.ebookreader.domain.rag.ClassicalQueryBridger
 import com.ebookreader.domain.repository.PromptPresetRepository
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.IOException
 import java.net.Proxy
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 class DeepSeekClient(
     private val apiKeyManager: ApiKeyManager,
@@ -29,34 +36,143 @@ class DeepSeekClient(
         private const val CHAT_PATH = "/chat/completions"
 
         /**
-         * 单次请求输出上限的**默认值**。8192 是 deepseek-chat 官方允许的最大值，
-         * 对官方端点最安全；接中转站或输出上限更高的模型时，调用方可显式传更大的值。
-         *
-         * 注意这里只是默认值，不再对调用方传入的值做上夹取 —— 各方端点合法区间不一致，
-         * 传了超出该端点范围的值会被服务端拒绝（HTTP 400）。
+         * 单次请求输出上限的默认值。8192 是 deepseek-chat 官方允许的最大值，
+         * 对官方端点最安全；推理模型（如 deepseek-reasoner）思维链与正文共享输出上限，
+         * 会优先尝试 [REASONING_MAX_OUTPUT_TOKENS]，若第三方端点报 400 再自动回退 8192。
          */
         internal const val DEFAULT_MAX_OUTPUT_TOKENS = 8192
+        internal const val REASONING_MAX_OUTPUT_TOKENS = 16384
 
         /**
          * 撞上单次上限后自动续写的最大轮数。
-         * 8 × 8192 ≈ 64K，正好顶到 deepseek-chat 的上下文窗口，再多也没有意义。
+         * 10 × 8192 ≈ 80K tokens，确保超长专家级专著报告与大型 JSON 图谱绝不中途截断。
          */
-        private const val MAX_CONTINUATION_ROUNDS = 8
-
-        /** 续写时回填的「已写内容」只取末尾这么多字符，否则上下文会被自己写的东西撑爆。 */
-        private const val CONTINUATION_TAIL_CHARS = 4000
+        private const val MAX_CONTINUATION_ROUNDS = 10
 
         /**
-         * 续写轮附加的指令。要点：接着写、不重复、不加开场白。
-         * 配合 assistant 前缀回填，让模型把续写当成「同一段话还没写完」而不是一次新请求。
+         * 续写时回填的「已写内容」窗口上限。
+         * 提升至 18,000 字并在超长时提取前文已完成模块清单，彻底避免模型遗忘已输出过的 MODULE 标记而重复生成。
+         */
+        internal const val CONTINUATION_TAIL_CHARS = 18_000
+
+        /**
+         * 续写轮附加的精准指令：严格无缝衔接、禁开场白、禁额外代码块包裹、禁重复前文。
          */
         private const val CONTINUE_INSTRUCTION =
-            "请直接从上面最后一个字接着往下写，把还没写完的部分写完。" +
-                "不要重复任何已经写过的内容，不要出现「好的」「继续」「以下是」这类开场白，" +
-                "不要重新开始，不要加任何解释或标题。"
+            "你的上一条输出因单次 token 长度限制在末尾处中断。请严格从上方最后一个字符之后紧接着往下写，把剩余全部内容完整写完。\n" +
+                "硬性规则：\n" +
+                "1. 绝对不要重复上方已经输出过的任何句子、标题、JSON 字段或 ===MODULE:...=== 段落；\n" +
+                "2. 绝对不要输出「好的」「继续」「紧接上文」「以下是剩余部分」等任何开场白或解释；\n" +
+                "3. 如果中断处位于单词、句子或 JSON 字符串中间，请直接补全后半截字符，不要在开头额外添加 ``` 代码块标记。"
 
-        /** 续写轮数用尽仍未写完时追加到结尾的提示，让用户知道内容不完整。 */
+        /** 续写轮数用尽仍未写完时追加到结尾的提示（仅用于面向用户的自由对话）。 */
         const val TRUNCATION_NOTICE = "\n\n> ⚠️ 内容较长，已达单次生成上限，以上内容可能未写完。"
+
+        private val REASONING_MODEL_HINTS = listOf(
+            "reasoner", "deepseek-r1", "-r1", "/r1", "qwq", "o1-", "o1", "o3-", "o3", "o4-mini", "thinking",
+        )
+
+        private val STRUCTURAL_ANCHOR_REGEX = Regex(
+            """^\s*(?:<<<\s*SECTION\s*[:：][^>]+>>>|===\s*MODULE\s*[:：]\s*[A-Za-z0-9_]+\s*===|#{1,3}\s+\S.{0,40})""",
+        )
+
+        private val CONTINUATION_PREAMBLE_REGEX = Regex(
+            """^(?:好的[，,。！!]?\s*)?(?:我来|现在|下面)?(?:继续(?:为您)?(?:输出|生成|撰写|补充)?|紧接上文|接上文)[：:，,\s]*\n+""",
+        )
+
+        private val LEADING_FENCE_REGEX = Regex("""^\s*```(?:json|markdown|md|text)?\s*\n""", RegexOption.IGNORE_CASE)
+        private val TRAILING_FENCE_REGEX = Regex("""\n\s*```\s*$""")
+
+        /** 判断模型名是否为思维链推理模型（reasoning_content 与 content 共享或需要更高输出预算）。 */
+        internal fun isReasoningModel(model: String): Boolean {
+            val lower = model.trim().lowercase()
+            if (lower.isEmpty()) return false
+            return REASONING_MODEL_HINTS.any { hint ->
+                if (hint == "o1" || hint == "o3") {
+                    lower == hint || lower.endsWith("/$hint")
+                } else {
+                    lower.contains(hint)
+                }
+            }
+        }
+
+        /**
+         * 构建续写轮回填给 assistant 角色的上下文窗口（纯 Kotlin 可测）：
+         * - `<= maxTailChars` 时完整回填全文，模型 100% 掌握已写进度；
+         * - `> maxTailChars` 时提取被截掉前文中的 `===MODULE:...===` 与一级/二级标题清单 + 末尾 `maxTailChars` 原文。
+         */
+        internal fun buildContinuationAssistantWindow(
+            accumulated: String,
+            maxTailChars: Int = CONTINUATION_TAIL_CHARS,
+        ): String {
+            if (accumulated.length <= maxTailChars) return accumulated
+            val omittedPrefix = accumulated.substring(0, accumulated.length - maxTailChars)
+            val tail = accumulated.takeLast(maxTailChars)
+            val completedAnchors = omittedPrefix.lineSequence()
+                .mapNotNull { line -> STRUCTURAL_ANCHOR_REGEX.find(line)?.value?.trim() }
+                .distinct()
+                .take(24)
+                .toList()
+            return if (completedAnchors.isEmpty()) {
+                tail
+            } else {
+                buildString(tail.length + 256) {
+                    append("[前文已完成部分结构锚点（切勿重复）：")
+                    append(completedAnchors.joinToString(" / "))
+                    append("]\n")
+                    append(tail)
+                }
+            }
+        }
+
+        /**
+         * 无损拼接续写片段（纯 Kotlin 可测）：
+         * 1. 剥离模型偶发附带的「好的，继续：」开场白；
+         * 2. 若前文并未处于未闭合的 ``` 代码块内，而续写片段擅自以 ```json / ```markdown 开头，自动剥离多余围栏；
+         * 3. 检测并消除前文末尾与续写开头的精确重叠字符（4..120 字窗口），防止断句重述破坏 JSON 或正文连贯性。
+         */
+        internal fun stitchContinuation(existing: String, nextChunk: String): String {
+            if (existing.isEmpty()) return nextChunk
+            if (nextChunk.isEmpty()) return existing
+
+            var cleaned = CONTINUATION_PREAMBLE_REGEX.replaceFirst(nextChunk, "")
+
+            val fenceCountInExisting = Regex("```").findAll(existing).count()
+            val insideUnclosedFence = (fenceCountInExisting % 2) == 1
+            if (!insideUnclosedFence && LEADING_FENCE_REGEX.containsMatchIn(cleaned)) {
+                cleaned = LEADING_FENCE_REGEX.replaceFirst(cleaned, "")
+                val innerFences = Regex("```").findAll(cleaned).count()
+                if (innerFences % 2 == 1 && TRAILING_FENCE_REGEX.containsMatchIn(cleaned)) {
+                    cleaned = TRAILING_FENCE_REGEX.replaceFirst(cleaned, "")
+                }
+            }
+
+            val overlap = findSuffixPrefixOverlap(existing, cleaned, minOverlap = 4, maxOverlap = 120)
+            return if (overlap > 0) {
+                existing + cleaned.substring(overlap)
+            } else {
+                existing + cleaned
+            }
+        }
+
+        internal fun findSuffixPrefixOverlap(
+            existing: String,
+            next: String,
+            minOverlap: Int = 4,
+            maxOverlap: Int = 120,
+        ): Int {
+            val maxLen = minOf(existing.length, next.length, maxOverlap)
+            if (maxLen < minOverlap) return 0
+            for (len in maxLen downTo minOverlap) {
+                val candidate = next.substring(0, len)
+                // 避免把纯空格/分隔线当成有效重叠误删（例如 Markdown 表格或缩进）
+                if (candidate.all { it.isWhitespace() || it == '-' || it == '|' || it == '*' }) continue
+                if (existing.regionMatches(existing.length - len, next, 0, len)) {
+                    return len
+                }
+            }
+            return 0
+        }
 
         /**
          * 解析模型返回的重排段落编号（模型看到的是 1-based「段落 1..N」），
@@ -79,7 +195,7 @@ class DeepSeekClient(
 
     private val client = baseClient.newBuilder()
         .connectTimeout(30, TimeUnit.SECONDS)
-        .readTimeout(120, TimeUnit.SECONDS)
+        .readTimeout(180, TimeUnit.SECONDS)
         .writeTimeout(30, TimeUnit.SECONDS)
         .proxy(Proxy.NO_PROXY) // bypass system proxy to avoid response buffering
         .build()
@@ -87,6 +203,25 @@ class DeepSeekClient(
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
 
     private fun chatUrl(): String = apiKeyManager.getBaseUrl().trimEnd('/') + CHAT_PATH
+
+    /** 可即时响应协程取消的异步 HTTP 调用（取消时 0ms 中断底层 Socket，不再死等 180s）。 */
+    private suspend fun executeCancellable(request: Request): Pair<Int, String> =
+        suspendCancellableCoroutine { cont ->
+            val call = client.newCall(request)
+            cont.invokeOnCancellation { runCatching { call.cancel() } }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    if (cont.isActive) cont.resumeWithException(e)
+                }
+
+                override fun onResponse(call: Call, response: Response) {
+                    response.use { resp ->
+                        val bodyStr = runCatching { resp.body?.string().orEmpty() }.getOrDefault("")
+                        if (cont.isActive) cont.resume(resp.code to bodyStr)
+                    }
+                }
+            })
+        }
 
     private suspend fun resolvePrompt(id: String, variables: Map<String, String>): RenderedPrompt {
         promptPresetRepository?.let { return it.resolveTemplate(id, variables) }
@@ -145,22 +280,37 @@ class DeepSeekClient(
         val apiKey = apiKeyOverride.takeIf { it.isNotBlank() } ?: apiKeyManager.getApiKey()
         if (apiKey.isBlank()) return Result.failure(Exception("API Key 未配置"))
         val effectiveModel = model?.takeIf { it.isNotBlank() } ?: apiKeyManager.getModel()
-        val baseUrl = baseUrlOverride.takeIf { it.isNotBlank() }
-            ?: apiKeyManager.getBaseUrl().trimEnd('/')
-        // 只保底不保顶：非正数会被服务端拒绝，其余一律按调用方的意图原样发出。
-        val budget = maxTokens.coerceAtLeast(1)
-
-        val messages = JSONArray().apply {
-            put(JSONObject().apply { put("role", "system"); put("content", systemPrompt) })
-            put(JSONObject().apply { put("role", "user"); put("content", prompt) })
+        val baseUrl = (baseUrlOverride.takeIf { it.isNotBlank() } ?: apiKeyManager.getBaseUrl()).trimEnd('/')
+        val reasoningModel = isReasoningModel(effectiveModel)
+        // 推理模型（如 deepseek-reasoner / R1）的思维链与正文共享输出预算，8192 易在思考中途耗尽导致正文截断；
+        // 默认自动放宽至 16384，若中转站上限锁死 8192 返回 HTTP 400，则当场无缝回退 8192。
+        var budget = if (reasoningModel && maxTokens == DEFAULT_MAX_OUTPUT_TOKENS) {
+            REASONING_MAX_OUTPUT_TOKENS
+        } else {
+            maxTokens.coerceAtLeast(1)
         }
 
         return withContext(Dispatchers.IO) {
             try {
-                val accumulated = StringBuilder()
+                var accumulated = ""
                 var truncated = false
                 var round = 0
                 while (round < MAX_CONTINUATION_ROUNDS) {
+                    val messages = JSONArray().apply {
+                        put(JSONObject().apply { put("role", "system"); put("content", systemPrompt) })
+                        put(JSONObject().apply { put("role", "user"); put("content", prompt) })
+                        if (round > 0 && accumulated.isNotEmpty()) {
+                            put(JSONObject().apply {
+                                put("role", "assistant")
+                                put("content", buildContinuationAssistantWindow(accumulated))
+                            })
+                            put(JSONObject().apply {
+                                put("role", "user")
+                                put("content", CONTINUE_INSTRUCTION)
+                            })
+                        }
+                    }
+
                     val body = JSONObject().apply {
                         put("model", effectiveModel)
                         put("messages", messages)
@@ -174,31 +324,46 @@ class DeepSeekClient(
                         .post(body.toString().toRequestBody(jsonMediaType))
                         .build()
 
-                    val response = client.newCall(request).execute()
-                    val responseBody = response.body?.string() ?: ""
-                    if (!response.isSuccessful) {
-                        return@withContext Result.failure(Exception("API 错误 ${response.code}: $responseBody"))
+                    val (code, responseBody) = executeCancellable(request)
+                    if (code !in 200..299) {
+                        // 若推理模型因 max_tokens=16384 被兼容网关拒绝（400），自动降回 8192 原地重试本轮
+                        if (code == 400 && budget > DEFAULT_MAX_OUTPUT_TOKENS) {
+                            budget = DEFAULT_MAX_OUTPUT_TOKENS
+                            continue
+                        }
+                        return@withContext Result.failure(Exception("API 错误 $code: $responseBody"))
                     }
-                    val choice = JSONObject(responseBody).getJSONArray("choices").getJSONObject(0)
-                    val content = choice.getJSONObject("message").getString("content")
-                    accumulated.append(content)
+                    val rootJson = JSONObject(responseBody)
+                    val choices = rootJson.optJSONArray("choices")
+                    val choice = if (choices != null && choices.length() > 0) choices.optJSONObject(0) else null
+                    if (choice == null) {
+                        return@withContext Result.failure(Exception("API 返回无有效 choices"))
+                    }
+                    val msgObj = choice.optJSONObject("message")
+                    val content = if (msgObj == null || msgObj.isNull("content")) "" else msgObj.optString("content", "")
+                    val reasoning = if (msgObj == null || msgObj.isNull("reasoning_content")) "" else msgObj.optString("reasoning_content", "")
 
-                    // 只有明确因长度停下才续写；自然结束（stop / 无该字段）就此打住。
-                    if (choice.optString("finish_reason", "") != "length") {
+                    accumulated = if (round == 0) content else stitchContinuation(accumulated, content)
+
+                    val finishReason = choice.optString("finish_reason", "")
+                    if (finishReason != "length") {
                         truncated = false
                         break
                     }
                     truncated = true
-                    // 本轮一个字都没产出还报 length：模型不肯再写，再续也是空转。
-                    if (content.isEmpty() || round == MAX_CONTINUATION_ROUNDS - 1) break
+                    // 若整轮既无正文也无推理链产出，说明已无法继续推进
+                    if ((content.isEmpty() && reasoning.isEmpty()) || round == MAX_CONTINUATION_ROUNDS - 1) break
+                    // 若推理链占满了 8192 导致 content 为空，且尚未提升预算，则尝试提升预算重跑
+                    if (content.isEmpty() && reasoning.isNotEmpty() && round == 0 && budget < REASONING_MAX_OUTPUT_TOKENS) {
+                        budget = REASONING_MAX_OUTPUT_TOKENS
+                        continue
+                    }
+                    if (content.isEmpty()) break
                     round++
-                    messages.put(JSONObject().apply {
-                        put("role", "assistant")
-                        put("content", accumulated.toString().takeLast(CONTINUATION_TAIL_CHARS))
-                    })
-                    messages.put(JSONObject().apply { put("role", "user"); put("content", CONTINUE_INSTRUCTION) })
                 }
-                Result.success(Completion(accumulated.toString().trim(), truncated))
+                Result.success(Completion(accumulated.trim(), truncated))
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Result.failure(e)
             }
@@ -212,9 +377,8 @@ class DeepSeekClient(
      * Streaming chat completion. Invokes callbacks for each token.
      * For deepseek-reasoner, reasoning_content is delivered via onReasoningToken.
      *
-     * 撞上单次输出上限时自动续写：把已写内容作为 assistant 前缀回填后接着发下一轮，
-     * 新 token 继续追加到同一条回复上，调用方（UI）完全无感 —— 用户看到的就是一口气写完。
-     * 只有续写轮数用尽仍未写完时，才通过 onToken 追加一条 [TRUNCATION_NOTICE]。
+     * 撞上单次输出上限时自动续写：始终以干净的单对 `[assistant(已完成窗口), user(续写指令)]` 续接，
+     * 避免多轮叠加破坏上下文注意力。
      */
     fun streamChat(
         messages: List<ChatMessage>,
@@ -234,19 +398,30 @@ class DeepSeekClient(
         Thread {
             try {
                 val diag = StringBuilder()
-                val history = JSONArray().apply {
-                    put(JSONObject().apply { put("role", "system"); put("content", systemPrompt) })
-                    messages.forEach { msg ->
-                        put(JSONObject().apply {
-                            put("role", msg.role)
-                            put("content", msg.content)
-                        })
-                    }
-                }
                 val accumulated = StringBuilder()
                 var truncated = false
                 var round = 0
                 while (true) {
+                    val history = JSONArray().apply {
+                        put(JSONObject().apply { put("role", "system"); put("content", systemPrompt) })
+                        messages.forEach { msg ->
+                            put(JSONObject().apply {
+                                put("role", msg.role)
+                                put("content", msg.content)
+                            })
+                        }
+                        if (round > 0 && accumulated.isNotEmpty()) {
+                            put(JSONObject().apply {
+                                put("role", "assistant")
+                                put("content", buildContinuationAssistantWindow(accumulated.toString()))
+                            })
+                            put(JSONObject().apply {
+                                put("role", "user")
+                                put("content", CONTINUE_INSTRUCTION)
+                            })
+                        }
+                    }
+
                     diag.appendLine()
                     diag.appendLine("=== 第 ${round + 1} 轮请求 ===")
                     onDiagnostic?.invoke(diag.toString())
@@ -270,16 +445,10 @@ class DeepSeekClient(
                         break
                     }
                     truncated = true
-                    // 本轮一个字都没产出还报 length：模型不肯再写，再续也是空转
                     if (result.tokenCount == 0 || round >= MAX_CONTINUATION_ROUNDS - 1) break
 
                     round++
                     diag.appendLine("--- 撞上单次上限，自动续写第 ${round + 1} 轮 ---")
-                    history.put(JSONObject().apply {
-                        put("role", "assistant")
-                        put("content", accumulated.toString().takeLast(CONTINUATION_TAIL_CHARS))
-                    })
-                    history.put(JSONObject().apply { put("role", "user"); put("content", CONTINUE_INSTRUCTION) })
                 }
                 diag.appendLine(
                     "=== 流结束: 共 ${round + 1} 轮, 累计 ${accumulated.length} 字" +
@@ -308,31 +477,41 @@ class DeepSeekClient(
         diag: StringBuilder,
         onDiagnostic: ((String) -> Unit)?,
     ): StreamRound {
-        val body = JSONObject().apply {
-            put("model", apiKeyManager.getModel())
-            put("messages", history)
-            put("stream", true)
-            // 流式每轮的单轮预算。撞到这个数不是终点 —— 外层循环会自动续写。
-            put("max_tokens", DEFAULT_MAX_OUTPUT_TOKENS)
+        val currentModel = apiKeyManager.getModel()
+        val initialMaxTokens = if (isReasoningModel(currentModel)) REASONING_MAX_OUTPUT_TOKENS else DEFAULT_MAX_OUTPUT_TOKENS
+
+        fun executeStreamWithBudget(maxTokens: Int): okhttp3.Response {
+            val body = JSONObject().apply {
+                put("model", currentModel)
+                put("messages", history)
+                put("stream", true)
+                put("max_tokens", maxTokens)
+            }
+            val request = Request.Builder()
+                .url(chatUrl())
+                .header("Authorization", "Bearer $apiKey")
+                .header("Content-Type", "application/json")
+                .header("Accept", "text/event-stream")
+                .post(body.toString().toRequestBody(jsonMediaType))
+                .build()
+
+            diag.appendLine("URL: ${chatUrl()}")
+            diag.appendLine("Model: $currentModel (max_tokens=$maxTokens)")
+            diag.appendLine("Messages: ${history.length()}条 (含system)")
+            diag.appendLine("SystemPrompt: ${history.getJSONObject(0).optString("content").length}字")
+            diag.appendLine("Body: ${body.toString().length}字")
+            diag.appendLine("--- 发送请求中 ---")
+            onDiagnostic?.invoke(diag.toString())
+            return client.newCall(request).execute()
         }
 
-        val request = Request.Builder()
-            .url(chatUrl())
-            .header("Authorization", "Bearer $apiKey")
-            .header("Content-Type", "application/json")
-            .header("Accept", "text/event-stream")
-            .post(body.toString().toRequestBody(jsonMediaType))
-            .build()
-
-        diag.appendLine("URL: ${chatUrl()}")
-        diag.appendLine("Model: ${apiKeyManager.getModel()}")
-        diag.appendLine("Messages: ${history.length()}条 (含system)")
-        diag.appendLine("SystemPrompt: ${history.getJSONObject(0).optString("content").length}字")
-        diag.appendLine("Body: ${body.toString().length}字")
-        diag.appendLine("--- 发送请求中 ---")
-        onDiagnostic?.invoke(diag.toString())
-
-        val response = client.newCall(request).execute()
+        var response = executeStreamWithBudget(initialMaxTokens)
+        if (response.code == 400 && initialMaxTokens > DEFAULT_MAX_OUTPUT_TOKENS) {
+            response.close()
+            diag.appendLine("端点不支持 max_tokens=$initialMaxTokens，自动回退 $DEFAULT_MAX_OUTPUT_TOKENS 重试…")
+            onDiagnostic?.invoke(diag.toString())
+            response = executeStreamWithBudget(DEFAULT_MAX_OUTPUT_TOKENS)
+        }
 
         diag.appendLine("--- 响应 ---")
         diag.appendLine("HTTP状态: ${response.code}")

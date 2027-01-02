@@ -84,7 +84,9 @@ class MainActivity : ComponentActivity() {
         val bookId = intent?.getLongExtra("decompose_book_id", -1L) ?: -1L
         if (bookId > 0) {
             val bookType = intent?.getStringExtra("decompose_book_type") ?: "general"
-            pendingDecompose = bookId to bookType
+            pendingDecompose.value = bookId to bookType
+            intent?.removeExtra("decompose_book_id")
+            intent?.removeExtra("decompose_book_type")
         }
     }
 
@@ -96,8 +98,7 @@ class MainActivity : ComponentActivity() {
     companion object {
         private val webViewWarmedUp = AtomicBoolean(false)
 
-        @Volatile
-        var pendingDecompose: Pair<Long, String>? = null
+        val pendingDecompose = MutableStateFlow<Pair<Long, String>?>(null)
 
         /** 「打开方式」传入的待导入文件 Uri（BookshelfScreen 消费后置 null）。 */
         val importRequests = MutableStateFlow<Uri?>(null)
@@ -112,9 +113,14 @@ fun MainScreen() {
 
     // 从拆书通知栏进入：直接导航到拆书页
     LaunchedEffect(Unit) {
-        MainActivity.pendingDecompose?.let { (bookId, bookType) ->
-            MainActivity.pendingDecompose = null
-            navController.navigate(Screen.Decompose.createRoute(bookId, bookType))
+        MainActivity.pendingDecompose.collect { request ->
+            if (request != null) {
+                val (bookId, bookType) = request
+                navController.navigate(Screen.Decompose.createRoute(bookId, bookType)) {
+                    launchSingleTop = true
+                }
+                MainActivity.pendingDecompose.compareAndSet(request, null)
+            }
         }
     }
 

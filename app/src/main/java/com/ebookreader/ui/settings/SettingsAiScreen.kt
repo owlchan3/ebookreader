@@ -401,11 +401,9 @@ fun SettingsAiScreen(
     }
 
     if (showDecomposeTierSheet) {
-        val options = listOf(
-            Triple("compact", "极速导读 (L1)", "完整目录 + 语义/MMR 代表段抽样，2 次请求，省 85%–90% 费用"),
-            Triple("standard", "经济标准 (L2 · 默认)", "12k–16k 动态打包全覆盖 + 实体账本 + 2 次缓存对齐 Reduce"),
-            Triple("deep", "深度全析 (L2)", "动态打包全覆盖 + 卷级树状 Reduce + 人物小传/原句池/拓展阅读"),
-        )
+        val options = com.ebookreader.domain.model.AnalysisDepth.entries.map { depth ->
+            Triple(depth.key, if (depth.key == "standard") "通读（默认）" else depth.label, depth.description)
+        }
         AppBottomSheet(
             title = "默认拆书档位",
             archiveCode = "TIER",

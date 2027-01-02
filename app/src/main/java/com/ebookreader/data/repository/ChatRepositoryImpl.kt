@@ -57,22 +57,24 @@ class ChatRepositoryImpl(
     /** 序列化分块索引：阅读页与对话页都可能触发 ensureIndexed，delete+insert 非原子。 */
     private val indexMutex = Mutex()
 
-    /** 切分算法升级后，一次性清空旧索引，强制重新分块。 */
+    /** 切分算法升级后，一次性清空旧索引并压缩回收 SQLite 空间，防止升级后库文件翻倍。 */
     private suspend fun invalidateStaleIndex() {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val stored = prefs.getInt(VERSION_KEY, 0)
         if (stored != CHUNK_INDEX_VERSION) {
             bookChunkDao.deleteAllChunks()
+            runCatching { com.ebookreader.di.Injector.appDatabase().vacuum() }
             prefs.edit().putInt(VERSION_KEY, CHUNK_INDEX_VERSION).apply()
         }
     }
 
-    /** 嵌入模型升级后一次性清空旧向量，触发按需重新向量化。 */
+    /** 嵌入模型升级后一次性清空旧向量并压缩回收空间，触发按需重新向量化。 */
     private suspend fun invalidateStaleEmbeddings() {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val stored = prefs.getInt(EMBEDDING_VERSION_KEY, 0)
         if (stored != EMBEDDING_VERSION) {
             chunkEmbeddingDao.deleteAllEmbeddings()
+            runCatching { com.ebookreader.di.Injector.appDatabase().vacuum() }
             prefs.edit().putInt(EMBEDDING_VERSION_KEY, EMBEDDING_VERSION).apply()
         }
     }
@@ -171,7 +173,7 @@ class ChatRepositoryImpl(
         /** Overlap between consecutive chunks in characters. */
         private const val CHUNK_OVERLAP = 200
         /** 章节切分算法版本。改动切分逻辑时 +1，使已索引的书自动重建索引。 */
-        private const val CHUNK_INDEX_VERSION = 7
+        private const val CHUNK_INDEX_VERSION = 8
         private const val EMBEDDING_VERSION = 2
         private const val PREFS_NAME = "chunk_index_meta"
         private const val VERSION_KEY = "chunk_index_version"
@@ -193,23 +195,24 @@ class ChatRepositoryImpl(
                 return@withLock false // no re-index needed
             }
 
-            // Need to index: extract chapters (for EPUB, extract via TOC in 1 pass instead of 3x Jsoup.parse)
+            // Need to index: for EPUB, walk full OPF spine with TOC title mapping so orphan body
+            // chapters (e.g. SVG TOC title pages followed by body XHTMLs) are never dropped.
             Timber.i("Indexing book $bookId: ${book.title} (${book.format})")
-            val isEpubFile = file.extension.equals("epub", ignoreCase = true)
+            val isEpubFile = file.extension.equals("epub", ignoreCase = true) ||
+                EpubSpineChapterExtractor.isEpubZip(file)
             val rawChapters: List<Pair<String, String>> = if (isEpubFile) {
-                val byReadium = extractEpubChaptersByReadium(file)
-                val tocChapters = if (byReadium.isNotEmpty()) byReadium else extractEpubChaptersByToc(file)
-                val tocLength = tocChapters.sumOf { it.second.length }
-                if (tocChapters.isNotEmpty() && tocLength >= 500) {
-                    tocChapters
+                val bySpine = EpubSpineChapterExtractor.extractChapters(file)
+                val spineLength = bySpine.sumOf { it.second.length }
+                if (bySpine.isNotEmpty() && spineLength >= 100) {
+                    bySpine
                 } else {
                     val fullText = extractContent(file.path, book.format)
-                    if (fullText.isBlank() && tocChapters.isEmpty()) {
+                    if (fullText.isBlank() && bySpine.isEmpty()) {
                         Timber.w("Cannot index book $bookId: empty content")
                         return@withLock false
                     }
-                    if (tocChapters.isNotEmpty() && (fullText.isBlank() || tocLength >= fullText.length / 2)) {
-                        tocChapters
+                    if (bySpine.isNotEmpty() && spineLength >= fullText.length / 2) {
+                        bySpine
                     } else {
                         listOf("" to fullText)
                     }
@@ -683,7 +686,7 @@ class ChatRepositoryImpl(
         if (!file.exists()) return ""
         val actualExt = file.extension.lowercase()
         val format = when {
-            actualExt == "epub" -> "EPUB"
+            actualExt == "epub" || EpubSpineChapterExtractor.isEpubZip(file) -> "EPUB"
             actualExt == "pdf" -> "PDF"
             actualExt == "txt" -> "TXT"
             else -> storedFormat.uppercase()
@@ -866,20 +869,7 @@ class ChatRepositoryImpl(
 
     private fun extractEpub(file: File): String {
         try {
-            var spineText = ""
-            val opfContent = readOpfFromEpub(file)
-            if (opfContent != null) {
-                val opfDir = extractOpfDir(opfContent.first)
-                val xml = opfContent.second
-                val items = parseManifest(xml)
-                val spineIds = parseSpine(xml)
-                if (spineIds.isNotEmpty()) {
-                    val spineHrefs = spineIds.mapNotNull { items[it] }
-                    spineText = readSpineTexts(file, opfDir, spineHrefs)
-                }
-            }
-            // 仅当主路 spine 正文为空或疑似只命中封面/版权页（<200 字）时才走全量 HTML 兜底，
-            // 避免正常 EPUB 无条件重复 Jsoup.parse 全书第二遍。
+            val spineText = EpubSpineChapterExtractor.extractFullText(file)
             if (spineText.length >= 200) return spineText
             val fallback = extractEpubAllHtml(file)
             if (fallback.length > spineText.length) return fallback
@@ -1000,7 +990,7 @@ class ChatRepositoryImpl(
         }
         val sb = StringBuilder()
         for ((_, html) in htmlFiles.sortedBy { it.first }) {
-            val text = Jsoup.parse(html).text()
+            val text = EpubSpineChapterExtractor.extractBodyText(html)
             if (text.isNotBlank()) {
                 if (sb.isNotEmpty()) sb.append("\n\n")
                 sb.append(text)
@@ -1028,7 +1018,7 @@ class ChatRepositoryImpl(
             try {
                 for (link in publication.readingOrder) {
                     val bytes = publication.get(link)?.read()?.getOrElse { continue } ?: continue
-                    val text = Jsoup.parse(String(bytes, Charsets.UTF_8)).text().trim()
+                    val text = EpubSpineChapterExtractor.extractBodyText(String(bytes, Charsets.UTF_8))
                     if (text.isNotBlank()) {
                         if (sb.isNotEmpty()) sb.append("\n\n")
                         sb.append(text)
@@ -1057,14 +1047,17 @@ class ChatRepositoryImpl(
             else -> format.uppercase()
         }
         if (actualFormat == "EPUB") {
-            // 优先用 Readium 读 EPUB 导航（与阅读器目录完全一致）
+            val bySpine = EpubSpineChapterExtractor.extractChapters(file)
+            if (bySpine.isNotEmpty()) {
+                val spineLength = bySpine.sumOf { it.second.length }
+                if (fullText.isBlank() || spineLength >= fullText.length / 2) {
+                    return bySpine
+                }
+            }
+            // 优先用 Readium 读 EPUB 导航兜底
             val byReadium = extractEpubChaptersByReadium(file)
-            // 手动解析导航兜底（同样读目录，不用正则反推）
             val byToc = if (byReadium.isEmpty()) extractEpubChaptersByToc(file) else emptyList()
             val tocChapters = byReadium.ifEmpty { byToc }
-            // 目录可能只指向固定版式图片页/版权页，正文在目录未引用的「孤儿」文件里
-            // （混排 EPUB 常见：正文 xhtml 不在 nav/toc 中）。此时按目录切分几乎抽不到正文，
-            // 关键词会只剩出版社信息。若目录抽取总字数不足全文一半，回退用全文。
             if (tocChapters.isNotEmpty()) {
                 val tocLength = tocChapters.sumOf { it.second.length }
                 if (fullText.isNotBlank() && tocLength < fullText.length / 2) {

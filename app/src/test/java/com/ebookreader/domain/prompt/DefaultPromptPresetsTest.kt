@@ -37,24 +37,23 @@ class DefaultPromptPresetsTest {
     }
 
     @Test
-    fun coreTemplates_renderEquivalentToLegacyHardcodedPrompts() {
+    fun coreTemplates_renderWithPlainGenreParameters() {
         val mapDeep = DecomposePrompts.mapPrompt("webnovel", "deep")
-        assertTrue(mapDeep.contains("剧情发展、关键事件、出场人物、爽点与伏笔"))
-        assertTrue(mapDeep.contains("【梗概】控制在 300 字以内"))
+        assertTrue(mapDeep.contains("具体情节推进与因果"))
+        assertTrue(mapDeep.contains("伏笔细节"))
+        assertTrue(mapDeep.contains("【梗概】控制在 360 字以内"))
         assertTrue(mapDeep.contains("【关键事件】"))
         assertTrue(mapDeep.contains("【人物】"))
 
         val mapCompact = DecomposePrompts.mapPrompt("webnovel", "compact")
         assertEquals(
-            "请根据以下这一章的开头内容，用中文写一句话粗纲（大致概括本章内容）。控制在 60 字以内，直接输出。",
+            "请根据以下这一章的开头内容，用中文写一句话粗纲（大致概括本章内容）。控制在 100 字以内，直接输出。",
             mapCompact,
         )
 
         val summary = DecomposePrompts.bookSummaryPrompt("stem", "standard")
-        assertEquals(
-            "以下是这本书各章的梗概。请用中文总结全书：知识框架、核心概念体系、学习方法。可结合相关学科背景知识补充。控制在 500 字以内，直接输出总结。",
-            summary,
-        )
+        assertTrue(summary.contains("问题域与知识框架（理工与医学）"))
+        assertTrue(summary.contains("2400"))
 
         val expand = DefaultPromptPresets.findById(PromptKeys.CHAT_RAG_EXPAND_QUERY)
         assertNotNull(expand)
