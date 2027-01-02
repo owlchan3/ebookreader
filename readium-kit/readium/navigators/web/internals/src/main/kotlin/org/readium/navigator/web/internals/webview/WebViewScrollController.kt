@@ -27,6 +27,8 @@ import org.readium.r2.shared.ExperimentalReadiumApi
 public class WebViewScrollController(
     private val webView: RelaxedWebView,
 ) : Scrollable2DState by DefaultScrollable2DState({ webView.scrollBy(it) }) {
+    public fun controls(view: RelaxedWebView): Boolean = webView === view
+
     public val scrollX: Int
         get() = webView.scrollX
 
@@ -38,6 +40,16 @@ public class WebViewScrollController(
 
     public val maxScrollY: Int
         get() = webView.maxScrollY
+
+    public val horizontalLayoutReady: Boolean
+        get() = webView.isAttachedToWindow && webView.width > 0 && !webView.isLayoutRequested
+
+    public fun cancelPageAnimation() {
+        activeAnimator?.cancel()
+    }
+
+    public val pageAnimationRunning: Boolean
+        get() = activeAnimator?.isRunning == true
 
     private var activeAnimator: ValueAnimator? = null
     private var animatedTargetX: Int = 0

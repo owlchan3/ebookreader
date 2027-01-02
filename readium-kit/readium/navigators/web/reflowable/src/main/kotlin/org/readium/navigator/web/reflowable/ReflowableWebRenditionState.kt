@@ -13,6 +13,7 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.MutatePriority
 import androidx.compose.foundation.MutatorMutex
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.runtime.MutableState
@@ -33,6 +34,7 @@ import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.persistentMapOf
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -125,14 +127,9 @@ public class ReflowableWebRenditionState internal constructor(
         publication.getResourceLocations(
             destinationIndex = indexedInitialLocation.index,
             destinationLocation = indexedInitialLocation.location.toResourceLocation()
-        ).zip(publication.readingOrder.items)
-            .mapIndexed { index, (location, item) ->
-                ReflowableResourceState(
-                    index = index,
-                    href = item.href,
-                    initialLocation = location
-                )
-            }
+        ).mapIndexed { index, location ->
+            ReflowableResourceState(index, location)
+        }
 
     private val fontFamilyDeclarations: List<FontFamilyDeclaration> =
         buildList {
@@ -238,7 +235,7 @@ public class ReflowableWebRenditionState internal constructor(
         val indexedVisibleItems = pagerState.layoutInfo.visiblePagesInfo
             .map { it.index to publication.readingOrder[it.index] }
 
-        check(indexedVisibleItems.isNotEmpty())
+        if (indexedVisibleItems.isEmpty()) return null
 
         val progressions = indexedVisibleItems
             .mapNotNull { (index, _) -> resourceStates[index].progressionRange }
@@ -477,10 +474,9 @@ internal class ReflowableNavigationDelegate(
                     val resourceLocations = publication.getResourceLocations(destIndex, destLocation)
 
                     fun cleanUp() {
-                        resourceStates.zip(resourceLocations)
-                            .forEach { (state, location) ->
-                                state.cancelPendingLocation(location)
-                            }
+                        resourceStates.forEachIndexed { index, state ->
+                            state.cancelPendingLocation(resourceLocations[index])
+                        }
                     }
 
                     try {
@@ -495,13 +491,12 @@ internal class ReflowableNavigationDelegate(
                                 continuation.invokeOnCancellation {
                                     cleanUp()
                                 }
-                                resourceStates.zip(resourceLocations)
-                                    .forEach { (state, location) ->
-                                        state.go(
-                                            location = location,
-                                            continuation = continuation.takeIf { state === resourceStates[destIndex] }
-                                        )
-                                    }
+                                resourceStates.forEachIndexed { index, state ->
+                                    state.go(
+                                        location = resourceLocations[index],
+                                        continuation = continuation.takeIf { index == destIndex }
+                                    )
+                                }
                             }
                         }
                     } catch (e: Exception) { // Mainly for CancellationException
@@ -531,39 +526,63 @@ internal class ReflowableNavigationDelegate(
             return scrollController.canMoveBackward()
         }
 
-    override suspend fun moveForward() {
-        coroutineScope {
-            navigatorMutex.tryMutate {
-                val currentResourceState = resourceStates[pagerState.currentPage]
-                val scrollController = currentResourceState.scrollController.value
-                if (scrollController != null && scrollController.canMoveForward()) {
-                    scrollController.moveForward()
-                } else if (pagerState.currentPage < publication.readingOrder.items.size - 1) {
-                    // scrollController 为空（当前章节资源尚未就绪）时仍允许跳到下一章，
-                    // 避免跳转后翻页被永久禁用。
-                    pagerState.animateScrollToPage(
-                        page = pagerState.currentPage + 1,
-                        animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
-                    )
-                }
-            }
-        }
-    }
+    override suspend fun moveForward() = moveByTap(forward = true)
 
-    override suspend fun moveBackward() {
+    override suspend fun moveBackward() = moveByTap(forward = false)
+
+    private suspend fun moveByTap(forward: Boolean) {
         coroutineScope {
             navigatorMutex.tryMutate {
-                val currentResourceState = resourceStates[pagerState.currentPage]
-                val scrollController = currentResourceState.scrollController.value
-                if (scrollController != null && scrollController.canMoveBackward()) {
-                    scrollController.moveBackward()
-                } else if (pagerState.currentPage > 0) {
-                    // scrollController 为空（当前章节资源尚未就绪）时仍允许跳到上一章，
-                    // 避免跳转后翻页被永久禁用。
-                    pagerState.animateScrollToPage(
-                        page = pagerState.currentPage - 1,
-                        animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
-                    )
+                val page = pagerState.currentPage
+                val resource = resourceStates[page]
+                val paginated = !overflow.scroll && overflow.orientation == Orientation.Horizontal
+                val guard = PageTapGuard()
+                var initial = resource.scrollController.value
+                repeat(17) {
+                    if (pagerState.currentPage != page || (paginated && pagerState.isScrollInProgress)) {
+                        return@tryMutate
+                    }
+                    val controller = resource.scrollController.value
+                    if (initial == null) initial = controller
+                    if (paginated && initial !== controller) return@tryMutate
+                    val canMove = controller != null && if (forward) {
+                        controller.canMoveForward()
+                    } else {
+                        controller.canMoveBackward()
+                    }
+                    val action = when {
+                        !paginated -> if (canMove) PageTapGuard.Action.MOVE else PageTapGuard.Action.CROSS
+                        controller == null -> PageTapGuard.Action.WAIT
+                        else -> {
+                            val right = forward == (overflow.readingProgression.toLayoutDirection() == LayoutDirection.Ltr)
+                            val range = controller.maxScrollX
+                            guard.decide(
+                                ready = controller.horizontalLayoutReady && resource.pageTurnReady,
+                                canMove = canMove,
+                                animating = controller.pageAnimationRunning,
+                                range = range,
+                                distanceToEdge = if (right) range - controller.scrollX else controller.scrollX,
+                            )
+                        }
+                    }
+                    when (action) {
+                        PageTapGuard.Action.WAIT -> delay(16)
+                        PageTapGuard.Action.IGNORE -> return@tryMutate
+                        PageTapGuard.Action.MOVE -> {
+                            if (forward) controller?.moveForward() else controller?.moveBackward()
+                            return@tryMutate
+                        }
+                        PageTapGuard.Action.CROSS -> {
+                            val target = if (forward) page + 1 else page - 1
+                            if (target in resourceStates.indices) {
+                                pagerState.animateScrollToPage(
+                                    page = target,
+                                    animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
+                                )
+                            }
+                            return@tryMutate
+                        }
+                    }
                 }
             }
         }
@@ -703,12 +722,13 @@ private fun ReflowableWebPublication.getResourceLocations(
     destinationIndex: Int,
     destinationLocation: ReflowableResourceLocation,
 ): List<ReflowableResourceLocation> {
+    // Share edge values within this jump only. Cancellation checks their identity.
+    val end = ReflowableResourceLocation.Progression(Progression(1.0)!!)
+    val start = ReflowableResourceLocation.Progression(Progression(0.0)!!)
     return List(readingOrder.items.size) { index ->
         when {
-            index < destinationIndex ->
-                ReflowableResourceLocation.Progression(Progression(1.0)!!)
-            index > destinationIndex ->
-                ReflowableResourceLocation.Progression(Progression(0.0)!!)
+            index < destinationIndex -> end
+            index > destinationIndex -> start
             else ->
                 destinationLocation
         }

@@ -21,22 +21,23 @@ import org.readium.navigator.common.Progression
 import org.readium.navigator.web.internals.pager.PageScrollState
 import org.readium.navigator.web.internals.webview.WebViewScrollController
 import org.readium.r2.shared.ExperimentalReadiumApi
-import org.readium.r2.shared.util.Url
 import timber.log.Timber
 
 @Stable
 internal class ReflowableResourceState(
     val index: Int,
-    val href: Url,
     initialLocation: ReflowableResourceLocation,
 ) : PageScrollState {
 
     private var pendingGoMutable by mutableStateOf<PendingGo?>(PendingGo(initialLocation))
 
-    private var lastComputedProgressionRange: ClosedRange<Progression>? = null
+    val pendingGo: PendingGo? get() = pendingGoMutable
 
-    val pendingLocation: ReflowableResourceLocation? get() =
-        pendingGoMutable?.location
+    var positionSettled: Boolean = false
+
+    override val pageTurnReady: Boolean get() = positionSettled && pendingGoMutable == null
+
+    private var lastComputedProgressionRange: ClosedRange<Progression>? = null
 
     val progressionRange: ClosedRange<Progression>? get() =
         lastComputedProgressionRange
@@ -53,7 +54,7 @@ internal class ReflowableResourceState(
         location: ReflowableResourceLocation,
     ) {
         pendingGoMutable?.let { pendingGoMutable ->
-            if (pendingGoMutable.location == location) {
+            if (pendingGoMutable.location === location) {
                 this.pendingGoMutable = null
                 pendingGoMutable.continuation?.resume(Unit)
             }
@@ -61,23 +62,18 @@ internal class ReflowableResourceState(
     }
 
     fun acknowledgePendingLocation(
-        location: ReflowableResourceLocation,
+        request: PendingGo,
         orientation: Orientation,
         direction: LayoutDirection,
     ) {
-        val pendingGoNow = pendingGoMutable
-        if (location != pendingGoNow?.location) {
-            return
+        if (request !== pendingGoMutable) return
+        if (!updateProgression(orientation, direction)) {
+            // Retain the destination for recreation even if the native range is transiently invalid.
+            (request.location as? ReflowableResourceLocation.Progression)?.let { currentProgression = it.value }
         }
-        pendingGoMutable = if (updateProgression(orientation, direction)) {
-            null
-        } else {
-            pendingGoNow.copy(continuation = null)
-        }
-
-        // Resume the call even in case of failed progression update because it's not
-        // clear when the progression will be updated again.
-        pendingGoNow.continuation?.resume(Unit)
+        positionSettled = true
+        pendingGoMutable = null
+        request.continuation?.resume(Unit)
     }
 
     fun updateProgression(
@@ -131,7 +127,7 @@ internal sealed interface ReflowableResourceLocation {
     ) : ReflowableResourceLocation
 }
 
-internal data class PendingGo(
+internal class PendingGo(
     val location: ReflowableResourceLocation,
     val continuation: Continuation<Unit>? = null,
 )

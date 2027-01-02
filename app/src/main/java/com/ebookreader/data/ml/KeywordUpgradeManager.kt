@@ -24,8 +24,8 @@ class KeywordUpgradeManager(
     private val ioScope: CoroutineScope,
 ) {
     companion object {
-        /** 当前关键词算法版本（v2 = Stage R0 亚线性 TF + 分块分布度 + 比例 MMR + 平滑权重映射）。 */
-        const val CURRENT_VERSION = 2
+        /** 当前关键词算法版本（v3 = 修复混排 EPUB 孤儿正文漏索引后重算受影响书籍词云）。 */
+        const val CURRENT_VERSION = 3
     }
 
     private val runMutex = Mutex()

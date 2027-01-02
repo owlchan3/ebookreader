@@ -196,81 +196,14 @@ internal fun ReflowableResource(
                 documentStateApi?.let { documentStateApi ->
                     documentStateApi.listener = DelegatingDocumentApiListener(
                         onDocumentLoadedAndSizedDelegate = {
-                            Timber.d("resource ${resourceState.index} onDocumentLoadedAndResized")
-                            // The document is loaded and sized; show it and settle the position.
-                            // The scroll controller is created earlier in onCreated so it is never
-                            // null even if this signal stalls (see the note there).
-                            documentSized.value = true
-                            // Settle the position only after Chromium's native scroll range in the
-                            // reading direction is final. The JS "sized" signal fires before the
-                            // native computeHorizontalScrollRange()/computeVerticalScrollRange()
-                            // catches up, and a move to a saved progression would then clamp to
-                            // scroll 0 (first page). Poll briefly until the range is non-zero.
-                            scope.launch {
-                                val controller = resourceState.scrollController.value
-                                // EBookReader patch (模块 F/G)：仅当需要跳往非章首位置（progression > 0 或锚点）时，
-                                // 才短轮询等待 maxScrollX/Y > 0；单页章（如诗集一章一页）与章首目标 maxScroll 恒为 0，
-                                // 跳过轮询可直接 0ms 撤除占位遮罩，消除 1.5–2s 白屏等待。
-                                val targetProgression = when (val pending = resourceState.pendingLocation) {
-                                    is ReflowableResourceLocation.Progression -> pending.value.value
-                                    null -> resourceState.currentProgression?.value ?: 0.0
-                                    else -> 1.0
-                                }
-                                if (controller != null && targetProgression > 0.001) {
-                                    val deadline = System.currentTimeMillis() + 600
-                                    while (System.currentTimeMillis() < deadline) {
-                                        val ready = when (orientation) {
-                                            Orientation.Vertical -> controller.maxScrollY > 0
-                                            Orientation.Horizontal -> controller.maxScrollX > 0
-                                        }
-                                        if (ready) break
-                                        delay(16)
-                                    }
-                                }
-                                val scrollController = resourceState.scrollController.value
-                                    ?: return@launch
-                                when (val pending = resourceState.pendingLocation) {
-                                    is ReflowableResourceLocation.HtmlId,
-                                    is ReflowableResourceLocation.CssSelector,
-                                    is ReflowableResourceLocation.TextAnchor,
-                                    -> {
-                                        // Wait for the MoveApi
-                                    }
-                                    is ReflowableResourceLocation.Progression -> {
-                                        scrollController.moveToProgression(
-                                            progression = pending.value.value,
-                                            snap = !scroll,
-                                            orientation = orientation,
-                                            direction = layoutDirection
-                                        )
-                                        resourceState.acknowledgePendingLocation(
-                                            location = pending,
-                                            orientation = orientation,
-                                            direction = layoutDirection
-                                        )
-                                        onLocationChange()
-                                        showPlaceholder.value = false
-                                    }
-                                    null -> {
-                                        scrollController.moveToProgression(
-                                            progression = resourceState.currentProgression!!.value,
-                                            snap = !scroll,
-                                            orientation = orientation,
-                                            direction = layoutDirection
-                                        )
-
-                                        resourceState.updateProgression(
-                                            orientation = orientation,
-                                            direction = layoutDirection
-                                        )
-                                        onLocationChange()
-                                        showPlaceholder.value = false
-                                    }
-                                }
+                            if (resourceState.scrollController.value?.controls(webView) == true) {
+                                documentSized.value = true
                             }
                         },
                         onDocumentResizedDelegate = {
-                            Timber.d("resource ${resourceState.index} onDocumentResized")
+                            if (resourceState.scrollController.value?.controls(webView) != true ||
+                                !resourceState.pageTurnReady
+                            ) return@DelegatingDocumentApiListener
                             resourceState.updateProgression(
                                 orientation = orientation,
                                 direction = layoutDirection
@@ -284,72 +217,70 @@ internal fun ReflowableResource(
 
         val density = LocalDensity.current
 
-        LaunchedEffect(moveApi, resourceState.scrollController.value) {
-            moveApi?.let { moveApi ->
-                resourceState.scrollController.value?.let { scrollController ->
-                    snapshotFlow {
-                        resourceState.pendingLocation
-                    }.onEach { pendingLocation ->
-                        pendingLocation?.let {
-                            // 文档尺寸就绪前不要消费初始位置：此时原生滚动范围未就绪，
-                            // moveToProgression 会被钳制到 scroll 0（第一页），保存的进度就此丢失。
-                            // 初始位置交由 onDocumentLoadedAndSizedDelegate 在尺寸就绪后统一落位。
-                            if (!documentSized.value) return@let
-                            showPlaceholder.value = true
+        // Sizing and the JS move API may arrive in either order. Only one effect
+        // owns the landing, including after a fast jump back to a recycled chapter.
+        val view = webViewState.webView
+        val controller = resourceState.scrollController.value
+        val request = resourceState.pendingGo
+        val target = request?.location
+        val needsAnchor = target != null && target !is ReflowableResourceLocation.Progression
+        val anchorApi = if (needsAnchor) moveApi else null
+        val sizingTimeout = remember(view) { mutableStateOf(false) }
+        val sized = documentSized.value || sizingTimeout.value
+        val canLocate = !needsAnchor || anchorApi != null || sizingTimeout.value
+        LaunchedEffect(view, controller, request, sized, canLocate, anchorApi, orientation, layoutDirection, scroll) {
+            if (view == null || controller == null || !controller.controls(view) || !sized || !canLocate) {
+                return@LaunchedEffect
+            }
+            if (request == null && resourceState.positionSettled) return@LaunchedEffect
 
-                            when (pendingLocation) {
-                                is ReflowableResourceLocation.Progression -> {
-                                    scrollController.moveToProgression(
-                                        progression = pendingLocation.value.value,
-                                        snap = !scroll,
-                                        orientation = orientation,
-                                        direction = layoutDirection
-                                    )
-                                }
-                                else -> {
-                                    val offset = when (pendingLocation) {
-                                        is ReflowableResourceLocation.CssSelector -> {
-                                            moveApi.getOffsetForLocation(
-                                                progression = null,
-                                                cssSelector = pendingLocation.value,
-                                                orientation = orientation
-                                            )
-                                        }
-                                        is ReflowableResourceLocation.TextAnchor -> {
-                                            moveApi.getOffsetForLocation(
-                                                progression = null,
-                                                textAnchor = pendingLocation.value,
-                                                orientation = orientation
-                                            )
-                                        }
-                                        is ReflowableResourceLocation.HtmlId -> {
-                                            moveApi.getOffsetForLocation(
-                                                progression = null,
-                                                htmlId = pendingLocation.value,
-                                                orientation = orientation
-                                            )
-                                        }
-                                    }
-                                    offset?.let { offset ->
-                                        scrollController.moveToOffset(
-                                            offset = with(density) { offset.dp.roundToPx() },
-                                            snap = !scroll,
-                                            orientation = orientation,
-                                        )
-                                    }
-                                }
-                            }
-                            resourceState.acknowledgePendingLocation(
-                                location = pendingLocation,
-                                orientation = orientation,
-                                direction = layoutDirection
-                            )
-                            onLocationChange()
-                            if (documentSized.value) showPlaceholder.value = false
-                        }
-                    }.launchIn(this)
+            fun stillCurrent(): Boolean =
+                resourceState.scrollController.value === controller && resourceState.pendingGo === request
+
+            if (!stillCurrent()) return@LaunchedEffect
+            controller.cancelPageAnimation()
+            val progression = when (target) {
+                is ReflowableResourceLocation.Progression -> target.value.value
+                null -> resourceState.currentProgression?.value ?: 0.0
+                else -> 1.0
+            }
+            // Chromium's native range can lag the JS sized event. Do not delay a chapter start.
+            if (progression > 0.001 || view.width == 0 || view.height == 0) {
+                val deadline = android.os.SystemClock.uptimeMillis() + 600
+                while (android.os.SystemClock.uptimeMillis() < deadline) {
+                    val range = if (orientation == Orientation.Horizontal) controller.maxScrollX else controller.maxScrollY
+                    if (view.width > 0 && view.height > 0 && (progression <= 0.001 || range > 0)) break
+                    delay(16)
+                    if (!stillCurrent()) return@LaunchedEffect
                 }
             }
+            if (!needsAnchor) {
+                controller.moveToProgression(progression, snap = !scroll, orientation = orientation, direction = layoutDirection)
+            } else if (anchorApi != null) {
+                val offset = anchorApi.getOffsetForLocation(
+                    htmlId = (target as? ReflowableResourceLocation.HtmlId)?.value,
+                    cssSelector = (target as? ReflowableResourceLocation.CssSelector)?.value,
+                    textAnchor = (target as? ReflowableResourceLocation.TextAnchor)?.value,
+                    orientation = orientation
+                )
+                if (!stillCurrent()) return@LaunchedEffect
+                if (offset != null) {
+                    controller.moveToOffset(
+                        offset = with(density) { offset.dp.roundToPx() },
+                        snap = !scroll,
+                        orientation = orientation,
+                    )
+                }
+            }
+            if (!stillCurrent()) return@LaunchedEffect
+            if (request != null) {
+                resourceState.acknowledgePendingLocation(request, orientation, layoutDirection)
+            } else {
+                resourceState.positionSettled = true
+                resourceState.updateProgression(orientation, layoutDirection)
+            }
+            onLocationChange()
+            showPlaceholder.value = false
         }
 
         LaunchedEffect(gesturesApi, selectionListenerApi, onTap, onLinkActivated, padding) {
@@ -368,6 +299,9 @@ internal fun ReflowableResource(
 
                     gesturesApi.listener = DelegatingGesturesListener(
                         onTapDelegate = { offset ->
+                            if (view == null || resourceState.scrollController.value?.controls(view) != true) {
+                                return@DelegatingGesturesListener
+                            }
                             // An on-going (programmatic) selection: this tap dismisses it. Native
                             // selection is disabled, so we must clear the selection ourselves and
                             // swallow the tap (otherwise it would also toggle the reader UI).
@@ -485,6 +419,8 @@ internal fun ReflowableResource(
         LaunchedEffect(webViewState.webView) {
             webViewState.webView?.let {
                 delay(1500)
+                // A throttled JS callback must not leave a visible chapter permanently unturnable.
+                sizingTimeout.value = true
                 if (showPlaceholder.value) {
                     Timber.d("resource ${resourceState.index} placeholder fallback (timeout)")
                     showPlaceholder.value = false
@@ -538,9 +474,14 @@ internal fun ReflowableResource(
                     // consumeInWebview swallows every swipe — the chapter can neither turn pages nor
                     // scroll (a permanent black screen). The controller reads its scroll ranges
                     // lazily, so building it before the document is sized is safe.
-                    resourceState.scrollController.value = WebViewScrollController(webview)
-                    webview.setOnScrollChangeListener { view, scrollX, scrollY, oldScrollX, oldScrollY ->
-                        resourceState.updateProgression(orientation, layoutDirection)
+                    val owner = WebViewScrollController(webview)
+                    resourceState.positionSettled = false
+                    resourceState.scrollController.value = owner
+                    webview.setOnScrollChangeListener { _, _, _, _, _ ->
+                        if (resourceState.scrollController.value !== owner || !resourceState.pageTurnReady) {
+                            return@setOnScrollChangeListener
+                        }
+                        resourceState.updateProgression(orientationRef, layoutDirection)
                         onLocationChange()
                     }
                     // Prevents vertical scrolling towards blank space.
@@ -550,8 +491,14 @@ internal fun ReflowableResource(
                             event.action == MotionEvent.ACTION_MOVE
                     }
                 },
-                onDispose = {
-                    resourceState.scrollController.value = null
+                onDispose = { released ->
+                    released.setOnScrollChangeListener(null)
+                    val owner = resourceState.scrollController.value
+                    if (owner?.controls(released) == true) {
+                        owner.cancelPageAnimation()
+                        resourceState.positionSettled = false
+                        resourceState.scrollController.value = null
+                    }
                     Timber.d("resource ${resourceState.index} disposed")
                 }
             )

@@ -17,6 +17,7 @@ import com.ebookreader.data.local.entity.DailyReadingSessionEntity
 import com.ebookreader.data.dictionary.DictionaryService
 import com.ebookreader.data.importer.BookImporter
 import com.ebookreader.data.importer.EpubChapterSplitter
+import com.ebookreader.data.importer.EpubChineseConverter
 import com.github.houbb.opencc4j.util.ZhConverterUtil
 import com.ebookreader.data.network.ApiKeyManager
 import com.ebookreader.di.Injector
@@ -65,6 +66,7 @@ import org.readium.navigator.web.reflowable.preferences.ReflowableWebPreferences
 import org.readium.r2.navigator.preferences.ReadingProgression
 import org.readium.r2.shared.ExperimentalReadiumApi
 import org.readium.navigator.common.Decoration
+import org.readium.navigator.common.HtmlId
 import org.readium.navigator.common.Progression
 import org.readium.navigator.common.TextAnchor
 import org.readium.navigator.common.TextQuote
@@ -79,6 +81,7 @@ import org.readium.r2.shared.publication.Publication
 import org.readium.r2.shared.publication.services.search.SearchIterator
 import org.readium.r2.shared.publication.services.search.search
 import org.readium.r2.shared.publication.services.positionsByReadingOrder
+import org.readium.r2.shared.util.Language
 import org.readium.r2.shared.util.Url
 import org.readium.r2.shared.util.asset.AssetRetriever
 import org.readium.r2.shared.util.getOrElse
@@ -320,7 +323,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
     private var bgIndexBookId: Long = -1L
     private var bgIndexStarted: Boolean = false
 
-    fun loadBook(bookId: Long) {
+    fun loadBook(bookId: Long, targetChapter: String = "", onFeedback: (String) -> Unit = {}) {
         if (loadedBookId == bookId) return // Already loaded, skip re-initialization
         loadedBookId = bookId
         _returnReadingAnchor.value = null
@@ -334,7 +337,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                 .getString("reader_conversion_$bookId", "none") ?: "none"
             readingStartTime = System.currentTimeMillis()
             if (b != null) {
-                openPublication(b)
+                openPublication(b, targetChapter, onFeedback)
             }
         }
         viewModelScope.launch {
@@ -346,9 +349,8 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                 refreshDecorations()
             }
         }
-        // 延迟 3s 后再在低优先级后台执行分块与向量化，避免开书瞬间抢占首屏 CPU/IO 与 SQLite 写锁；
-        // 若用户提前点开阅读内 AI 浮层，由 prioritizeIndexing() 取消延迟立即执行。
-        scheduleBackgroundIndexing(bookId, delayMs = 3_000L)
+        // 不再在开书时无条件后台全量建块与向量化：仅当用户主动打开阅读内 AI 浮层（prioritizeIndexing）、
+        // 进入 AI 全书问答或发起 AI 拆书时按需生成，避免单纯阅读就把 SQLite 撑大数百 MB。
     }
 
     /** 用户主动展开阅读器 AI 浮层时调用：若后台索引仍在延迟等待中，立即取消延迟优先启动。 */
@@ -376,7 +378,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    private suspend fun openPublication(book: Book) {
+    private suspend fun openPublication(book: Book, targetChapter: String, onFeedback: (String) -> Unit) {
         _uiState.value = ReaderUiState.Loading
         val app = getApplication<Application>()
 
@@ -416,6 +418,15 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                     }
                 }
 
+                // EPUB：先对原书执行幂等轻量清洗（补齐尾部残留清理与 body 背景图高度防塌陷），
+                // 再决定是否生成繁简转换副本，确保原版与繁简副本均生效。
+                if (actualPath.endsWith(".epub", ignoreCase = true)) {
+                    val srcFile = File(actualPath)
+                    if (srcFile.exists()) {
+                        BookImporter(app).ensureEpubTrailingStripped(srcFile)
+                    }
+                }
+
                 // 繁简转换：若启用，先生成（或复用）转换后的 EPUB 副本，再打开该副本。
                 val convMode = _chineseConversion.value
                 if ((convMode == "t2s" || convMode == "s2t") && actualPath.endsWith(".epub", ignoreCase = true)) {
@@ -426,11 +437,6 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
 
                 val file = File(actualPath)
                 if (!file.exists()) return@withContext OpenResult.Error("文件不存在")
-
-                // EPUB：打开前确保 `</html>` 之后的残留内容已被清除（旧版导入的书籍首次打开自动处理一次）。
-                if (actualPath.endsWith(".epub", ignoreCase = true)) {
-                    BookImporter(app).ensureEpubTrailingStripped(file)
-                }
 
                 val url = file.toUrl(isDirectory = false)
                 val assetRetriever = AssetRetriever(app.contentResolver, httpClient)
@@ -559,6 +565,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                 if (result.isPdf) {
                     timeoutJob.cancel()
                     pdfPageCount = result.totalPages
+                    if (targetChapter.isNotBlank()) onFeedback("PDF 暂不支持按章节名精确跳转")
                     _pdfPage.value = result.initialPage
                     _uiState.value = ReaderUiState.PdfReady(publication, result.filePath)
                     return
@@ -583,9 +590,19 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                 if (factory != null) {
                     val prefs = buildPreferences()
                     _preferences.value = prefs
+                    // 从分析页进书时直接创建目标章，避免先加载原位置及其邻章再立刻销毁。
+                    val target = if (targetChapter.isBlank()) null else {
+                        CitationParser.matchTocHref(targetChapter, result.tocItems.map { it.title to it.href })
+                            ?.let { Url(it) }
+                            ?.takeIf { url -> publication.readingOrder.any { it.url() == url.removeFragment() } }
+                    }
+                    val entry = target?.let { url ->
+                        ReflowableWebGoLocation(href = url.removeFragment(), htmlId = url.fragment?.let { HtmlId(it) })
+                    }
+                    if (targetChapter.isNotBlank() && entry == null) onFeedback("未在正文中找到该引用位置")
                     val state = factory.createRenditionState(
                         initialPreferences = prefs,
-                        initialLocation = initialLocation,
+                        initialLocation = entry ?: initialLocation,
                         // 复用已缓存的逐章 position 计数；首次开书缓存为空时先用每章 1 占位，
                         // 彻底避免阻塞开书首屏与后台 positionsByReadingOrder() 并发竞态（长书开书主要瓶颈）
                         positionCounts = result.positionCounts.takeIf { it.isNotEmpty() }?.toList()
@@ -599,6 +616,19 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                         snapshotFlow { state.controller }.collect { ctrl ->
                             if (ctrl != null) {
                                 _uiState.value = ReaderUiState.Ready(publication, state, ctrl)
+                                if (entry != null) {
+                                    // 用开书前的快照，不能用此时已经指向分析章节的 ctrl.location。
+                                    val original = initialLocation?.href ?: publication.readingOrder.first().url()
+                                    _returnReadingAnchor.value = ReturnReadingAnchor(
+                                        locatorJson = if (initialLocation == null) "{}" else result.currentLocatorJson,
+                                        pageIndex = result.initialPage,
+                                        chapterTitle = result.tocItems.firstOrNull {
+                                            Url(it.href)?.removeFragment() == original
+                                        }?.title.orEmpty(),
+                                        pageLabel = "第${result.initialPage + 1}页",
+                                    )
+                                    onFeedback("已跳转至：$targetChapter")
+                                }
                                 refreshDecorations()
                                 snapshotFlow { ctrl.location }.collect { loc ->
                                     try {
@@ -1158,9 +1188,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                     val res = EpubChapterSplitter.commitSplit(prepared)
 
                     // 清理可能存在的旧繁简转换缓存副本，防止同秒 mtime 命中旧内容
-                    val baseName = epubFile.nameWithoutExtension
-                    File(epubFile.parentFile, "$baseName.t2s2.epub").delete()
-                    File(epubFile.parentFile, "$baseName.s2t2.epub").delete()
+                    EpubChineseConverter.deleteCaches(epubFile)
 
                     val apiKeyManager = Injector.apiKeyManager()
                     apiKeyManager.setCachedPositionCounts("poscount_${book.id}", IntArray(0))
@@ -1482,11 +1510,18 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
             "dark" -> darkBeigeTheme
             else -> defaultTheme
         }
+        // 繁简转换开启时显式同步 Readium 排版语言，确保 ReadiumCSS 与 WebView 使用目标字形语言。
+        val conversionLang = when (_chineseConversion.value) {
+            "t2s" -> Language("zh-CN")
+            "s2t" -> Language("zh-TW")
+            else -> null
+        }
         // 四个主题统一 `overridePublisherColors=false`：主题只提供背景色与默认文字色，
         // 书籍里自带的彩色/深色文字、强调样式一律按书籍原样保留，不强制全书用主题色。
         return base + ReflowableWebPreferences(
             fontSize = _fontSize.value,
             scroll = _scrollMode.value,
+            language = conversionLang,
             // 强制横排 + 左起：部分繁体书元数据带 CJK + RTL，Readium 会据此自动启用竖排。
             // 这里显式关闭竖排并锁定 LTR，让所有书都按普通横向排版，避免繁体右起竖排。
             verticalText = false,
@@ -1745,9 +1780,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                 val mergeResult = withContext(Dispatchers.IO) {
                     val res = EpubChapterSplitter.commitMerge(prepared)
 
-                    val baseName = epubFile.nameWithoutExtension
-                    File(epubFile.parentFile, "$baseName.t2s2.epub").delete()
-                    File(epubFile.parentFile, "$baseName.s2t2.epub").delete()
+                    EpubChineseConverter.deleteCaches(epubFile)
 
                     val apiKeyManager = Injector.apiKeyManager()
                     apiKeyManager.setCachedPositionCounts("poscount_${book.id}", IntArray(0))

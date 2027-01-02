@@ -1,7 +1,7 @@
 # Readium Toolkit 定制补丁台账
 
 本项目通过 `settings.gradle.kts` 中的 `includeBuild("readium-kit")` 以源码复合构建方式引入 Readium Kotlin Toolkit `3.3.0`。
-自初始导入提交 `deff27a` 以来，共修改了 **12 个文件**。
+自初始导入提交 `deff27a` 以来，共修改了 **15 个生产源码文件**。
 
 > **重要**：修改 `readium-kit/` 中任何文件前必须先核对本文档，修改后必须同步更新本台账，并在真机上同时验证**左右翻页**与**上下滚动**两种模式。
 
@@ -21,10 +21,27 @@
 10. `readium-kit/readium/navigators/web/internals/src/main/kotlin/org/readium/navigator/web/internals/webview/WebViewScrollController.kt`
 11. `readium-kit/readium/navigators/web/reflowable/src/main/kotlin/org/readium/navigator/web/reflowable/ReflowableWebRenditionFactory.kt`
 12. `readium-kit/readium/navigators/web/reflowable/src/main/kotlin/org/readium/navigator/web/reflowable/resource/ReflowablePagingLayoutInfo.kt`
+13. `readium-kit/readium/navigators/web/reflowable/src/main/kotlin/org/readium/navigator/web/reflowable/PageTapGuard.kt`
+14. `readium-kit/readium/navigators/web/internals/src/main/kotlin/org/readium/navigator/web/internals/webview/ComposableWebView.kt`
+15. `readium-kit/readium/navigators/web/reflowable/src/main/kotlin/org/readium/navigator/web/reflowable/resource/ReflowableResourceState.kt`
 
 ---
 
-## 2. 四大补丁模块与不可破坏不变量
+## 2. 补丁模块与不可破坏不变量
+
+### 模块 I：从分析跳章后返回原位置
+
+- 涉及上表 1、7、9、10、14、15，以及应用层的 ReaderScreen.kt、ReaderViewModel.kt。
+- 旧 WebView 延迟释放时可能清空同章节的新控制器。只有持有对应实例的回调才能释放和更新它。位置请求也按实例核对，旧请求取消或定位结束不得影响后发的同位置请求。
+- 原定位分两处执行，若移动接口先就绪，后来的尺寸通知可能无法再次触发章内锚点定位。现在由同一协程等待尺寸与定位接口，保留非章首 600ms 范围轮询、1500ms 撤罩兜底和导航 5 秒超时。重新定位时停止旧翻页动画。
+- 分页模式单章占满视口时，滑动和点击都须等待当前章落位。两章同时可见时保留相邻章尚未加载的吸附兜底。章内已消耗全部滑动距离时跳过邻章归位及外层滑动。此规则细化模块 G。
+- 从分析打开书籍直接使用目标章和目录锚点，返回位置取开书前的进度。真机回归用长章中间页，分别从同章锚点、相邻章、相隔至少五章处返回，验证点击和滑动各只前进一页。另验单页诗集、真实章末、滚动模式、选词和字号切换。
+
+### 模块 H：分页点按跨章保护
+
+- 修改 ReflowableWebRendition.kt、ReflowableWebRenditionState.kt、WebViewScrollController.kt，新增 PageTapGuard.kt。
+- 原来控制器缺失、布局中暂时为零的范围和动画目标到达末页都会触发跨章。分页点击只接收当前章的事件，待实际偏移到达稳定边缘才跨章。未就绪时短暂重查，超时丢弃本次点按，不推断章末。此规则替代模块 B 的分页空控制器兜底。
+- 保留章内动画目标累加、滚动模式、手势翻章、选词和 go() 超时。单页章只在点击时复核范围，不延迟首屏显示。
 
 ### 模块 A：程序化选词、自定义手柄与边界修正（`05fc592`、`047a1e5`、`ab5dfc7`）
 - **文件**：`ReadiumCssInjector.kt`、`RelaxedWebView.kt`、`RenditionScrollState.kt`、`SelectionApi.kt`、`ReflowableResource.kt`、`ReflowableWebRendition.kt`、`ReflowableWebRenditionState.kt`。

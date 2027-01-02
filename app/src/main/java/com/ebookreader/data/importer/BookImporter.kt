@@ -20,11 +20,6 @@ import com.ebookreader.data.importer.mobi.MobiChapter
 import com.ebookreader.data.importer.mobi.MobiImage
 import com.ebookreader.data.importer.mobi.parseMobi
 import timber.log.Timber
-import com.github.houbb.opencc4j.util.ZhConverterUtil
-import org.jsoup.Jsoup
-import org.jsoup.nodes.Node
-import org.jsoup.nodes.TextNode
-import org.jsoup.select.NodeVisitor
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
@@ -285,8 +280,8 @@ class BookImporter(private val context: Context) {
          */
         const val EPUB_GEN_VERSION = 3
 
-        /** 清洗逻辑版本：升级时递增，触发旧版导入的 EPUB 在打开时重新做轻量清洗。 */
-        const val SANITIZE_VERSION = 2
+        /** 清洗逻辑版本：升级时递增，触发旧版导入的 EPUB 在打开时重新做轻量清洗（v3 补齐外联/内联 body 背景图高度与防塌陷）。 */
+        const val SANITIZE_VERSION = 3
 
         private fun epubGenMarker(epubFile: File): File =
             File(epubFile.parentFile, "${epubFile.name}.genv")
@@ -861,100 +856,15 @@ $metaCreator$metaDescription  </metadata>
     // ── 繁简转换（生成 EPUB 副本）────────────────────────────────────────
 
     /**
-     * 生成繁/简转换后的 EPUB 副本：只转换 XHTML/HTML 的文本节点，保留标签/样式/图片/目录结构。
-     * 结果按「源文件 + 转换方向」缓存（同名 .t2s2.epub / .s2t2.epub），重复调用直接复用。
-     * 后缀中的版本号用于在转换逻辑变更后让旧副本自动失效（v2 修正了文本节点换行与缩进被压成空格的问题）。
+     * 生成繁/简转换后的 EPUB 副本，委托 [EpubChineseConverter] 同步转换正文、目录、语言标签与字体声明。
      *
      * @param toSimplified true=繁→简，false=简→繁
      */
-    fun convertEpubChinese(epubFile: File, toSimplified: Boolean): File {
-        // 结尾数字为转换逻辑版本号；改动转换实现时递增，避免复用旧逻辑生成的副本。
-        val suffix = if (toSimplified) "t2s2" else "s2t2"
-        val outFile = File(epubFile.parentFile, "${epubFile.nameWithoutExtension}.$suffix.epub")
-        if (outFile.exists() && outFile.lastModified() >= epubFile.lastModified()) {
-            return outFile
-        }
+    fun convertEpubChinese(epubFile: File, toSimplified: Boolean): File =
+        EpubChineseConverter.convertEpub(epubFile, toSimplified)
 
-        fun isHtmlEntry(name: String): Boolean {
-            val lower = name.lowercase()
-            return lower.endsWith(".xhtml") || lower.endsWith(".html") || lower.endsWith(".htm")
-        }
-
-        val tmp = File(outFile.parentFile, "${outFile.name}.tmp")
-        try {
-            java.util.zip.ZipFile(epubFile).use { zin ->
-                ZipOutputStream(FileOutputStream(tmp)).use { zout ->
-                    val entries = zin.entries()
-                    while (entries.hasMoreElements()) {
-                        val entry = entries.nextElement()
-                        var data = zin.getInputStream(entry).readBytes()
-                        if (isHtmlEntry(entry.name)) {
-                            val text = String(data, Charsets.UTF_8)
-                            val converted = convertXhtmlText(text, toSimplified)
-                            if (converted != text) data = converted.toByteArray(Charsets.UTF_8)
-                        }
-                        val newEntry = ZipEntry(entry.name)
-                        if (entry.time >= 0) newEntry.time = entry.time
-                        newEntry.comment = entry.comment
-                        newEntry.extra = entry.extra
-                        if (entry.method == ZipEntry.STORED) {
-                            newEntry.method = ZipEntry.STORED
-                            newEntry.size = data.size.toLong()
-                            newEntry.compressedSize = data.size.toLong()
-                            newEntry.crc = CRC32().also { it.update(data) }.value
-                        }
-                        zout.putNextEntry(newEntry)
-                        zout.write(data)
-                        zout.closeEntry()
-                    }
-                }
-            }
-            if (!tmp.renameTo(outFile)) {
-                tmp.copyTo(outFile, overwrite = true)
-                tmp.delete()
-            }
-            return outFile
-        } catch (e: Exception) {
-            tmp.delete()
-            throw Exception("繁简转换失败: ${e.message}")
-        }
-    }
-
-    /** 转换单个 XHTML/HTML 文本：只改文本节点，保留标签/属性/结构（跳过 script/style 内容）。 */
-    private fun convertXhtmlText(html: String, toSimplified: Boolean): String {
-        val doc = Jsoup.parse(html, "", org.jsoup.parser.Parser.xmlParser())
-        doc.traverse(object : NodeVisitor {
-            override fun head(node: Node, depth: Int) {
-                if (node is TextNode) {
-                    val parentName = node.parent()?.nodeName()?.lowercase()
-                    if (parentName != "script" && parentName != "style") {
-                        // 必须用 wholeText 取原始文本：TextNode.text() 会把换行与连续空白
-                        // 归一化成一个空格，写回后换行即丢失（在 white-space:pre-wrap 的书籍上肉眼可见）。
-                        val original = node.wholeText
-                        val converted = convertChinese(original, toSimplified)
-                        if (converted != original) node.text(converted)
-                    }
-                }
-            }
-            override fun tail(node: Node, depth: Int) {}
-        })
-        var out = doc.outerHtml()
-        // 源文件带 XML 声明时，Jsoup 的 XML 序列化可能丢掉它，手动补回，保证 WebView 按 XHTML 正常解析。
-        if (html.trimStart().startsWith("<?xml") && !out.trimStart().startsWith("<?xml")) {
-            out = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n" + out
-        }
-        return out
-    }
-
-    /** 单个文本片段的繁简转换；失败时原样返回，避免个别片段异常中断整本书。 */
-    private fun convertChinese(text: String, toSimplified: Boolean): String {
-        if (text.isBlank()) return text
-        return try {
-            if (toSimplified) ZhConverterUtil.toSimple(text) else ZhConverterUtil.toTraditional(text)
-        } catch (_: Exception) {
-            text
-        }
-    }
+    fun deleteChineseConversionCaches(epubFile: File) =
+        EpubChineseConverter.deleteCaches(epubFile)
 
     // ── XML helpers ──────────────────────────────────────────────────────
 
@@ -1207,17 +1117,16 @@ $metaCreator$metaDescription  </metadata>
                             var text = String(data, Charsets.UTF_8)
                             if (isHtml) {
                                 text = badAmp.replace(text, "&amp;").sanitizeForXml().stripTrailingAfterHtml()
-                                // 封面页 body 用 background-image 时，body 高度只有内容高（如 <br>），
-                                // 导致 background-size:cover 只渲染顶部一条；注入样式撑满高度。
-                                if (Regex("""<body[^>]*background-image""", RegexOption.IGNORE_CASE).containsMatchIn(text)) {
-                                    text = injectHeadStyle(text, "html,body{height:100%;margin:0;padding:0}")
-                                }
+                                // 封面/卷首扉页 body 用 background-image 时，补齐最小全屏高度与 BFC 防外边距塌陷
+                                text = EpubCssSanitizer.fixInlineBodyBackgroundHtml(text)
                                 // 插图显示不全（大插图只显示顶部一条）：出版方 CSS 常给 img 设死宽高、
                                 // 或用 background 尺寸，导致超高长图被裁掉下半部分。注入 !important 样式，
                                 // 同时约束宽、高，保证图片按原比例缩放、完整落在页面内。
                                 if (Regex("""<(img|image|svg)\b""", RegexOption.IGNORE_CASE).containsMatchIn(text)) {
                                     text = injectHeadStyle(text, "img,svg{max-width:100%!important;max-height:95vh!important;height:auto!important}")
                                 }
+                            } else if (lower.endsWith(".css")) {
+                                text = EpubCssSanitizer.fixBodyBackgroundImageCss(text)
                             }
                             // 替换混淆文件名（raw 和 URL 编码两种形态）
                             for ((obf, clean) in obfuscationMap) {
@@ -1297,7 +1206,7 @@ $metaCreator$metaDescription  </metadata>
         return epubFile
     }
 
-    /** 轻量重写：仅移除 XHTML 条目 `</html>` 之后的非空白内容，其余条目原样复制。返回是否有改动。 */
+    /** 轻量重写：移除 XHTML 条目 `</html>` 后残留内容，并补齐 body 背景图防塌陷 CSS；其余条目原样复制。返回是否有改动。 */
     private fun stripEpubTrailingContent(epubFile: File): Boolean {
         val htmlExts = listOf(".html", ".xhtml", ".htm")
         fun isHtml(name: String) = htmlExts.any { name.endsWith(it) }
@@ -1307,9 +1216,15 @@ $metaCreator$metaDescription  </metadata>
             val entries = zin.entries()
             while (entries.hasMoreElements() && !needFix) {
                 val entry = entries.nextElement()
-                if (isHtml(entry.name.lowercase())) {
+                if (entry.isDirectory) continue
+                val lower = entry.name.lowercase()
+                if (isHtml(lower)) {
                     val text = zin.getInputStream(entry).readBytes().toString(Charsets.UTF_8)
-                    if (text.stripTrailingAfterHtml() != text) needFix = true
+                    val fixed = EpubCssSanitizer.fixInlineBodyBackgroundHtml(text.stripTrailingAfterHtml())
+                    if (fixed != text) needFix = true
+                } else if (lower.endsWith(".css")) {
+                    val css = zin.getInputStream(entry).readBytes().toString(Charsets.UTF_8)
+                    if (EpubCssSanitizer.fixBodyBackgroundImageCss(css) != css) needFix = true
                 }
             }
         }
@@ -1323,10 +1238,17 @@ $metaCreator$metaDescription  </metadata>
                     while (entries.hasMoreElements()) {
                         val entry = entries.nextElement()
                         var data = zin.getInputStream(entry).readBytes()
-                        if (isHtml(entry.name.lowercase())) {
-                            val text = String(data, Charsets.UTF_8)
-                            val stripped = text.stripTrailingAfterHtml()
-                            if (stripped != text) data = stripped.toByteArray(Charsets.UTF_8)
+                        if (!entry.isDirectory) {
+                            val lower = entry.name.lowercase()
+                            if (isHtml(lower)) {
+                                val text = String(data, Charsets.UTF_8)
+                                val fixed = EpubCssSanitizer.fixInlineBodyBackgroundHtml(text.stripTrailingAfterHtml())
+                                if (fixed != text) data = fixed.toByteArray(Charsets.UTF_8)
+                            } else if (lower.endsWith(".css")) {
+                                val css = String(data, Charsets.UTF_8)
+                                val fixed = EpubCssSanitizer.fixBodyBackgroundImageCss(css)
+                                if (fixed != css) data = fixed.toByteArray(Charsets.UTF_8)
+                            }
                         }
                         val newEntry = ZipEntry(entry.name)
                         if (entry.time >= 0) newEntry.time = entry.time
@@ -1351,6 +1273,8 @@ $metaCreator$metaDescription  </metadata>
                     tmp.delete()
                 }
             }
+            // 原 EPUB 已被更新，顺带清理旧繁简副本，确保繁简模式立即继承新 CSS 修复
+            EpubChineseConverter.deleteCaches(epubFile)
             return true
         } catch (_: Exception) {
             tmp.delete()
