@@ -6,7 +6,9 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withStyle
+import com.ebookreader.ui.decompose.EditorialMarkdownParser
 
 /** Parses stored message content to separate reasoning from answer body. */
 internal data class ParsedMessage(val reasoning: String, val answer: String)
@@ -24,73 +26,65 @@ internal fun parseStoredMessage(content: String): ParsedMessage {
     return ParsedMessage("", content)
 }
 
-/**
- * 轻量 markdown 渲染：把 AI 答案里的 `**加粗**`、`*斜体*`、`` `代码` ``、
- * `# / ## / ### 标题`、`- 列表` 转成 AnnotatedString，其余按原样输出。
- * 刻意只做最常见标记，避免引入完整 markdown 库；未闭合的标记按普通文本处理（流式截断容错）。
- */
+private val CHAT_HEADING_REGEX = Regex("""^\s*(#{1,6})\s+(.+?)\s*#*\s*$""")
+private val CHAT_ORDERED_REGEX = Regex("""^(\s*\d{1,3}[.、)])\s+(.+)$""")
+
 internal fun parseMarkdown(text: String): AnnotatedString = buildAnnotatedString {
     val lines = text.split('\n')
     for ((idx, rawLine) in lines.withIndex()) {
         if (idx > 0) append('\n')
         val t = rawLine.trim()
+        val heading = CHAT_HEADING_REGEX.find(rawLine)
+        val ordered = if (heading == null) CHAT_ORDERED_REGEX.find(t) else null
         when {
-            t.startsWith("### ") -> withStyle(SpanStyle(fontWeight = FontWeight.Bold)) {
-                appendInlineMarkdown(t.removePrefix("### "))
+            heading != null -> withStyle(SpanStyle(fontWeight = FontWeight.Bold)) {
+                appendInlineTokens(EditorialMarkdownParser.parseInline(heading.groupValues[2].trim()))
             }
-            t.startsWith("## ") -> withStyle(SpanStyle(fontWeight = FontWeight.Bold)) {
-                appendInlineMarkdown(t.removePrefix("## "))
-            }
-            t.startsWith("# ") -> withStyle(SpanStyle(fontWeight = FontWeight.Bold)) {
-                appendInlineMarkdown(t.removePrefix("# "))
-            }
-            t.startsWith("- ") || t.startsWith("* ") -> {
+            t.startsWith("- ") || t.startsWith("* ") || t.startsWith("+ ") -> {
                 append("• ")
-                appendInlineMarkdown(t.drop(2))
+                appendInlineTokens(EditorialMarkdownParser.parseInline(t.drop(2)))
             }
-            else -> appendInlineMarkdown(rawLine)
+            ordered != null -> {
+                withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) {
+                    append("${ordered.groupValues[1].trim()} ")
+                }
+                appendInlineTokens(EditorialMarkdownParser.parseInline(ordered.groupValues[2]))
+            }
+            t.startsWith("> ") || t == ">" -> withStyle(SpanStyle(fontStyle = FontStyle.Italic)) {
+                append("▎ ")
+                appendInlineTokens(EditorialMarkdownParser.parseInline(t.removePrefix(">").trimStart()))
+            }
+            else -> appendInlineTokens(EditorialMarkdownParser.parseInline(rawLine))
         }
     }
 }
 
-private fun AnnotatedString.Builder.appendInlineMarkdown(s: String) {
-    var i = 0
-    while (i < s.length) {
-        when {
-            s.startsWith("**", i) -> {
-                val end = s.indexOf("**", i + 2)
-                if (end > i + 2) {
-                    withStyle(SpanStyle(fontWeight = FontWeight.Bold)) {
-                        append(s.substring(i + 2, end))
-                    }
-                    i = end + 2
-                } else {
-                    append("**"); i += 2
-                }
+private fun AnnotatedString.Builder.appendInlineTokens(tokens: List<EditorialMarkdownParser.Inline>) {
+    for (token in tokens) {
+        when (token) {
+            is EditorialMarkdownParser.Inline.Text -> append(token.value)
+            is EditorialMarkdownParser.Inline.Bold -> withStyle(SpanStyle(fontWeight = FontWeight.Bold)) {
+                appendInlineTokens(token.children)
             }
-            s[i] == '`' -> {
-                val end = s.indexOf('`', i + 1)
-                if (end > i + 1) {
-                    withStyle(SpanStyle(fontFamily = FontFamily.Monospace)) {
-                        append(s.substring(i + 1, end))
-                    }
-                    i = end + 1
-                } else {
-                    append('`'); i++
-                }
+            is EditorialMarkdownParser.Inline.Italic -> withStyle(SpanStyle(fontStyle = FontStyle.Italic)) {
+                appendInlineTokens(token.children)
             }
-            s[i] == '*' -> {
-                val end = s.indexOf('*', i + 1)
-                if (end > i + 1) {
-                    withStyle(SpanStyle(fontStyle = FontStyle.Italic)) {
-                        append(s.substring(i + 1, end))
-                    }
-                    i = end + 1
-                } else {
-                    append('*'); i++
-                }
+            is EditorialMarkdownParser.Inline.BoldItalic -> withStyle(
+                SpanStyle(fontWeight = FontWeight.Bold, fontStyle = FontStyle.Italic)
+            ) {
+                appendInlineTokens(token.children)
             }
-            else -> { append(s[i]); i++ }
+            is EditorialMarkdownParser.Inline.Code -> withStyle(SpanStyle(fontFamily = FontFamily.Monospace)) {
+                append(token.value)
+            }
+            is EditorialMarkdownParser.Inline.Strike -> withStyle(
+                SpanStyle(textDecoration = TextDecoration.LineThrough)
+            ) {
+                appendInlineTokens(token.children)
+            }
+            is EditorialMarkdownParser.Inline.Citation -> withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) {
+                append("〔${token.label}〕")
+            }
         }
     }
 }

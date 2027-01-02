@@ -2,7 +2,7 @@ package com.ebookreader.data.local.dao
 
 import androidx.room.Dao
 import androidx.room.Insert
-import androidx.room.OnConflictStrategy
+import androidx.room.Update
 import androidx.room.Query
 import com.ebookreader.data.local.entity.BookDecompositionEntity
 
@@ -40,8 +40,12 @@ interface BookDecompositionDao {
     @Query("SELECT * FROM book_decomposition WHERE bookId = :bookId AND status = 'generating' ORDER BY updatedAt DESC LIMIT 1")
     suspend fun getLatestGenerating(bookId: Long): BookDecompositionEntity?
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun upsert(entity: BookDecompositionEntity): Long
+    @Insert
+    suspend fun insert(entity: BookDecompositionEntity): Long
+
+    // REPLACE 会级联删除 chapter_entities。更新已删除的报告也不应重新创建它。
+    @Update
+    suspend fun update(entity: BookDecompositionEntity): Int
 
     @Query("DELETE FROM book_decomposition WHERE id = :id")
     suspend fun deleteById(id: Long)

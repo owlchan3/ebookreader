@@ -1432,31 +1432,51 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private fun buildDecompositionBlock(title: String, entity: BookDecompositionEntity): String {
         val sb = StringBuilder()
         sb.append("━━━ 《$title》 AI拆书结果（优先参考） ━━━\n")
-        if (entity.bookSummary.isNotBlank()) {
-            sb.append("【全书总结】\n").append(entity.bookSummary.trim()).append("\n\n")
-        }
-        // deep 档模块（按书类型与 5 模态取标题，避免"人物关系"等小说向标题套在理工教材/社科上）
-        val titles = DecomposePrompts.deepModules(entity.bookType, entity.modality).associateBy { it.key }
-        listOf(
-            "characters" to entity.charactersJson,
-            "timeline" to entity.timelineJson,
-            "quotes" to entity.quotesJson,
-            "characterBios" to entity.characterBiosJson,
-            "worldSetting" to entity.worldSettingJson,
-            "extendedReading" to entity.extendedReadingJson,
-        ).forEach { (key, content) ->
-            if (content.isNotBlank()) {
-                sb.append("【").append(titles[key]?.title ?: key).append("】\n")
-                    .append(content.trim()).append("\n\n")
+        val rawSections = buildList {
+            if (entity.bookSummary.isNotBlank()) add("全书总纲" to entity.bookSummary.trim())
+            val titles = DecomposePrompts.deepModules(entity.bookType, entity.modality).associateBy { it.key }
+            listOf(
+                "worldSetting" to entity.worldSettingJson,
+                "characters" to entity.charactersJson,
+                "characterBios" to entity.characterBiosJson,
+                "timeline" to entity.timelineJson,
+            ).forEach { (key, content) ->
+                if (content.isNotBlank()) {
+                    add((titles[key]?.title ?: key) to content.trim())
+                }
+            }
+            if (entity.chapterOverviewJson.isNotBlank() && entity.tier != "compact") {
+                add("阶段综述" to entity.chapterOverviewJson.trim())
             }
         }
+        val totalRawChars = rawSections.sumOf { it.second.length }
+        val scale = if (totalRawChars > DECOMPOSITION_BUDGET - 1800 && totalRawChars > 0) {
+            (DECOMPOSITION_BUDGET - 1800).toDouble() / totalRawChars
+        } else 1.0
+        for ((secTitle, body) in rawSections) {
+            val fitted = if (scale < 0.98) {
+                com.ebookreader.domain.decompose.DecomposeJsonCodec.smartClip(
+                    body,
+                    (body.length * scale).toInt().coerceAtLeast(600),
+                )
+            } else body
+            sb.append("【").append(secTitle).append("】\n").append(fitted).append("\n\n")
+        }
         val chapters = parseDecomposedChapters(entity.chapterSummariesJson)
-        if (chapters.isNotEmpty()) {
+        val remaining = (DECOMPOSITION_BUDGET - sb.length - 40).coerceAtLeast(0)
+        if (chapters.isNotEmpty() && remaining > 300) {
             sb.append("【逐章梗概】\n")
             for (ch in chapters) {
-                sb.append("· ${ch.title}：${ch.summary}")
-                if (ch.events.isNotBlank()) sb.append("（关键事件：${ch.events}）")
-                sb.append("\n")
+                val line = buildString {
+                    append("· ${ch.title}：${com.ebookreader.domain.decompose.DecomposeJsonCodec.smartClip(ch.summary, 160)}")
+                    if (ch.events.isNotBlank()) append("（关键事件：${ch.events}）")
+                    append("\n")
+                }
+                if (sb.length + line.length > DECOMPOSITION_BUDGET - 30) {
+                    sb.append("…（其余章节详见检索片段）\n")
+                    break
+                }
+                sb.append(line)
             }
             sb.append("\n")
         }
@@ -1599,6 +1619,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         val dynamicSb = StringBuilder()
         var charUsed = staticSb.length
 
+        appendHitChaptersDecomposedDigest(dynamicSb, selectedChunks)?.let { addedLen ->
+            charUsed += addedLen
+        }
+
         val booksWithChunks = selectedChunks.groupBy { it.bookId }
         for ((bid, chunks) in booksWithChunks) {
             val meta = bookMetaCache[bid] ?: continue
@@ -1664,32 +1688,78 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         sb.append(text)
     }
 
+    /** 将本轮命中章节的精析梗概动态附加到当轮消息侧，既补足精准上下文又不破坏静态前缀缓存。 */
+    private suspend fun appendHitChaptersDecomposedDigest(
+        dynamicSb: StringBuilder,
+        selectedChunks: List<BookChunk>,
+    ): Int? {
+        val hitTitles = selectedChunks.asSequence()
+            .filter { it.bookId == bookId && it.chapterTitle.isNotBlank() }
+            .map { it.chapterTitle }
+            .toSet()
+        if (hitTitles.isEmpty()) return null
+        val entity = try { decompositionDao.getByBookId(bookId) } catch (_: Exception) { null } ?: return null
+        if (entity.status != "done") return null
+        val chapters = parseDecomposedChapters(entity.chapterSummariesJson)
+        val hit = chapters.filter { ch ->
+            val clean = ch.title.replace(Regex("""（#\d+）$"""), "")
+            ch.title in hitTitles || clean in hitTitles
+        }
+        if (hit.isEmpty()) return null
+        val before = dynamicSb.length
+        dynamicSb.append("【本轮命中章节专家精析】\n")
+        for (ch in hit.take(12)) {
+            dynamicSb.append("· ${ch.title}：${ch.summary}")
+            if (ch.events.isNotBlank()) dynamicSb.append("（关键节点：${ch.events}）")
+            dynamicSb.append("\n")
+        }
+        dynamicSb.append("\n")
+        return dynamicSb.length - before
+    }
+
     /**
-     * 构建拆书优先的拆书结果块：全书总结 + 人物/时间线/世界观/人物小传/金句（全局模块，
-     * 不带拓展阅读，避免无关 token）+ 命中章节的逐章梗概。
+     * 构建拆书优先的静态全局模块块：按比例均衡分配预算，确保专著级长报告的五大核心支柱均不被截断饿死。
      */
     private fun buildDecompositionFirstBlock(title: String, entity: BookDecompositionEntity, hitTitles: Set<String>): String {
         val sb = StringBuilder()
-        sb.append("━━━ 《$title》 AI拆书结果（优先参考，全书视角） ━━━\n")
-        if (entity.bookSummary.isNotBlank()) {
-            sb.append("【全书总结】\n").append(entity.bookSummary.trim()).append("\n\n")
-        }
+        sb.append("━━━ 《$title》 书籍分析摘要（优先参考，全书视角） ━━━\n")
         val titles = DecomposePrompts.deepModules(entity.bookType, entity.modality).associateBy { it.key }
-        listOf(
-            "characters" to entity.charactersJson,
-            "timeline" to entity.timelineJson,
-            "quotes" to entity.quotesJson,
-            "characterBios" to entity.characterBiosJson,
-            "worldSetting" to entity.worldSettingJson,
-        ).forEach { (key, content) ->
-            if (content.isNotBlank()) {
-                sb.append("【").append(titles[key]?.title ?: key).append("】\n")
-                    .append(content.trim()).append("\n\n")
+        val sections = buildList {
+            if (entity.bookSummary.isNotBlank()) add("全书总纲与核心洞察" to entity.bookSummary.trim())
+            listOf(
+                "worldSetting" to entity.worldSettingJson,
+                "characters" to entity.charactersJson,
+                "characterBios" to entity.characterBiosJson,
+                "timeline" to entity.timelineJson,
+                "quotes" to entity.quotesJson,
+            ).forEach { (key, content) ->
+                if (content.isNotBlank()) {
+                    add((titles[key]?.title ?: key) to content.trim())
+                }
             }
+            if (entity.chapterOverviewJson.isNotBlank() && entity.tier != "compact") {
+                add("宏观阶段演进综述" to entity.chapterOverviewJson.trim())
+            }
+        }
+        val availableBudget = (DECOMPOSITION_FIRST_BUDGET - 200).coerceAtLeast(4_000)
+        val totalLen = sections.sumOf { it.second.length }
+        val scale = if (totalLen > availableBudget && totalLen > 0) {
+            availableBudget.toDouble() / totalLen
+        } else 1.0
+
+        for ((secTitle, body) in sections) {
+            val fitted = if (scale < 0.98) {
+                com.ebookreader.domain.decompose.DecomposeJsonCodec.smartClip(
+                    body,
+                    (body.length * scale).toInt().coerceAtLeast(900),
+                )
+            } else body
+            sb.append("【").append(secTitle).append("】\n")
+                .append(fitted).append("\n\n")
         }
         val chapters = parseDecomposedChapters(entity.chapterSummariesJson)
         val hit = chapters.filter { it.title in hitTitles }
-        if (hit.isNotEmpty()) {
+        if (hit.isNotEmpty() && sb.length < DECOMPOSITION_FIRST_BUDGET - 400) {
             sb.append("【逐章梗概（仅命中章节）】\n")
             for (ch in hit) {
                 sb.append("· ${ch.title}：${ch.summary}")
@@ -1772,6 +1842,12 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
         val dynamicSb = StringBuilder()
         var charUsed = staticSb.length
+
+        if (!antiSpoilerActive) {
+            appendHitChaptersDecomposedDigest(dynamicSb, selectedChunks)?.let { addedLen ->
+                charUsed += addedLen
+            }
+        }
 
         val booksWithChunks = selectedChunks.groupBy { it.bookId }
 
